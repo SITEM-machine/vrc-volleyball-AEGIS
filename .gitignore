@@ -1,0 +1,6 @@
+node_modules
+dist
+target
+apps/desktop/src-tauri/target
+*.log
+.DS_Store

@@ -1,0 +1,22 @@
+{
+  "name": "@vrc-volleyball/infrastructure",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./match-record": "./src/match-record.ts",
+    "./discovered-match": "./src/discovered-match.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@vrc-volleyball/domain": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.3",
+    "vitest": "^3.2.4"
+  }
+}
