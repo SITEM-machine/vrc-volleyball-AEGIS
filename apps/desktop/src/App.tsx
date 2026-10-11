@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   buildMatchListFromDiscovered,
   type AppSettings,
@@ -6,7 +6,14 @@ import {
 } from "@vrc-volleyball/application";
 import type { MatchListSortKey } from "@vrc-volleyball/domain";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import "./App.css";
+import {
+  bootstrapAnalysisQueue,
+  runAnalysisTick,
+  shutdownAnalysisQueue,
+} from "./analysisCoordinator";
+import { ImportPanel } from "./ImportPanel";
 import { discoverMatchesTauri } from "./matchDiscovery";
 import { loadAppSettings, saveAppSettings } from "./settingsStore";
 
@@ -17,25 +24,73 @@ const SORT_OPTIONS: { key: MatchListSortKey; label: string }[] = [
   { key: "lastOpened", label: "最後に開いた順" },
 ];
 
+const TICK_MS = 1_000;
+
 function App() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [items, setItems] = useState<MatchListItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const discoveredRef = useRef<Awaited<ReturnType<typeof discoverMatchesTauri>>>(
+    [],
+  );
+  const settingsRef = useRef<AppSettings | null>(null);
+  settingsRef.current = settings;
 
-  const refresh = useCallback(async (current: AppSettings) => {
-    const matchesDir = await invoke<string>("ensure_matches_root");
-    const discovered = await discoverMatchesTauri(matchesDir);
-    setItems(buildMatchListFromDiscovered(discovered, current));
-  }, []);
+  const applyList = useCallback(
+    (discovered: Awaited<ReturnType<typeof discoverMatchesTauri>>, s: AppSettings) => {
+      discoveredRef.current = discovered;
+      setItems(buildMatchListFromDiscovered(discovered, s));
+    },
+    [],
+  );
+
+  const refresh = useCallback(
+    async (current: AppSettings) => {
+      const matchesDir = await invoke<string>("ensure_matches_root");
+      const discovered = await discoverMatchesTauri(matchesDir);
+      applyList(discovered, current);
+      return discovered;
+    },
+    [applyList],
+  );
 
   useEffect(() => {
     void (async () => {
       const loaded = await loadAppSettings();
-      setSettings(loaded);
-      await refresh(loaded);
+      const discovered = await refresh(loaded);
+      const boot = await bootstrapAnalysisQueue(discovered, loaded);
+      setSettings(boot.settings);
+      applyList(boot.discovered, boot.settings);
       setLoading(false);
     })();
-  }, [refresh]);
+  }, [applyList, refresh]);
+
+  useEffect(() => {
+    void getCurrentWindow().onCloseRequested(async (event) => {
+      event.preventDefault();
+      const s = settingsRef.current;
+      if (s) {
+        await shutdownAnalysisQueue(discoveredRef.current, s);
+      }
+      await getCurrentWindow().destroy();
+    });
+  }, []);
+
+  useEffect(() => {
+    if (loading) return;
+
+    const id = window.setInterval(() => {
+      void (async () => {
+        const s = settingsRef.current;
+        if (!s?.analysisActiveMatchId) return;
+        const tick = await runAnalysisTick(discoveredRef.current, s);
+        setSettings(tick.settings);
+        applyList(tick.discovered, tick.settings);
+      })();
+    }, TICK_MS);
+
+    return () => window.clearInterval(id);
+  }, [loading, applyList]);
 
   async function onSortChange(key: MatchListSortKey) {
     if (!settings) return;
@@ -43,6 +98,14 @@ function App() {
     setSettings(next);
     await saveAppSettings(next);
     await refresh(next);
+  }
+
+  function onImported(
+    discovered: Awaited<ReturnType<typeof discoverMatchesTauri>>,
+    nextSettings: AppSettings,
+  ) {
+    setSettings(nextSettings);
+    applyList(discovered, nextSettings);
   }
 
   if (loading || !settings) {
@@ -74,10 +137,11 @@ function App() {
         </label>
       </header>
 
+      <ImportPanel settings={settings} onImported={onImported} />
+
       {items.length === 0 ? (
         <section className="empty">
-          <p>まだ試合がありません。</p>
-          <p>新しい試合を取り込んでください。（取り込み画面は次の実装予定）</p>
+          <p>まだ試合がありません。上のフォームから取り込んでください。</p>
         </section>
       ) : (
         <ul className="match-list">
@@ -94,7 +158,9 @@ function App() {
                   <span className="badge badge-warn">欠け</span>
                 ) : null}
                 {item.row.analysisLabel ? (
-                  <span className="badge">{item.row.analysisLabel}</span>
+                  <span className="badge badge-analysis">
+                    {item.row.analysisLabel}
+                  </span>
                 ) : null}
               </div>
             </li>

@@ -53,17 +53,30 @@ export function createQueueAfterImport(
   matchId: string,
   importedAtMs: number,
 ): AnalysisQueueState {
-  const matches: MatchAnalysisState[] = [
-    ...state.matches,
-    {
-      matchId,
-      importedAtMs,
-      positioning: "waiting",
-      proposal: "idle",
-      stoppedByUser: false,
-      interruptedOnExit: false,
-    },
-  ];
+  const exists = state.matches.some((m) => m.matchId === matchId);
+  const matches: MatchAnalysisState[] = exists
+    ? state.matches.map((m) =>
+        m.matchId === matchId
+          ? {
+              ...m,
+              positioning: "waiting" as StageStatus,
+              proposal: "idle" as StageStatus,
+              stoppedByUser: false,
+              interruptedOnExit: false,
+            }
+          : m,
+      )
+    : [
+        ...state.matches,
+        {
+          matchId,
+          importedAtMs,
+          positioning: "waiting" as StageStatus,
+          proposal: "idle" as StageStatus,
+          stoppedByUser: false,
+          interruptedOnExit: false,
+        },
+      ];
 
   let next: AnalysisQueueState = { ...state, matches };
 
@@ -105,7 +118,7 @@ export function onImportComplete(
   return createQueueAfterImport(state, matchId, importedAtMs);
 }
 
-/** ADR 0088: 位置取り完了で提案を waiting → running */
+/** ADR 0088: 位置取り完了で提案を waiting へ（キューが走らせる） */
 export function onPositioningComplete(
   state: AnalysisQueueState,
   matchId: string,
@@ -125,6 +138,25 @@ export function onPositioningComplete(
   };
   next = startNextIfPossible(next);
   return next;
+}
+
+/** 提案完了（一覧から解析ラベルが消える — ADR 0101） */
+export function onProposalComplete(
+  state: AnalysisQueueState,
+  matchId: string,
+): AnalysisQueueState {
+  const matches = state.matches.map((m) => {
+    if (m.matchId !== matchId) return m;
+    return {
+      ...m,
+      proposal: "idle" as StageStatus,
+    };
+  });
+
+  return {
+    matches,
+    activeMatchId: state.activeMatchId === matchId ? null : state.activeMatchId,
+  };
 }
 
 /** ADR 0092, 0094 */

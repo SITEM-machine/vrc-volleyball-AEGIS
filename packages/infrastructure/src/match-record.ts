@@ -4,7 +4,7 @@ import {
   type VideoResolution,
 } from "@vrc-volleyball/domain";
 import type { WallClockDateTime } from "@vrc-volleyball/domain";
-import type { MatchAnalysisState } from "@vrc-volleyball/domain";
+import type { PersistedAnalysis } from "@vrc-volleyball/domain";
 import type { Rally } from "@vrc-volleyball/domain";
 
 export type MatchRecord = {
@@ -19,10 +19,7 @@ export type MatchRecord = {
   startFrame: number;
   endFrame: number;
   rallies: Rally[];
-  analysis: Omit<
-    MatchAnalysisState,
-    "matchId" | "importedAtMs"
-  >;
+  analysis: PersistedAnalysis;
 };
 
 export function createEmptyAnalysisState(): MatchRecord["analysis"] {
@@ -31,7 +28,26 @@ export function createEmptyAnalysisState(): MatchRecord["analysis"] {
     proposal: "idle",
     stoppedByUser: false,
     interruptedOnExit: false,
+    stageStartedAtMs: null,
   };
+}
+
+export function analysisFromRecord(record: MatchRecord): PersistedAnalysis {
+  const a = record.analysis;
+  return {
+    positioning: a.positioning,
+    proposal: a.proposal,
+    stoppedByUser: a.stoppedByUser,
+    interruptedOnExit: a.interruptedOnExit,
+    stageStartedAtMs: a.stageStartedAtMs ?? null,
+  };
+}
+
+export function applyAnalysisToRecord(
+  record: MatchRecord,
+  analysis: PersistedAnalysis,
+): MatchRecord {
+  return { ...record, analysis: { ...analysis } };
 }
 
 export function isMatchRecord(value: unknown): value is MatchRecord {

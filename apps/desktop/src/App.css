@@ -99,3 +99,51 @@
 .muted {
   color: #666;
 }
+
+.import-panel {
+  background: #fff;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  padding: 1rem 1.25rem;
+  margin-bottom: 1rem;
+}
+
+.import-panel h2 {
+  font-size: 1.1rem;
+  margin: 0 0 0.75rem;
+}
+
+.import-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.import-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+}
+
+.import-grid .path {
+  font-size: 0.75rem;
+  color: #555;
+  word-break: break-all;
+}
+
+.import-grid input,
+.import-grid select {
+  padding: 0.35rem 0.5rem;
+}
+
+.error {
+  color: #822;
+  font-size: 0.85rem;
+}
+
+.badge-analysis {
+  background: #e3f2e8;
+  color: #163;
+}

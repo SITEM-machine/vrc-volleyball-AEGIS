@@ -14,7 +14,12 @@ export async function loadAppSettings(): Promise<AppSettings> {
   try {
     const raw = await readTextFile(path);
     const parsed = JSON.parse(raw) as AppSettings;
-    return { ...DEFAULT_APP_SETTINGS, ...parsed };
+    return {
+      ...DEFAULT_APP_SETTINGS,
+      ...parsed,
+      analysisActiveMatchId:
+        parsed.analysisActiveMatchId ?? DEFAULT_APP_SETTINGS.analysisActiveMatchId,
+    };
   } catch {
     return { ...DEFAULT_APP_SETTINGS };
   }
