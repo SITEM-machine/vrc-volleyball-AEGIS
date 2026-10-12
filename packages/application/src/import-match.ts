@@ -1,75 +1,171 @@
 import {
   initialAnalysisAfterImport,
+  matchFolderFrameRange,
   parseMatchDateTimeFromOverheadFilename,
   matchFolderNameFromOverheadFilename,
   uniqueFolderName,
+  normalizeImportDisplayNames,
+  validateImportDisplayNames,
+  validateImportBounds,
+  validateSeparateImportBounds,
   type MatchFps,
   type VideoResolution,
   validateImportVideos,
+  validateParallelImportSource,
 } from "@vrc-volleyball/domain";
 import { MATCH_MARKER_KIND } from "@vrc-volleyball/domain";
 import type { MatchRecord } from "@vrc-volleyball/infrastructure";
 
-export type ImportMatchRequest = {
-  overheadFilename: string;
-  sideFilename: string;
-  resolution: VideoResolution;
+export type ImportDisplayNames = {
+  left: string[];
+  right: string[];
+};
+
+type ImportPlanBase = {
+  sourceStartFrame: number;
+  sourceEndFrame: number;
   fps: MatchFps;
-  startFrame: number;
-  endFrame: number;
   importedAtMs: number;
   existingFolderNames: string[];
+  displayNames: ImportDisplayNames;
 };
+
+export type ParallelImportMatchRequest = ImportPlanBase & {
+  mode: "parallel";
+  sourceFilename: string;
+  sourceWidth: number;
+  sourceHeight: number;
+  sourceLastFrame: number;
+};
+
+export type SeparateImportMatchRequest = ImportPlanBase & {
+  mode: "separate";
+  overheadFilename: string;
+  sideFilename: string;
+  overheadWidth: number;
+  overheadHeight: number;
+  sideWidth: number;
+  sideHeight: number;
+  overheadLastFrame: number;
+  sideLastFrame: number;
+};
+
+export type ImportMatchRequest =
+  | ParallelImportMatchRequest
+  | SeparateImportMatchRequest;
 
 export type ImportMatchPlan =
   | {
       ok: true;
       folderName: string;
       record: MatchRecord;
+      mode: "parallel" | "separate";
     }
   | { ok: false; reason: string };
 
-export function planImportMatch(req: ImportMatchRequest): ImportMatchPlan {
-  const dims =
-    req.resolution === "fhd"
-      ? { w: 1920, h: 1080 }
-      : { w: 3840, h: 2160 };
-
-  const validation = validateImportVideos({
-    overheadFilename: req.overheadFilename,
-    sideFilename: req.sideFilename,
-    overheadWidth: dims.w,
-    overheadHeight: dims.h,
-    sideWidth: dims.w,
-    sideHeight: dims.h,
-    declaredFps: req.fps,
-  });
-
-  if (!validation.ok) {
-    return { ok: false, reason: validation.reason };
-  }
-
-  if (req.endFrame < req.startFrame) {
-    return { ok: false, reason: "end-before-start" };
-  }
-
-  const baseName = matchFolderNameFromOverheadFilename(req.overheadFilename);
-  const folderName = uniqueFolderName(baseName, req.existingFolderNames);
-
-  const record: MatchRecord = {
+function buildRecord(
+  req: ImportMatchRequest,
+  folderName: string,
+  resolution: VideoResolution,
+  fps: MatchFps,
+  nameSourceFilename: string,
+): MatchRecord {
+  const folderFrames = matchFolderFrameRange(
+    req.sourceStartFrame,
+    req.sourceEndFrame,
+  );
+  return {
     marker: MATCH_MARKER_KIND,
     schemaVersion: 1,
     name: folderName,
     importedAtMs: req.importedAtMs,
-    matchDateTime: parseMatchDateTimeFromOverheadFilename(req.overheadFilename),
+    matchDateTime: parseMatchDateTimeFromOverheadFilename(nameSourceFilename),
     lastOpenedAtMs: null,
-    fps: validation.fps,
-    resolution: validation.resolution,
-    startFrame: req.startFrame,
-    endFrame: req.endFrame,
+    fps,
+    resolution,
+    startFrame: folderFrames.startFrame,
+    endFrame: folderFrames.endFrame,
+    displayNames: normalizeImportDisplayNames(
+      req.displayNames.left,
+      req.displayNames.right,
+    ),
     rallies: [],
     analysis: initialAnalysisAfterImport(),
   };
+}
 
-  return { ok: true, folderName, record };
+export function planImportMatch(req: ImportMatchRequest): ImportMatchPlan {
+  const names = validateImportDisplayNames(
+    req.displayNames.left,
+    req.displayNames.right,
+  );
+  if (!names.ok) {
+    return { ok: false, reason: names.reason };
+  }
+
+  if (req.mode === "parallel") {
+    const validation = validateParallelImportSource({
+      filename: req.sourceFilename,
+      width: req.sourceWidth,
+      height: req.sourceHeight,
+      declaredFps: req.fps,
+    });
+    if (!validation.ok) {
+      return { ok: false, reason: validation.reason };
+    }
+    if (
+      !validateImportBounds(
+        req.sourceStartFrame,
+        req.sourceEndFrame,
+        req.sourceLastFrame,
+      )
+    ) {
+      return { ok: false, reason: "bounds-exceed-source" };
+    }
+
+    const baseName = matchFolderNameFromOverheadFilename(req.sourceFilename);
+    const folderName = uniqueFolderName(baseName, req.existingFolderNames);
+    const record = buildRecord(
+      req,
+      folderName,
+      validation.resolution,
+      req.fps,
+      req.sourceFilename,
+    );
+    return { ok: true, folderName, record, mode: "parallel" };
+  }
+
+  const validation = validateImportVideos({
+    overheadFilename: req.overheadFilename,
+    sideFilename: req.sideFilename,
+    overheadWidth: req.overheadWidth,
+    overheadHeight: req.overheadHeight,
+    sideWidth: req.sideWidth,
+    sideHeight: req.sideHeight,
+    declaredFps: req.fps,
+  });
+  if (!validation.ok) {
+    return { ok: false, reason: validation.reason };
+  }
+  if (
+    !validateSeparateImportBounds(
+      req.sourceStartFrame,
+      req.sourceEndFrame,
+      req.overheadLastFrame,
+      req.sideLastFrame,
+    )
+  ) {
+    return { ok: false, reason: "separate-bounds-not-in-both" };
+  }
+
+  const baseName = matchFolderNameFromOverheadFilename(req.overheadFilename);
+  const folderName = uniqueFolderName(baseName, req.existingFolderNames);
+  const record = buildRecord(
+    req,
+    folderName,
+    validation.resolution,
+    validation.fps,
+    req.overheadFilename,
+  );
+  return { ok: true, folderName, record, mode: "separate" };
 }

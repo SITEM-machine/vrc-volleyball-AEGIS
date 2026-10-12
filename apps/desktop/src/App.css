@@ -147,3 +147,117 @@
   background: #e3f2e8;
   color: #163;
 }
+
+.linkish {
+  background: none;
+  border: none;
+  color: #036;
+  text-decoration: underline;
+  cursor: pointer;
+  font-size: 0.85rem;
+  padding: 0.25rem 0;
+}
+
+.dual-preview {
+  margin: 1rem 0;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  padding: 0.75rem;
+  background: #fafafa;
+}
+
+.dual-preview-screens {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.dual-preview-pane {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  background: #111;
+  border-radius: 4px;
+  position: relative;
+  aspect-ratio: 16 / 9;
+}
+
+.dual-preview-label {
+  position: absolute;
+  z-index: 1;
+  top: 0.25rem;
+  left: 0.35rem;
+  font-size: 0.7rem;
+  color: #eee;
+  text-shadow: 0 0 4px #000;
+}
+
+.dual-preview-video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.dual-preview-video-left {
+  width: 200%;
+  max-width: none;
+  object-fit: cover;
+}
+
+.dual-preview-video-right {
+  width: 200%;
+  max-width: none;
+  margin-left: -100%;
+  object-fit: cover;
+}
+
+.dual-preview-controls {
+  margin-top: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+}
+
+.dual-preview-bound-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.dual-preview-transport button {
+  padding: 0.35rem 0.75rem;
+}
+
+.display-names {
+  margin: 0.75rem 0;
+  font-size: 0.85rem;
+}
+
+.display-names-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+}
+
+.display-names-grid input {
+  display: block;
+  width: 100%;
+  margin-top: 0.25rem;
+  padding: 0.35rem 0.5rem;
+}
+
+.import-separate-picks {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.5rem 0.75rem;
+  align-items: center;
+  margin: 0.5rem 0;
+}
+
+.import-actions {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}

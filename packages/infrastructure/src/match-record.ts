@@ -18,6 +18,10 @@ export type MatchRecord = {
   resolution: VideoResolution;
   startFrame: number;
   endFrame: number;
+  displayNames: {
+    left: string[];
+    right: string[];
+  };
   rallies: Rally[];
   analysis: PersistedAnalysis;
 };
