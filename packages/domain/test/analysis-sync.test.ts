@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  completePositioningStage,
   enqueueImportedMatch,
   initialAnalysisAfterImport,
   reconcileQueueOnLaunch,
@@ -36,14 +37,19 @@ describe("enqueueImportedMatch", () => {
 });
 
 describe("tickAnalysisWorker", () => {
-  it("advances positioning then proposal", () => {
+  it("advances proposal after positioning is complete", () => {
     let r = enqueueImportedMatch([], null, "/m/a", 1000);
-    r = tickAnalysisWorker(r.entries, r.activeMatchId, 5000, 1000, 1000);
+    r = completePositioningStage(
+      r.entries,
+      r.activeMatchId,
+      "/m/a",
+      5000,
+    );
     const a = r.entries.find((e) => e.matchId === "/m/a");
     expect(a?.analysis.positioning).toBe("idle");
     expect(a?.analysis.proposal).toBe("running");
 
-    r = tickAnalysisWorker(r.entries, r.activeMatchId, 7000, 1000, 1000);
+    r = tickAnalysisWorker(r.entries, r.activeMatchId, 7000, 1000);
     const done = r.entries.find((e) => e.matchId === "/m/a");
     expect(done?.analysis.proposal).toBe("idle");
     expect(r.activeMatchId).toBeNull();
@@ -60,6 +66,7 @@ describe("reconcileQueueOnLaunch", () => {
           ...initialAnalysisAfterImport(),
           positioning: "stopped" as const,
           interruptedOnExit: true,
+          positioningLastFrame: null,
         },
       },
     ];

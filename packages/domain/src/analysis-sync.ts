@@ -13,6 +13,8 @@ export type PersistedAnalysis = {
   stoppedByUser: boolean;
   interruptedOnExit: boolean;
   stageStartedAtMs: number | null;
+  /** 位置取りで最後に書き込んだフレーム（match.json 上の進捗。ADR 0093） */
+  positioningLastFrame: number | null;
 };
 
 export type MatchQueueEntry = {
@@ -65,6 +67,7 @@ export function initialAnalysisAfterImport(): PersistedAnalysis {
     stoppedByUser: false,
     interruptedOnExit: false,
     stageStartedAtMs: null,
+    positioningLastFrame: null,
   };
 }
 
@@ -145,11 +148,29 @@ export function enqueueImportedMatch(
   return finalize(nextEntries, queue, importedAtMs);
 }
 
+/** 位置取り完了をキューへ反映（worker がフレーム処理を終えたあと） */
+export function completePositioningStage(
+  entries: MatchQueueEntry[],
+  activeMatchId: string | null,
+  matchId: string,
+  nowMs: number,
+): { entries: MatchQueueEntry[]; activeMatchId: string | null } {
+  let queue = buildQueueFromEntries(entries, activeMatchId);
+  queue = onPositioningComplete(queue, matchId);
+  let updated = mergeQueueIntoEntries(entries, queue).map((e) =>
+    e.matchId === matchId
+      ? { ...e, analysis: clearStageStarted(e.analysis) }
+      : e,
+  );
+  queue = buildQueueFromEntries(updated, queue.activeMatchId);
+  queue = startNextIfPossible(queue);
+  return finalize(updated, queue, nowMs);
+}
+
 export function tickAnalysisWorker(
   entries: MatchQueueEntry[],
   activeMatchId: string | null,
   nowMs: number,
-  positioningStubMs: number,
   proposalStubMs: number,
 ): { entries: MatchQueueEntry[]; activeMatchId: string | null } {
   let queue = buildQueueFromEntries(entries, activeMatchId);
@@ -175,16 +196,8 @@ export function tickAnalysisWorker(
     return { entries: withStage, activeMatchId: queue.activeMatchId };
   }
 
-  if (active.positioning === "running" && nowMs - started >= positioningStubMs) {
-    queue = onPositioningComplete(queue, matchId);
-    let updated = mergeQueueIntoEntries(withStage, queue).map((e) =>
-      e.matchId === matchId
-        ? { ...e, analysis: clearStageStarted(e.analysis) }
-        : e,
-    );
-    queue = buildQueueFromEntries(updated, queue.activeMatchId);
-    queue = startNextIfPossible(queue);
-    return finalize(updated, queue, nowMs);
+  if (active.positioning === "running") {
+    return { entries: withStage, activeMatchId: queue.activeMatchId };
   }
 
   if (active.proposal === "running" && nowMs - started >= proposalStubMs) {

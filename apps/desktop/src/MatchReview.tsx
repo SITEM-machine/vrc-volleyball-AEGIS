@@ -2,16 +2,27 @@ import { invoke } from "@tauri-apps/api/core";
 import { join } from "@tauri-apps/api/path";
 import { forgetMatchOpenHistory, type AppSettings } from "@vrc-volleyball/application";
 import {
+  ANALYSIS_LABEL_JA,
+  buildOverlayMap,
   formatMissingMatchFilesJa,
+  matchListAnalysisLabel,
   OVERHEAD_VIDEO_FILENAME,
   SIDE_VIDEO_FILENAME,
   clampSeekFrame,
+  type TacticsFrameOverlay,
 } from "@vrc-volleyball/domain";
 import {
   mapDiscoveryToCompleteness,
   type DiscoveredMatch,
 } from "@vrc-volleyball/infrastructure";
 import { useCallback, useEffect, useState } from "react";
+import {
+  positioningStore,
+  restartPositioningForMatch,
+  restartProposalForMatch,
+  resumeAnalysisForMatch,
+  stopAnalysisForMatch,
+} from "./analysisCoordinator";
 import { DualPreview } from "./DualPreview";
 import { saveAppSettings } from "./settingsStore";
 import { TacticsBoard } from "./TacticsBoard";
@@ -26,6 +37,10 @@ export type MatchReviewProps = {
     settings: AppSettings,
   ) => void;
   refreshDiscovered: () => Promise<DiscoveredMatch[]>;
+  onAnalysisUpdated: (
+    discovered: DiscoveredMatch[],
+    settings: AppSettings,
+  ) => void;
 };
 
 export function MatchReview(props: MatchReviewProps) {
@@ -36,6 +51,7 @@ export function MatchReview(props: MatchReviewProps) {
     onClose,
     onDeleted,
     refreshDiscovered,
+    onAnalysisUpdated,
   } = props;
 
   const record = match.record;
@@ -46,6 +62,10 @@ export function MatchReview(props: MatchReviewProps) {
   const [playing, setPlaying] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [overlayFrames, setOverlayFrames] = useState<
+    ReadonlyMap<number, TacticsFrameOverlay> | null
+  >(null);
+  const [analysisBusy, setAnalysisBusy] = useState(false);
 
   const matchEndFrame = record?.endFrame ?? 0;
   const matchStartFrame = record?.startFrame ?? 0;
@@ -68,6 +88,43 @@ export function MatchReview(props: MatchReviewProps) {
       cancelled = true;
     };
   }, [incomplete, match.folderPath, matchStartFrame]);
+
+  const reloadOverlays = useCallback(async () => {
+    if (!record) return;
+    const stored = await positioningStore.readAllFrames(match.folderPath);
+    setOverlayFrames(
+      buildOverlayMap(stored, record.resolution, record.displayNames),
+    );
+  }, [match.folderPath, record]);
+
+  useEffect(() => {
+    if (incomplete || !record) return;
+    void reloadOverlays();
+    const positioningActive =
+      record.analysis.positioning === "running" ||
+      record.analysis.positioning === "waiting";
+    if (!positioningActive) return;
+    const id = window.setInterval(() => void reloadOverlays(), 1500);
+    return () => window.clearInterval(id);
+  }, [incomplete, record, reloadOverlays, match.record?.analysis]);
+
+  async function runAnalysisAction(
+    action: (
+      discovered: DiscoveredMatch[],
+      settings: AppSettings,
+    ) => Promise<{ discovered: DiscoveredMatch[]; settings: AppSettings }>,
+  ) {
+    setAnalysisBusy(true);
+    try {
+      const discovered = await refreshDiscovered();
+      const result = await action(discovered, settings);
+      onSettingsChange(result.settings);
+      onAnalysisUpdated(result.discovered, result.settings);
+      await reloadOverlays();
+    } finally {
+      setAnalysisBusy(false);
+    }
+  }
 
   const onPlayheadFrameChange = useCallback(
     (frame: number) => {
@@ -105,6 +162,21 @@ export function MatchReview(props: MatchReviewProps) {
   }
 
   const title = record?.name ?? match.folderName;
+  const analysisLabel =
+    record != null
+      ? matchListAnalysisLabel({
+          matchId: match.folderPath,
+          importedAtMs: record.importedAtMs,
+          positioning: record.analysis.positioning,
+          proposal: record.analysis.proposal,
+          stoppedByUser: record.analysis.stoppedByUser,
+          interruptedOnExit: record.analysis.interruptedOnExit,
+        })
+      : null;
+  const progressText =
+    record?.analysis.positioningLastFrame != null
+      ? `位置取り: フレーム ${record.analysis.positioningLastFrame} / ${matchEndFrame}`
+      : null;
 
   return (
     <div className="match-review">
@@ -119,8 +191,85 @@ export function MatchReview(props: MatchReviewProps) {
               位置取りや提案の実行中も、この画面を開いたままにできます。
             </span>
           ) : null}
+          {analysisLabel ? (
+            <span className="badge badge-analysis">
+              {ANALYSIS_LABEL_JA[analysisLabel]}
+            </span>
+          ) : null}
+          {progressText ? (
+            <span className="muted match-review-sub">{progressText}</span>
+          ) : null}
         </div>
       </header>
+
+      {record && !incomplete ? (
+        <section className="analysis-controls" aria-label="解析操作">
+          <button
+            type="button"
+            disabled={
+              analysisBusy ||
+              (record.analysis.positioning !== "running" &&
+                record.analysis.proposal !== "running")
+            }
+            onClick={() =>
+              void runAnalysisAction((d, s) =>
+                stopAnalysisForMatch(d, s, match.folderPath),
+              )
+            }
+          >
+            止める
+          </button>
+          <button
+            type="button"
+            disabled={
+              analysisBusy ||
+              (record.analysis.positioning !== "stopped" &&
+                record.analysis.proposal !== "stopped")
+            }
+            onClick={() =>
+              void runAnalysisAction((d, s) =>
+                resumeAnalysisForMatch(d, s, match.folderPath),
+              )
+            }
+          >
+            再開
+          </button>
+          <button
+            type="button"
+            disabled={analysisBusy || record.analysis.positioning === "running"}
+            onClick={() => {
+              const ok = window.confirm(
+                "位置取りを最初からやり直します。取れた位置取りと提案は捨てます。",
+              );
+              if (!ok) return;
+              void runAnalysisAction((d, s) =>
+                restartPositioningForMatch(d, s, match.folderPath),
+              );
+            }}
+          >
+            位置取りをやり直す
+          </button>
+          <button
+            type="button"
+            disabled={
+              analysisBusy ||
+              record.analysis.positioning !== "idle" ||
+              record.analysis.proposal === "running"
+            }
+            onClick={() => {
+              const ok = window.confirm(
+                "提案を最初からやり直します。直した内容も捨てます。",
+              );
+              if (!ok) return;
+              void runAnalysisAction((d, s) =>
+                restartProposalForMatch(d, s, match.folderPath),
+              );
+            }}
+          >
+            提案をやり直す
+          </button>
+        </section>
+      ) : null}
 
       {incomplete ? (
         <section className="incomplete-panel" role="alert">
@@ -158,7 +307,7 @@ export function MatchReview(props: MatchReviewProps) {
               onPlayingChange={setPlaying}
             />
           </div>
-          <TacticsBoard playheadFrame={playheadFrame} frames={null} />
+          <TacticsBoard playheadFrame={playheadFrame} frames={overlayFrames} />
         </div>
       )}
     </div>

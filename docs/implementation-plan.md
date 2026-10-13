@@ -3,7 +3,7 @@
 ADR（`docs/adr/`）と `CONTEXT.md` が仕様の正。この文書は **実装順と完了条件** だけを固定する。
 各フェーズは縦スライス（ユーザーが触れる一連）で切る。横に「全部の型だけ」は作らない。
 
-最終更新の基準コミット: Phase 2 見直しシェル（作業ツリー）
+最終更新の基準コミット: Phase 3 位置取り + チェックポイント
 
 ---
 
@@ -14,7 +14,7 @@ ADR（`docs/adr/`）と `CONTEXT.md` が仕様の正。この文書は **実装�
 - 起動 → 試合一覧（走査 / 並び / 欠け印 / 解析バッジ）
 - 取り込み（2画面並列 / 1画面別・ffprobe 実測・並べプレビュー・区間書き出し + `match.json`）
 - 解析キュー状態機械（FIFO・1試合・起動再開・終了中断）を `match.json.analysis` に保存
-- worker は **3秒スタブ**（位置取り→提案→完了）
+- worker は位置取りを **フレーム単位 + checkpoint**（CPU 同梱経路）、提案のみ **3秒スタブ**
 - 一覧 → 見直し（並べプレビュー + 作戦ボード枠・シーク・戻る）。解析中も開ける
 
 ### あるが UI / 本番未接続
@@ -145,11 +145,19 @@ Phase 1 が望ましい（区間フレームが正しい）。やむなく並行
 
 ### 完了条件
 
-- [ ] 取り込み後、実フレームが進み `match.json.analysis` が進捗を反映
-- [ ] アプリ終了→再起動でチェックポイントから続く（人が止めた試合は自動再開しない）
-- [ ] 見直しの作戦ボードに、取れたフレームの配置が出る
-- [ ] GPU なしでも動く経路がある（0141）
-- [ ] `STUB_MS` による位置取り完了が消えている
+- [x] 取り込み後、実フレームが進み `match.json.analysis` が進捗を反映
+- [x] アプリ終了→再起動でチェックポイントから続く（人が止めた試合は自動再開しない）
+- [x] 見直しの作戦ボードに、取れたフレームの配置が出る
+- [x] GPU なしでも動く経路がある（0141）
+- [x] `STUB_MS` による位置取り完了が消えている
+
+### 永続化契約（Phase 3 で固定）
+
+| パス | 内容 |
+|------|------|
+| `positioning/checkpoint.json` | `nextFrame`（再開位置） |
+| `positioning/frames.jsonl` | 1行1フレーム。内部はピクセル + `heightPx`（0012, 0015） |
+| `match.json` `analysis.positioningLastFrame` | 一覧・見直し用の進捗 |
 
 ### 触りそうな場所
 
@@ -304,8 +312,8 @@ Phase 7 配布 … Phase 1–2 以降いつでも開始可（モデル同梱は 
 
 ## 次の一手（推奨）
 
-**Phase 3**（位置取り本物 + チェックポイント）から。
+**Phase 4**（提案 + ラリー UI）から。
 
-Phase 2 は完了（見直しシェル・recordMatchOpened・DualPreview 見直しモード・TacticsBoard 枠・欠け試合案内とフォルダ削除）。
+Phase 3 は完了（`packages/positioning`・checkpoint・CPU worker・作戦ボード反映・止める/再開/やり直し UI）。
 
-`/implement docs/implementation-plan.md の Phase 3` で開始できる。
+`/implement docs/implementation-plan.md の Phase 4` で開始できる。

@@ -9,10 +9,11 @@ export type TacticsBoardProps = {
   frames?: ReadonlyMap<number, TacticsFrameOverlay> | null;
 };
 
-const VIEW_W = 360;
-const VIEW_H = 520;
-const SIDE_W = (VIEW_W - 4) / 2;
+/** 実コートは 18m×9m。ネットを縦に挟むと全体は横:縦 = 2:1、片側は 9m 四方。 */
+const SIDE_W = 180;
+const VIEW_H = SIDE_W;
 const NET_W = 4;
+const VIEW_W = SIDE_W * 2 + NET_W;
 
 function masToBoardPoint(
   side: "left" | "right",
@@ -44,8 +45,8 @@ function SideCourt({ side }: { side: "left" | "right" }) {
         y={0}
         width={SIDE_W}
         height={VIEW_H}
-        fill="#e8dcc8"
-        stroke="#5a4a3a"
+        fill="#ea9630"
+        stroke="#ffffff"
         strokeWidth={2}
       />
       <line
@@ -53,7 +54,7 @@ function SideCourt({ side }: { side: "left" | "right" }) {
         y1={0}
         x2={attackX}
         y2={VIEW_H}
-        stroke="#5a4a3a"
+        stroke="#ffffff"
         strokeWidth={1.5}
         strokeDasharray="6 4"
       />
@@ -94,7 +95,9 @@ function OverlayMarks({ overlay }: { overlay: TacticsFrameOverlay }) {
             overlay.ball!.mas!.vertical,
             overlay.ball!.mas!.horizontal,
           );
-          return <circle cx={x} cy={y} r={4} fill="#e5a000" />;
+          return (
+            <circle cx={x} cy={y} r={4} fill="#e5a000" stroke="#1c3d5a" strokeWidth={1} />
+          );
         })()
       ) : null}
     </g>
@@ -120,7 +123,7 @@ export function TacticsBoard({ playheadFrame, frames }: TacticsBoardProps) {
           y={0}
           width={NET_W}
           height={VIEW_H}
-          fill="#333"
+          fill="#ffffff"
         />
         <SideCourt side="right" />
         {overlay ? <OverlayMarks overlay={overlay} /> : null}

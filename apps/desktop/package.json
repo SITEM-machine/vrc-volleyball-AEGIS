@@ -18,6 +18,7 @@
     "@vrc-volleyball/application": "workspace:*",
     "@vrc-volleyball/domain": "workspace:*",
     "@vrc-volleyball/infrastructure": "workspace:*",
+    "@vrc-volleyball/positioning": "workspace:*",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

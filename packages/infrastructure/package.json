@@ -14,7 +14,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@vrc-volleyball/domain": "workspace:*"
+    "@vrc-volleyball/domain": "workspace:*",
+    "@vrc-volleyball/positioning": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.15.3",

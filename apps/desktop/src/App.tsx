@@ -184,6 +184,10 @@ function App() {
             setScreen({ kind: "list" });
           }}
           refreshDiscovered={() => refresh(settings)}
+          onAnalysisUpdated={(discovered, nextSettings) => {
+            setSettings(nextSettings);
+            applyList(discovered, nextSettings);
+          }}
         />
       </main>
     );

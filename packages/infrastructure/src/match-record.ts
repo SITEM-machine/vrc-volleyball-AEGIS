@@ -33,6 +33,7 @@ export function createEmptyAnalysisState(): MatchRecord["analysis"] {
     stoppedByUser: false,
     interruptedOnExit: false,
     stageStartedAtMs: null,
+    positioningLastFrame: null,
   };
 }
 
@@ -44,6 +45,7 @@ export function analysisFromRecord(record: MatchRecord): PersistedAnalysis {
     stoppedByUser: a.stoppedByUser,
     interruptedOnExit: a.interruptedOnExit,
     stageStartedAtMs: a.stageStartedAtMs ?? null,
+    positioningLastFrame: a.positioningLastFrame ?? null,
   };
 }
 

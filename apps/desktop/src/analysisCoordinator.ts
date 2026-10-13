@@ -1,15 +1,25 @@
 import {
   afterImportAnalysisQueue,
+  applyEntriesToRecords,
+  entriesFromDiscovered,
   launchAnalysisQueue,
   persistAnalysisOnAppExit,
   tickAnalysisQueue,
   type AppSettings,
 } from "@vrc-volleyball/application";
+import {
+  restartMatchPositioning,
+  restartMatchProposalOnly,
+  resumeMatchAnalysis,
+  stopMatchAnalysis,
+} from "@vrc-volleyball/application";
 import type { DiscoveredMatch } from "@vrc-volleyball/infrastructure/discovered-match";
 import { persistDiscoveredRecords } from "./matchStore";
+import { createTauriPositioningStore } from "./positioningFileStore";
 import { saveAppSettings } from "./settingsStore";
 
-const STUB_MS = 3_000;
+const PROPOSAL_STUB_MS = 3_000;
+const positioningStore = createTauriPositioningStore();
 
 export async function bootstrapAnalysisQueue(
   discovered: DiscoveredMatch[],
@@ -53,12 +63,12 @@ export async function runAnalysisTick(
   discovered: DiscoveredMatch[],
   settings: AppSettings,
 ): Promise<{ discovered: DiscoveredMatch[]; settings: AppSettings }> {
-  const ticked = tickAnalysisQueue(
+  const ticked = await tickAnalysisQueue(
     discovered,
     settings.analysisActiveMatchId,
+    positioningStore,
     Date.now(),
-    STUB_MS,
-    STUB_MS,
+    PROPOSAL_STUB_MS,
   );
   await persistDiscoveredRecords(ticked.discovered);
   const nextSettings = {
@@ -77,3 +87,95 @@ export async function shutdownAnalysisQueue(
   await persistDiscoveredRecords(exited);
   await saveAppSettings({ ...settings, analysisActiveMatchId: null });
 }
+
+async function persistQueueChange(
+  discovered: DiscoveredMatch[],
+  settings: AppSettings,
+  entries: ReturnType<typeof entriesFromDiscovered>,
+  activeMatchId: string | null,
+): Promise<{ discovered: DiscoveredMatch[]; settings: AppSettings }> {
+  const nextDiscovered = applyEntriesToRecords(discovered, entries);
+  await persistDiscoveredRecords(nextDiscovered);
+  const nextSettings = { ...settings, analysisActiveMatchId: activeMatchId };
+  await saveAppSettings(nextSettings);
+  return { discovered: nextDiscovered, settings: nextSettings };
+}
+
+export async function stopAnalysisForMatch(
+  discovered: DiscoveredMatch[],
+  settings: AppSettings,
+  matchId: string,
+): Promise<{ discovered: DiscoveredMatch[]; settings: AppSettings }> {
+  const entries = entriesFromDiscovered(discovered);
+  const result = await stopMatchAnalysis(
+    entries,
+    settings.analysisActiveMatchId,
+    matchId,
+  );
+  return persistQueueChange(
+    discovered,
+    settings,
+    result.entries,
+    result.activeMatchId,
+  );
+}
+
+export async function resumeAnalysisForMatch(
+  discovered: DiscoveredMatch[],
+  settings: AppSettings,
+  matchId: string,
+): Promise<{ discovered: DiscoveredMatch[]; settings: AppSettings }> {
+  const entries = entriesFromDiscovered(discovered);
+  const result = await resumeMatchAnalysis(
+    entries,
+    settings.analysisActiveMatchId,
+    matchId,
+  );
+  return persistQueueChange(
+    discovered,
+    settings,
+    result.entries,
+    result.activeMatchId,
+  );
+}
+
+export async function restartPositioningForMatch(
+  discovered: DiscoveredMatch[],
+  settings: AppSettings,
+  matchId: string,
+): Promise<{ discovered: DiscoveredMatch[]; settings: AppSettings }> {
+  const entries = entriesFromDiscovered(discovered);
+  const result = await restartMatchPositioning(
+    entries,
+    settings.analysisActiveMatchId,
+    matchId,
+    positioningStore,
+  );
+  return persistQueueChange(
+    discovered,
+    settings,
+    result.entries,
+    result.activeMatchId,
+  );
+}
+
+export async function restartProposalForMatch(
+  discovered: DiscoveredMatch[],
+  settings: AppSettings,
+  matchId: string,
+): Promise<{ discovered: DiscoveredMatch[]; settings: AppSettings }> {
+  const entries = entriesFromDiscovered(discovered);
+  const result = await restartMatchProposalOnly(
+    entries,
+    settings.analysisActiveMatchId,
+    matchId,
+  );
+  return persistQueueChange(
+    discovered,
+    settings,
+    result.entries,
+    result.activeMatchId,
+  );
+}
+
+export { positioningStore };

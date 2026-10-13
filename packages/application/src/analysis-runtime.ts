@@ -10,6 +10,8 @@ import {
   applyAnalysisToRecord,
   type MatchRecord,
 } from "@vrc-volleyball/infrastructure";
+import type { PositioningStorePort } from "./positioning-port.js";
+import { tickPositioningIfRunning } from "./positioning-tick.js";
 
 export function entriesFromDiscovered(
   discovered: DiscoveredMatch[],
@@ -76,26 +78,75 @@ export function afterImportAnalysisQueue(
   };
 }
 
-export function tickAnalysisQueue(
+const PROPOSAL_STUB_MS = 3_000;
+
+function patchDiscoveredAnalysis(
+  discovered: DiscoveredMatch[],
+  matchId: string,
+  analysis: MatchRecord["analysis"],
+): DiscoveredMatch[] {
+  return discovered.map((d) => {
+    if (d.folderPath !== matchId || !d.record) return d;
+    return { ...d, record: applyAnalysisToRecord(d.record, analysis) };
+  });
+}
+
+export async function tickAnalysisQueue(
   discovered: DiscoveredMatch[],
   activeMatchId: string | null,
-  nowMs: number,
-  positioningStubMs = 3_000,
-  proposalStubMs = 3_000,
-): {
+  store: PositioningStorePort,
+  nowMs: number = Date.now(),
+  proposalStubMs: number = PROPOSAL_STUB_MS,
+): Promise<{
   discovered: DiscoveredMatch[];
   activeMatchId: string | null;
-} {
-  const entries = entriesFromDiscovered(discovered);
+}> {
+  let entries = entriesFromDiscovered(discovered);
+  let nextDiscovered = discovered;
+
+  const stagePrep = tickAnalysisWorker(
+    entries,
+    activeMatchId,
+    nowMs,
+    proposalStubMs,
+  );
+  entries = stagePrep.entries;
+  activeMatchId = stagePrep.activeMatchId;
+
+  if (activeMatchId) {
+    const target = nextDiscovered.find(
+      (d): d is DiscoveredMatch & { record: MatchRecord } =>
+        d.folderPath === activeMatchId && d.record !== null,
+    );
+    if (target?.record.analysis.positioning === "running") {
+      const pos = await tickPositioningIfRunning(
+        entries,
+        activeMatchId,
+        target.record,
+        activeMatchId,
+        store,
+        nowMs,
+      );
+      entries = pos.entries;
+      activeMatchId = pos.activeMatchId;
+      if (pos.recordPatch) {
+        nextDiscovered = patchDiscoveredAnalysis(
+          nextDiscovered,
+          target.folderPath,
+          { ...target.record.analysis, ...pos.recordPatch },
+        );
+      }
+    }
+  }
+
   const result = tickAnalysisWorker(
     entries,
     activeMatchId,
     nowMs,
-    positioningStubMs,
     proposalStubMs,
   );
   return {
-    discovered: applyEntriesToRecords(discovered, result.entries),
+    discovered: applyEntriesToRecords(nextDiscovered, result.entries),
     activeMatchId: result.activeMatchId,
   };
 }

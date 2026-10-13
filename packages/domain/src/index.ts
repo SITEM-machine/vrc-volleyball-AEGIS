@@ -10,6 +10,8 @@ export * from "./match-folder.js";
 export * from "./match-folder-name.js";
 export * from "./match-list-row.js";
 export * from "./match-list-sort.js";
+export * from "./positioning-height.js";
+export * from "./positioning-overlay.js";
 export * from "./rally.js";
 export * from "./seek-bounds.js";
 export * from "./tactics-board.js";
