@@ -94,6 +94,10 @@ export function ImportPanel({ settings, onImported }: Props) {
     return invoke<Mp4Probe>("probe_mp4_video", { path });
   }
 
+  async function allowPreviewPath(path: string): Promise<void> {
+    await invoke("allow_preview_video_path", { path });
+  }
+
   async function pickParallel() {
     setError(null);
     const selected = await open({
@@ -114,6 +118,7 @@ export function ImportPanel({ settings, onImported }: Props) {
         setError(importRejectMessage(validation.reason));
         return;
       }
+      await allowPreviewPath(selected);
       setParallelPath(selected);
       setProbeParallel(probe);
       setOverheadPath(null);
@@ -136,6 +141,7 @@ export function ImportPanel({ settings, onImported }: Props) {
     });
     if (typeof selected !== "string") return;
     try {
+      await allowPreviewPath(selected);
       const probe = await probePath(selected);
       if (kind === "overhead") {
         setOverheadPath(selected);

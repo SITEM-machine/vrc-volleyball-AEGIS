@@ -5,7 +5,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
 
-use video::{probe_mp4, rollback_import_dir, write_parallel_import, write_separate_import, Mp4Probe};
+use video::{
+    bundled_ffmpeg_tools, probe_mp4, rollback_import_dir, write_parallel_import,
+    write_separate_import, FfmpegTools, Mp4Probe,
+};
 
 struct ImportCancel(Mutex<Option<Arc<AtomicBool>>>);
 
@@ -32,9 +35,23 @@ fn ensure_matches_root(app: tauri::AppHandle) -> Result<String, String> {
     Ok(matches.to_string_lossy().into_owned())
 }
 
+fn ffmpeg_tools(app: &tauri::AppHandle) -> Result<FfmpegTools, String> {
+    let resource_dir = app.path().resource_dir().map_err(|e| e.to_string())?;
+    bundled_ffmpeg_tools(&resource_dir)
+}
+
 #[tauri::command]
-fn probe_mp4_video(path: String) -> Result<Mp4Probe, String> {
-    probe_mp4(&path)
+fn probe_mp4_video(app: tauri::AppHandle, path: String) -> Result<Mp4Probe, String> {
+    let tools = ffmpeg_tools(&app)?;
+    probe_mp4(&path, &tools.ffprobe)
+}
+
+/// 取り込みプレビュー用に、ユーザーが選んだ mp4 を asset プロトコルで読めるようにする。
+#[tauri::command]
+fn allow_preview_video_path(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    app.asset_protocol_scope()
+        .allow_file(std::path::Path::new(&path))
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -106,6 +123,8 @@ fn import_match_videos(
 
     check_cancel()?;
 
+    let tools = ffmpeg_tools(&app)?;
+
     let result = match mode.as_str() {
         "parallel" => {
             let src = parallel_src.ok_or_else(|| "並列元がありません".to_string())?;
@@ -117,6 +136,7 @@ fn import_match_videos(
                 end_frame,
                 fps,
                 hw,
+                &tools.ffmpeg,
                 cancel_ref,
             )
         }
@@ -130,6 +150,7 @@ fn import_match_videos(
                 start_frame,
                 end_frame,
                 fps,
+                &tools.ffmpeg,
                 cancel_ref,
             )
         }
@@ -157,6 +178,7 @@ pub fn run() {
             app_settings_dir,
             ensure_matches_root,
             probe_mp4_video,
+            allow_preview_video_path,
             begin_import_write,
             cancel_import_write,
             prepare_import_dir,

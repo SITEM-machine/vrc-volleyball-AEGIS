@@ -18,12 +18,29 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": {
+        "default-src": "'self' ipc: http://ipc.localhost",
+        "connect-src": "ipc: http://ipc.localhost http://localhost:1420 ws://localhost:1420",
+        "script-src": "'self' 'unsafe-eval'",
+        "style-src": "'unsafe-inline' 'self'",
+        "media-src": "'self' asset: http://asset.localhost https://asset.localhost blob:",
+        "img-src": "'self' asset: http://asset.localhost https://asset.localhost blob: data:"
+      },
+      "assetProtocol": {
+        "enable": true,
+        "scope": {
+          "requireLiteralLeadingDot": false,
+          "allow": ["$APPLOCALDATA/**"]
+        }
+      }
     }
   },
   "bundle": {
     "active": true,
     "targets": "all",
+    "resources": {
+      "resources/ffmpeg/": "ffmpeg/"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
