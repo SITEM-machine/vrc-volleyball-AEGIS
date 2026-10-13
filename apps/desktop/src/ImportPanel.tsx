@@ -10,8 +10,9 @@ import {
   type MatchFps,
 } from "@vrc-volleyball/domain";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { completeImportAnalysisQueue } from "./analysisCoordinator";
 import { DualPreview } from "./DualPreview";
 import { importRejectMessage } from "./importMessages";
@@ -24,6 +25,11 @@ type Mp4Probe = {
   height: number;
   lastFrame: number;
   metadataFps: number | null;
+};
+
+type ImportWriteProgress = {
+  overall: number;
+  label: string;
 };
 
 type Props = {
@@ -56,6 +62,22 @@ export function ImportPanel({ settings, onImported }: Props) {
     useState<ImportDisplayNames>(EMPTY_NAMES);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [writeProgress, setWriteProgress] = useState<ImportWriteProgress | null>(
+    null,
+  );
+
+  useEffect(() => {
+    if (!busy) return;
+    let unlisten: (() => void) | undefined;
+    void listen<ImportWriteProgress>("import-write-progress", (event) => {
+      setWriteProgress(event.payload);
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, [busy]);
 
   const previewReady = useMemo(() => {
     if (mode === "parallel") {
@@ -205,6 +227,7 @@ export function ImportPanel({ settings, onImported }: Props) {
       return;
     }
     setBusy(true);
+    setWriteProgress(null);
     setPlaying(false);
     try {
       await invoke("begin_import_write");
@@ -296,6 +319,7 @@ export function ImportPanel({ settings, onImported }: Props) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
+      setWriteProgress(null);
     }
   }
 
@@ -413,6 +437,21 @@ export function ImportPanel({ settings, onImported }: Props) {
       </details>
 
       {error ? <p className="error">{error}</p> : null}
+      {busy && writeProgress ? (
+        <div className="import-write-progress" aria-live="polite">
+          <div className="import-write-progress-label">
+            書き出し中: {writeProgress.label}（
+            {Math.round(writeProgress.overall * 100)}%）
+          </div>
+          <progress
+            className="import-write-progress-bar"
+            max={100}
+            value={Math.round(writeProgress.overall * 100)}
+          />
+        </div>
+      ) : busy ? (
+        <p className="muted import-write-progress-wait">書き出しを開始しています…</p>
+      ) : null}
       <div className="import-actions">
         <button type="button" disabled={busy || !previewReady} onClick={() => void submit()}>
           {busy ? "書き出し中…" : "確定して取り込む"}

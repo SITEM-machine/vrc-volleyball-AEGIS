@@ -7,6 +7,12 @@
     "core:default",
     "opener:default",
     "fs:default",
-    "dialog:default"
+    "fs:allow-stat",
+    "fs:allow-write-text-file",
+    "dialog:default",
+    {
+      "identifier": "core:event:allow-listen",
+      "allow": [{ "event": "import-write-progress" }]
+    }
   ]
 }

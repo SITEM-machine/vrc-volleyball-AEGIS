@@ -1,7 +1,9 @@
 use serde::Serialize;
+use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -12,16 +14,46 @@ pub struct Mp4Probe {
     pub metadata_fps: Option<f64>,
 }
 
-fn ffprobe_path() -> &'static str {
-    "ffprobe"
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportWriteProgress {
+    pub overall: f64,
+    pub label: String,
 }
 
-fn ffmpeg_path() -> &'static str {
-    "ffmpeg"
+pub struct FfmpegTools {
+    pub ffmpeg: std::path::PathBuf,
+    pub ffprobe: std::path::PathBuf,
 }
 
-pub fn probe_mp4(path: &str) -> Result<Mp4Probe, String> {
-    let out = Command::new(ffprobe_path())
+/// 書き出し中の ffmpeg 子プロセス。キャンセル時に kill する。
+pub struct FfmpegChildSlot(pub Mutex<Option<std::process::Child>>);
+
+pub struct FfmpegRunControl<'a> {
+    pub cancel: Option<&'a AtomicBool>,
+    pub child_slot: Option<&'a FfmpegChildSlot>,
+}
+
+/// ADR 0158: インストーラー同梱の ffmpeg / ffprobe だけを使う。
+pub fn bundled_ffmpeg_tools(resource_dir: &Path) -> Result<FfmpegTools, String> {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/ffmpeg");
+    let candidates = [
+        resource_dir.join("ffmpeg"),
+        resource_dir.join("resources/ffmpeg"),
+        manifest_dir,
+    ];
+    for dir in candidates {
+        let ffmpeg = dir.join("ffmpeg.exe");
+        let ffprobe = dir.join("ffprobe.exe");
+        if ffmpeg.is_file() && ffprobe.is_file() {
+            return Ok(FfmpegTools { ffmpeg, ffprobe });
+        }
+    }
+    Err("同梱の FFmpeg が見つかりません。アプリを入れ直してください。".into())
+}
+
+pub fn probe_mp4(path: &str, ffprobe: &Path) -> Result<Mp4Probe, String> {
+    let out = Command::new(ffprobe)
         .args([
             "-v",
             "error",
@@ -66,7 +98,7 @@ pub fn probe_mp4(path: &str) -> Result<Mp4Probe, String> {
     let last_frame = if let Some(n) = nb_frames {
         n.saturating_sub(1)
     } else {
-        probe_last_frame_by_count(path)?
+        probe_last_frame_by_count(path, ffprobe)?
     };
 
     let metadata_fps = stream
@@ -82,8 +114,8 @@ pub fn probe_mp4(path: &str) -> Result<Mp4Probe, String> {
     })
 }
 
-fn probe_last_frame_by_count(path: &str) -> Result<u32, String> {
-    let out = Command::new(ffprobe_path())
+fn probe_last_frame_by_count(path: &str, ffprobe: &Path) -> Result<u32, String> {
+    let out = Command::new(ffprobe)
         .args([
             "-v",
             "error",
@@ -137,14 +169,144 @@ fn import_cancelled(cancel: Option<&AtomicBool>) -> Result<(), String> {
     Ok(())
 }
 
-fn run_ffmpeg(args: &[&str]) -> Result<(), String> {
-    let status = Command::new(ffmpeg_path())
+fn lock_child_slot(slot: &FfmpegChildSlot) -> Result<std::sync::MutexGuard<'_, Option<std::process::Child>>, String> {
+    slot.0
+        .lock()
+        .map_err(|e: PoisonError<_>| e.to_string())
+}
+
+pub fn kill_active_ffmpeg(child_slot: &FfmpegChildSlot) {
+    if let Ok(mut guard) = child_slot.0.lock() {
+        if let Some(mut child) = guard.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// ffmpeg の stderr 行から `time=HH:MM:SS.xx` を秒に変換する。
+pub fn parse_ffmpeg_stderr_time_seconds(line: &str) -> Option<f64> {
+    let idx = line.find("time=")?;
+    let rest = &line[idx + 5..];
+    let end = rest
+        .find(|c: char| c.is_whitespace())
+        .unwrap_or(rest.len());
+    parse_hms_time_seconds(rest[..end].trim())
+}
+
+fn parse_hms_time_seconds(raw: &str) -> Option<f64> {
+    let (hms, frac) = match raw.split_once('.') {
+        Some((hms, frac)) => (hms, frac.parse::<f64>().ok()? / 10f64.powi(frac.len() as i32)),
+        None => (raw, 0.0),
+    };
+    let mut parts = hms.split(':');
+    let hours: f64 = parts.next()?.parse().ok()?;
+    let mins: f64 = parts.next()?.parse().ok()?;
+    let secs: f64 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(hours * 3600.0 + mins * 60.0 + secs + frac)
+}
+
+fn run_ffmpeg(
+    ffmpeg: &Path,
+    args: &[&str],
+    control: &FfmpegRunControl<'_>,
+    clip_duration_s: f64,
+    mut on_step_fraction: impl FnMut(f64),
+) -> Result<(), String> {
+    import_cancelled(control.cancel)?;
+
+    let mut child = Command::new(ffmpeg)
         .args(args)
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
-        .status()
+        .spawn()
         .map_err(|e| format!("ffmpeg を起動できません: {e}"))?;
+
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "ffmpeg の stderr を開けません".to_string())?;
+
+    if let Some(slot) = control.child_slot {
+        let mut guard = lock_child_slot(slot)?;
+        *guard = Some(child);
+        drop(guard);
+    } else {
+        // child_slot が無い場合はこのスコープで待つ
+        let reader = BufReader::new(stderr);
+        return finish_ffmpeg_without_slot(
+            child,
+            reader,
+            control,
+            clip_duration_s,
+            &mut on_step_fraction,
+        );
+    }
+
+    let slot = control.child_slot.unwrap();
+    let reader = BufReader::new(stderr);
+    for line in reader.lines() {
+        import_cancelled(control.cancel)?;
+        let line = line.map_err(|e| e.to_string())?;
+        if let Some(t) = parse_ffmpeg_stderr_time_seconds(&line) {
+            if clip_duration_s > 0.0 {
+                let frac = (t / clip_duration_s).clamp(0.0, 1.0);
+                on_step_fraction(frac);
+            }
+        }
+    }
+
+    import_cancelled(control.cancel)?;
+
+    let mut guard = lock_child_slot(slot)?;
+    let mut child = guard.take().ok_or_else(|| "ffmpeg プロセスがありません".to_string())?;
+    drop(guard);
+
+    let status = child
+        .wait()
+        .map_err(|e| format!("ffmpeg の終了待ちに失敗: {e}"))?;
+
+    if control.cancel.is_some_and(|f| f.load(Ordering::SeqCst)) {
+        return Err("取り込みをキャンセルしました".to_string());
+    }
+
     if status.success() {
+        on_step_fraction(1.0);
+        Ok(())
+    } else {
+        Err("ffmpeg が失敗しました".into())
+    }
+}
+
+fn finish_ffmpeg_without_slot(
+    mut child: std::process::Child,
+    reader: BufReader<std::process::ChildStderr>,
+    control: &FfmpegRunControl<'_>,
+    clip_duration_s: f64,
+    on_step_fraction: &mut impl FnMut(f64),
+) -> Result<(), String> {
+    for line in reader.lines() {
+        import_cancelled(control.cancel)?;
+        let line = line.map_err(|e| e.to_string())?;
+        if let Some(t) = parse_ffmpeg_stderr_time_seconds(&line) {
+            if clip_duration_s > 0.0 {
+                let frac = (t / clip_duration_s).clamp(0.0, 1.0);
+                on_step_fraction(frac);
+            }
+        }
+    }
+    import_cancelled(control.cancel)?;
+    let status = child
+        .wait()
+        .map_err(|e| format!("ffmpeg の終了待ちに失敗: {e}"))?;
+    if control.cancel.is_some_and(|f| f.load(Ordering::SeqCst)) {
+        return Err("取り込みをキャンセルしました".to_string());
+    }
+    if status.success() {
+        on_step_fraction(1.0);
         Ok(())
     } else {
         Err("ffmpeg が失敗しました".into())
@@ -162,7 +324,9 @@ pub fn write_separate_import(
     start_frame: u32,
     end_frame: u32,
     fps: u32,
-    cancel: Option<&AtomicBool>,
+    ffmpeg: &Path,
+    control: FfmpegRunControl<'_>,
+    mut on_progress: impl FnMut(ImportWriteProgress),
 ) -> Result<(), String> {
     std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
     let start_s = frame_to_seconds(start_frame, fps);
@@ -172,33 +336,70 @@ pub fn write_separate_import(
     let overhead_out = dest.join("overhead.mp4");
     let side_out = dest.join("side.mp4");
 
-    import_cancelled(cancel)?;
-    run_ffmpeg(&[
-        "-y",
-        "-ss",
-        &format!("{start_s}"),
-        "-i",
-        overhead_src,
-        "-t",
-        &format!("{duration}"),
-        "-c",
-        "copy",
-        overhead_out.to_str().unwrap(),
-    ])?;
+    on_progress(ImportWriteProgress {
+        overall: 0.0,
+        label: "見下ろし".into(),
+    });
 
-    import_cancelled(cancel)?;
-    run_ffmpeg(&[
-        "-y",
-        "-ss",
-        &format!("{start_s}"),
-        "-i",
-        side_src,
-        "-t",
-        &format!("{duration}"),
-        "-c",
-        "copy",
-        side_out.to_str().unwrap(),
-    ])?;
+    import_cancelled(control.cancel)?;
+    run_ffmpeg(
+        ffmpeg,
+        &[
+            "-y",
+            "-ss",
+            &format!("{start_s}"),
+            "-i",
+            overhead_src,
+            "-t",
+            &format!("{duration}"),
+            "-c",
+            "copy",
+            overhead_out.to_str().unwrap(),
+        ],
+        &control,
+        duration,
+        |step| {
+            on_progress(ImportWriteProgress {
+                overall: step * 0.5,
+                label: "見下ろし".into(),
+            });
+        },
+    )?;
+
+    on_progress(ImportWriteProgress {
+        overall: 0.5,
+        label: "横".into(),
+    });
+
+    import_cancelled(control.cancel)?;
+    run_ffmpeg(
+        ffmpeg,
+        &[
+            "-y",
+            "-ss",
+            &format!("{start_s}"),
+            "-i",
+            side_src,
+            "-t",
+            &format!("{duration}"),
+            "-c",
+            "copy",
+            side_out.to_str().unwrap(),
+        ],
+        &control,
+        duration,
+        |step| {
+            on_progress(ImportWriteProgress {
+                overall: 0.5 + step * 0.5,
+                label: "横".into(),
+            });
+        },
+    )?;
+
+    on_progress(ImportWriteProgress {
+        overall: 1.0,
+        label: "完了".into(),
+    });
 
     Ok(())
 }
@@ -210,7 +411,9 @@ pub fn write_parallel_import(
     end_frame: u32,
     fps: u32,
     half_width: u32,
-    cancel: Option<&AtomicBool>,
+    ffmpeg: &Path,
+    control: FfmpegRunControl<'_>,
+    mut on_progress: impl FnMut(ImportWriteProgress),
 ) -> Result<(), String> {
     std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
     let start_s = frame_to_seconds(start_frame, fps);
@@ -220,49 +423,103 @@ pub fn write_parallel_import(
     let overhead_out = dest.join("overhead.mp4");
     let side_out = dest.join("side.mp4");
 
-    import_cancelled(cancel)?;
-    run_ffmpeg(&[
-        "-y",
-        "-ss",
-        &format!("{start_s}"),
-        "-i",
-        parallel_src,
-        "-t",
-        &format!("{duration}"),
-        "-vf",
-        &format!("crop={half_width}:ih:0:0"),
-        "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-crf",
-        "18",
-        overhead_out.to_str().unwrap(),
-    ])?;
+    on_progress(ImportWriteProgress {
+        overall: 0.0,
+        label: "見下ろし".into(),
+    });
 
-    import_cancelled(cancel)?;
-    run_ffmpeg(&[
-        "-y",
-        "-ss",
-        &format!("{start_s}"),
-        "-i",
-        parallel_src,
-        "-t",
-        &format!("{duration}"),
-        "-vf",
-        &format!("crop={half_width}:ih:{half_width}:0"),
-        "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-crf",
-        "18",
-        side_out.to_str().unwrap(),
-    ])?;
+    import_cancelled(control.cancel)?;
+    run_ffmpeg(
+        ffmpeg,
+        &[
+            "-y",
+            "-ss",
+            &format!("{start_s}"),
+            "-i",
+            parallel_src,
+            "-t",
+            &format!("{duration}"),
+            "-vf",
+            &format!("crop={half_width}:ih:0:0"),
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "18",
+            overhead_out.to_str().unwrap(),
+        ],
+        &control,
+        duration,
+        |step| {
+            on_progress(ImportWriteProgress {
+                overall: step * 0.5,
+                label: "見下ろし".into(),
+            });
+        },
+    )?;
+
+    on_progress(ImportWriteProgress {
+        overall: 0.5,
+        label: "横".into(),
+    });
+
+    import_cancelled(control.cancel)?;
+    run_ffmpeg(
+        ffmpeg,
+        &[
+            "-y",
+            "-ss",
+            &format!("{start_s}"),
+            "-i",
+            parallel_src,
+            "-t",
+            &format!("{duration}"),
+            "-vf",
+            &format!("crop={half_width}:ih:{half_width}:0"),
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "18",
+            side_out.to_str().unwrap(),
+        ],
+        &control,
+        duration,
+        |step| {
+            on_progress(ImportWriteProgress {
+                overall: 0.5 + step * 0.5,
+                label: "横".into(),
+            });
+        },
+    )?;
+
+    on_progress(ImportWriteProgress {
+        overall: 1.0,
+        label: "完了".into(),
+    });
 
     Ok(())
 }
 
 pub fn rollback_import_dir(dest: &Path) {
     remove_dir_all_if_exists(dest);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_ffmpeg_time_from_stderr_line() {
+        let line = "frame=  100 fps=30 q=-1.0 size=    1024kB time=00:01:23.45 bitrate= 500.0kbits/s";
+        let secs = parse_ffmpeg_stderr_time_seconds(line).unwrap();
+        assert!((secs - 83.45).abs() < 0.01);
+    }
+
+    #[test]
+    fn parses_hms_with_hours() {
+        assert!((parse_hms_time_seconds("00:01:30.5").unwrap() - 90.5).abs() < 0.01);
+    }
 }

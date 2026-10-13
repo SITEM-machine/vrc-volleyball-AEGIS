@@ -3,14 +3,18 @@ mod video;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 use video::{
-    bundled_ffmpeg_tools, probe_mp4, rollback_import_dir, write_parallel_import,
-    write_separate_import, FfmpegTools, Mp4Probe,
+    bundled_ffmpeg_tools, kill_active_ffmpeg, probe_mp4, rollback_import_dir,
+    write_parallel_import, write_separate_import, FfmpegChildSlot, FfmpegRunControl, FfmpegTools,
+    ImportWriteProgress, Mp4Probe,
 };
 
-struct ImportCancel(Mutex<Option<Arc<AtomicBool>>>);
+struct ImportWriteSession {
+    cancel: Arc<AtomicBool>,
+    child_slot: Arc<FfmpegChildSlot>,
+}
 
 #[tauri::command]
 fn matches_parent_dir(app: tauri::AppHandle) -> Result<String, String> {
@@ -56,18 +60,17 @@ fn allow_preview_video_path(app: tauri::AppHandle, path: String) -> Result<(), S
 
 #[tauri::command]
 fn begin_import_write(app: tauri::AppHandle) {
-    let flag = Arc::new(AtomicBool::new(false));
-    if let Some(state) = app.try_state::<ImportCancel>() {
-        *state.0.lock().unwrap() = Some(flag);
+    if let Some(state) = app.try_state::<ImportWriteSession>() {
+        state.cancel.store(false, Ordering::SeqCst);
+        kill_active_ffmpeg(&state.child_slot);
     }
 }
 
 #[tauri::command]
 fn cancel_import_write(app: tauri::AppHandle) {
-    if let Some(state) = app.try_state::<ImportCancel>() {
-        if let Some(flag) = state.0.lock().unwrap().as_ref() {
-            flag.store(true, Ordering::SeqCst);
-        }
+    if let Some(state) = app.try_state::<ImportWriteSession>() {
+        state.cancel.store(true, Ordering::SeqCst);
+        kill_active_ffmpeg(&state.child_slot);
     }
 }
 
@@ -87,7 +90,7 @@ fn rollback_import_folder(folder_path: String) {
 }
 
 #[tauri::command]
-fn import_match_videos(
+async fn import_match_videos(
     app: tauri::AppHandle,
     matches_root: String,
     folder_name: String,
@@ -100,76 +103,101 @@ fn import_match_videos(
     fps: u32,
     half_width: Option<u32>,
 ) -> Result<String, String> {
-    let cancel_flag = app
-        .try_state::<ImportCancel>()
-        .and_then(|s| s.0.lock().ok().and_then(|g| g.clone()));
-
     let dest = PathBuf::from(&matches_root).join(&folder_name);
     if !dest.exists() {
         return Err("試合フォルダがありません".into());
     }
 
-    let cancel_ref = cancel_flag.as_deref();
-
-    let check_cancel = || -> Result<(), String> {
-        if let Some(flag) = &cancel_flag {
-            if flag.load(Ordering::SeqCst) {
-                rollback_import_dir(&dest);
-                return Err("取り込みをキャンセルしました".to_string());
-            }
-        }
-        Ok(())
-    };
-
-    check_cancel()?;
+    let cancel = app
+        .try_state::<ImportWriteSession>()
+        .map(|s| s.cancel.clone())
+        .ok_or_else(|| "書き出しセッションがありません".to_string())?;
+    let child_slot = app
+        .try_state::<ImportWriteSession>()
+        .map(|s| s.child_slot.clone())
+        .ok_or_else(|| "書き出しセッションがありません".to_string())?;
 
     let tools = ffmpeg_tools(&app)?;
 
-    let result = match mode.as_str() {
-        "parallel" => {
-            let src = parallel_src.ok_or_else(|| "並列元がありません".to_string())?;
-            let hw = half_width.ok_or_else(|| "分割幅がありません".to_string())?;
-            write_parallel_import(
-                &dest,
-                &src,
-                start_frame,
-                end_frame,
-                fps,
-                hw,
-                &tools.ffmpeg,
-                cancel_ref,
-            )
-        }
-        "separate" => {
-            let oh = overhead_src.ok_or_else(|| "見下ろしがありません".to_string())?;
-            let sd = side_src.ok_or_else(|| "横がありません".to_string())?;
-            write_separate_import(
-                &dest,
-                &oh,
-                &sd,
-                start_frame,
-                end_frame,
-                fps,
-                &tools.ffmpeg,
-                cancel_ref,
-            )
-        }
-        _ => Err("不明な取り込みモード".into()),
-    };
+    let app_for_progress = app.clone();
+    let dest_for_rollback = dest.clone();
+    let mode_owned = mode.clone();
 
-    if let Err(e) = result {
-        rollback_import_dir(&dest);
-        return Err(e);
-    }
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let control = FfmpegRunControl {
+            cancel: Some(cancel.as_ref()),
+            child_slot: Some(child_slot.as_ref()),
+        };
 
-    check_cancel()?;
-    Ok(dest.to_string_lossy().into_owned())
+        let emit = |progress: ImportWriteProgress| {
+            let _ = app_for_progress.emit("import-write-progress", progress);
+        };
+
+        let check_cancel = || -> Result<(), String> {
+            if cancel.load(Ordering::SeqCst) {
+                rollback_import_dir(&dest_for_rollback);
+                return Err("取り込みをキャンセルしました".to_string());
+            }
+            Ok(())
+        };
+
+        check_cancel()?;
+
+        let write_result = match mode_owned.as_str() {
+            "parallel" => {
+                let src = parallel_src.ok_or_else(|| "並列元がありません".to_string())?;
+                let hw = half_width.ok_or_else(|| "分割幅がありません".to_string())?;
+                write_parallel_import(
+                    &dest_for_rollback,
+                    &src,
+                    start_frame,
+                    end_frame,
+                    fps,
+                    hw,
+                    &tools.ffmpeg,
+                    control,
+                    |p| emit(p),
+                )
+            }
+            "separate" => {
+                let oh = overhead_src.ok_or_else(|| "見下ろしがありません".to_string())?;
+                let sd = side_src.ok_or_else(|| "横がありません".to_string())?;
+                write_separate_import(
+                    &dest_for_rollback,
+                    &oh,
+                    &sd,
+                    start_frame,
+                    end_frame,
+                    fps,
+                    &tools.ffmpeg,
+                    control,
+                    |p| emit(p),
+                )
+            }
+            _ => Err("不明な取り込みモード".into()),
+        };
+
+        if let Err(e) = write_result {
+            rollback_import_dir(&dest_for_rollback);
+            return Err(e);
+        }
+
+        check_cancel()?;
+        Ok(dest_for_rollback.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| format!("書き出しタスクの実行に失敗: {e}"))?;
+
+    result
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .manage(ImportCancel(Mutex::new(None)))
+        .manage(ImportWriteSession {
+            cancel: Arc::new(AtomicBool::new(false)),
+            child_slot: Arc::new(FfmpegChildSlot(Mutex::new(None))),
+        })
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
