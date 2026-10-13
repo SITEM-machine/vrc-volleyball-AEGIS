@@ -31,3 +31,13 @@ export function recordMatchOpened(
 export function clearPreferencesOnUninstallKeepMatches(): AppSettings {
   return { ...DEFAULT_APP_SETTINGS };
 }
+
+/** 試合フォルダ削除後に設定から外す（0072 の履歴） */
+export function forgetMatchOpenHistory(
+  settings: AppSettings,
+  matchId: string,
+): AppSettings {
+  const { [matchId]: _removed, ...lastOpenedByMatchId } =
+    settings.lastOpenedByMatchId;
+  return { ...settings, lastOpenedByMatchId };
+}
