@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager};
 
 use video::{
-    bundled_ffmpeg_tools, kill_active_ffmpeg, probe_mp4, rollback_import_dir,
-    write_parallel_import, write_separate_import, FfmpegChildSlot, FfmpegRunControl, FfmpegTools,
-    ImportWriteProgress, Mp4Probe,
+    bundled_ffmpeg_tools, emit_import_progress_quantized, kill_active_ffmpeg, probe_mp4,
+    rollback_import_dir, write_parallel_import, write_separate_import, FfmpegChildSlot,
+    FfmpegRunControl, FfmpegTools, ImportWriteProgress, Mp4Probe,
 };
 
 struct ImportWriteSession {
@@ -89,6 +89,34 @@ fn rollback_import_folder(folder_path: String) {
     rollback_import_dir(&PathBuf::from(folder_path));
 }
 
+/// ADR 0054, 0055: matches 配下の試合フォルダのみ削除
+#[tauri::command]
+fn delete_match_folder(app: tauri::AppHandle, folder_path: String) -> Result<(), String> {
+    let matches_root = {
+        let parent = matches_parent_dir(app.clone())?;
+        PathBuf::from(parent).join("matches")
+    };
+    let folder = PathBuf::from(&folder_path);
+    let folder_canon = folder
+        .canonicalize()
+        .map_err(|e| format!("フォルダを確認できません: {e}"))?;
+    let root_canon = matches_root
+        .canonicalize()
+        .map_err(|e| format!("試合フォルダの親を確認できません: {e}"))?;
+    if !folder_canon.starts_with(&root_canon) {
+        return Err("試合フォルダの場所が不正です".into());
+    }
+    if !folder_canon.is_dir() {
+        return Err("試合フォルダがありません".into());
+    }
+    std::fs::remove_dir_all(&folder_canon).map_err(|e| {
+        format!(
+            "フォルダを削除できませんでした（{}）: {e}",
+            folder_canon.to_string_lossy()
+        )
+    })
+}
+
 #[tauri::command]
 async fn import_match_videos(
     app: tauri::AppHandle,
@@ -129,8 +157,11 @@ async fn import_match_videos(
             child_slot: Some(child_slot.as_ref()),
         };
 
-        let emit = |progress: ImportWriteProgress| {
-            let _ = app_for_progress.emit("import-write-progress", progress);
+        let mut last_emitted_percent = -1;
+        let mut emit = |progress: ImportWriteProgress| {
+            emit_import_progress_quantized(&mut last_emitted_percent, progress, |p| {
+                let _ = app_for_progress.emit("import-write-progress", p);
+            });
         };
 
         let check_cancel = || -> Result<(), String> {
@@ -211,6 +242,7 @@ pub fn run() {
             cancel_import_write,
             prepare_import_dir,
             rollback_import_folder,
+            delete_match_folder,
             import_match_videos
         ])
         .run(tauri::generate_context!())

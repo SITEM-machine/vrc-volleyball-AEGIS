@@ -441,12 +441,12 @@ export function ImportPanel({ settings, onImported }: Props) {
         <div className="import-write-progress" aria-live="polite">
           <div className="import-write-progress-label">
             書き出し中: {writeProgress.label}（
-            {Math.round(writeProgress.overall * 100)}%）
+            {Math.floor(writeProgress.overall * 100)}%）
           </div>
           <progress
             className="import-write-progress-bar"
             max={100}
-            value={Math.round(writeProgress.overall * 100)}
+            value={Math.floor(writeProgress.overall * 100)}
           />
         </div>
       ) : busy ? (

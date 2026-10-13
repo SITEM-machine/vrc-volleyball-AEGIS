@@ -2,8 +2,9 @@ use serde::Serialize;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -32,6 +33,34 @@ pub struct FfmpegChildSlot(pub Mutex<Option<std::process::Child>>);
 pub struct FfmpegRunControl<'a> {
     pub cancel: Option<&'a AtomicBool>,
     pub child_slot: Option<&'a FfmpegChildSlot>,
+}
+
+/// 0〜100% を 1% 刻みでだけ emit する（飛びを埋める）。
+pub fn emit_import_progress_quantized(
+    last_percent: &mut i32,
+    progress: ImportWriteProgress,
+    mut emit: impl FnMut(ImportWriteProgress),
+) {
+    let target = (progress.overall * 100.0).floor() as i32;
+    let target = target.clamp(0, 100);
+    for p in (*last_percent + 1)..=target {
+        emit(ImportWriteProgress {
+            overall: p as f64 / 100.0,
+            label: progress.label.clone(),
+        });
+    }
+    *last_percent = (*last_percent).max(target);
+}
+
+fn fraction_from_elapsed(elapsed_s: f64, clip_duration_s: f64) -> f64 {
+    if clip_duration_s <= 0.0 {
+        return 0.0;
+    }
+    (elapsed_s / clip_duration_s).clamp(0.0, 0.999)
+}
+
+fn fraction_to_milli(frac: f64) -> u64 {
+    (frac.clamp(0.0, 1.0) * 1000.0) as u64
 }
 
 /// ADR 0158: インストーラー同梱の ffmpeg / ffprobe だけを使う。
@@ -209,6 +238,64 @@ fn parse_hms_time_seconds(raw: &str) -> Option<f64> {
     Some(hours * 3600.0 + mins * 60.0 + secs + frac)
 }
 
+fn consume_stderr_into_progress(
+    reader: BufReader<std::process::ChildStderr>,
+    clip_duration_s: f64,
+    progress_milli: Arc<AtomicU64>,
+    stderr_done: Arc<AtomicBool>,
+) {
+    for line in reader.lines() {
+        if let Ok(line) = line {
+            if let Some(t) = parse_ffmpeg_stderr_time_seconds(&line) {
+                if clip_duration_s > 0.0 {
+                    let frac = (t / clip_duration_s).clamp(0.0, 1.0);
+                    progress_milli.fetch_max(fraction_to_milli(frac), Ordering::Relaxed);
+                }
+            }
+        }
+    }
+    stderr_done.store(true, Ordering::SeqCst);
+}
+
+fn poll_ffmpeg_progress(
+    control: &FfmpegRunControl<'_>,
+    clip_duration_s: f64,
+    progress_milli: &AtomicU64,
+    stderr_done: &AtomicBool,
+    started: Instant,
+    mut on_step_fraction: impl FnMut(f64),
+) -> Result<(), String> {
+    while !stderr_done.load(Ordering::SeqCst) {
+        import_cancelled(control.cancel)?;
+        if clip_duration_s > 0.0 {
+            let est = fraction_from_elapsed(started.elapsed().as_secs_f64(), clip_duration_s);
+            progress_milli.fetch_max(fraction_to_milli(est), Ordering::Relaxed);
+        }
+        let frac = progress_milli.load(Ordering::Relaxed) as f64 / 1000.0;
+        on_step_fraction(frac);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
+}
+
+fn wait_ffmpeg_exit(
+    control: &FfmpegRunControl<'_>,
+    mut wait: impl FnMut() -> Result<std::process::ExitStatus, String>,
+    mut on_step_fraction: impl FnMut(f64),
+) -> Result<(), String> {
+    import_cancelled(control.cancel)?;
+    let status = wait()?;
+    if control.cancel.is_some_and(|f| f.load(Ordering::SeqCst)) {
+        return Err("取り込みをキャンセルしました".to_string());
+    }
+    if status.success() {
+        on_step_fraction(1.0);
+        Ok(())
+    } else {
+        Err("ffmpeg が失敗しました".into())
+    }
+}
+
 fn run_ffmpeg(
     ffmpeg: &Path,
     args: &[&str],
@@ -230,86 +317,68 @@ fn run_ffmpeg(
         .take()
         .ok_or_else(|| "ffmpeg の stderr を開けません".to_string())?;
 
+    let progress_milli = Arc::new(AtomicU64::new(0));
+    let stderr_done = Arc::new(AtomicBool::new(false));
+    let started = Instant::now();
+
     if let Some(slot) = control.child_slot {
         let mut guard = lock_child_slot(slot)?;
         *guard = Some(child);
         drop(guard);
-    } else {
-        // child_slot が無い場合はこのスコープで待つ
-        let reader = BufReader::new(stderr);
-        return finish_ffmpeg_without_slot(
-            child,
-            reader,
-            control,
-            clip_duration_s,
-            &mut on_step_fraction,
-        );
-    }
 
-    let slot = control.child_slot.unwrap();
-    let reader = BufReader::new(stderr);
-    for line in reader.lines() {
+        let slot = control.child_slot.unwrap();
+        let pm = progress_milli.clone();
+        let done = stderr_done.clone();
+        std::thread::scope(|s| {
+            s.spawn(move || {
+                consume_stderr_into_progress(BufReader::new(stderr), clip_duration_s, pm, done);
+            });
+            poll_ffmpeg_progress(
+                control,
+                clip_duration_s,
+                &progress_milli,
+                &stderr_done,
+                started,
+                &mut on_step_fraction,
+            )
+        })?;
+
         import_cancelled(control.cancel)?;
-        let line = line.map_err(|e| e.to_string())?;
-        if let Some(t) = parse_ffmpeg_stderr_time_seconds(&line) {
-            if clip_duration_s > 0.0 {
-                let frac = (t / clip_duration_s).clamp(0.0, 1.0);
-                on_step_fraction(frac);
-            }
-        }
-    }
 
-    import_cancelled(control.cancel)?;
+        let mut guard = lock_child_slot(slot)?;
+        let mut child = guard
+            .take()
+            .ok_or_else(|| "ffmpeg プロセスがありません".to_string())?;
+        drop(guard);
 
-    let mut guard = lock_child_slot(slot)?;
-    let mut child = guard.take().ok_or_else(|| "ffmpeg プロセスがありません".to_string())?;
-    drop(guard);
-
-    let status = child
-        .wait()
-        .map_err(|e| format!("ffmpeg の終了待ちに失敗: {e}"))?;
-
-    if control.cancel.is_some_and(|f| f.load(Ordering::SeqCst)) {
-        return Err("取り込みをキャンセルしました".to_string());
-    }
-
-    if status.success() {
-        on_step_fraction(1.0);
-        Ok(())
+        wait_ffmpeg_exit(control, || {
+            child
+                .wait()
+                .map_err(|e| format!("ffmpeg の終了待ちに失敗: {e}"))
+        }, on_step_fraction)
     } else {
-        Err("ffmpeg が失敗しました".into())
-    }
-}
-
-fn finish_ffmpeg_without_slot(
-    mut child: std::process::Child,
-    reader: BufReader<std::process::ChildStderr>,
-    control: &FfmpegRunControl<'_>,
-    clip_duration_s: f64,
-    on_step_fraction: &mut impl FnMut(f64),
-) -> Result<(), String> {
-    for line in reader.lines() {
-        import_cancelled(control.cancel)?;
-        let line = line.map_err(|e| e.to_string())?;
-        if let Some(t) = parse_ffmpeg_stderr_time_seconds(&line) {
-            if clip_duration_s > 0.0 {
-                let frac = (t / clip_duration_s).clamp(0.0, 1.0);
-                on_step_fraction(frac);
-            }
-        }
-    }
-    import_cancelled(control.cancel)?;
-    let status = child
-        .wait()
-        .map_err(|e| format!("ffmpeg の終了待ちに失敗: {e}"))?;
-    if control.cancel.is_some_and(|f| f.load(Ordering::SeqCst)) {
-        return Err("取り込みをキャンセルしました".to_string());
-    }
-    if status.success() {
-        on_step_fraction(1.0);
-        Ok(())
-    } else {
-        Err("ffmpeg が失敗しました".into())
+        std::thread::scope(|s| {
+            s.spawn({
+                let pm = progress_milli.clone();
+                let done = stderr_done.clone();
+                move || {
+                    consume_stderr_into_progress(BufReader::new(stderr), clip_duration_s, pm, done);
+                }
+            });
+            poll_ffmpeg_progress(
+                control,
+                clip_duration_s,
+                &progress_milli,
+                &stderr_done,
+                started,
+                &mut on_step_fraction,
+            )
+        })?;
+        wait_ffmpeg_exit(control, || {
+            child
+                .wait()
+                .map_err(|e| format!("ffmpeg の終了待ちに失敗: {e}"))
+        }, on_step_fraction)
     }
 }
 
@@ -521,5 +590,29 @@ mod tests {
     #[test]
     fn parses_hms_with_hours() {
         assert!((parse_hms_time_seconds("00:01:30.5").unwrap() - 90.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn quantize_progress_fills_one_percent_steps() {
+        let mut last = -1;
+        let mut emitted: Vec<i32> = Vec::new();
+        emit_import_progress_quantized(
+            &mut last,
+            ImportWriteProgress {
+                overall: 0.03,
+                label: "見下ろし".into(),
+            },
+            |p| emitted.push((p.overall * 100.0).round() as i32),
+        );
+        assert_eq!(emitted, vec![0, 1, 2, 3]);
+        emit_import_progress_quantized(
+            &mut last,
+            ImportWriteProgress {
+                overall: 0.06,
+                label: "見下ろし".into(),
+            },
+            |p| emitted.push((p.overall * 100.0).round() as i32),
+        );
+        assert_eq!(emitted, vec![0, 1, 2, 3, 4, 5, 6]);
     }
 }
