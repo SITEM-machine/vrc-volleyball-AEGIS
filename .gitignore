@@ -6,3 +6,4 @@ apps/desktop/src-tauri/resources/ffmpeg/*.exe
 apps/desktop/src-tauri/resources/ffmpeg/_download/
 *.log
 .DS_Store
+.tmp-ref-frame/
