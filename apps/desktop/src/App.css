@@ -10,6 +10,10 @@
   padding: 1.5rem;
 }
 
+.app-wide {
+  max-width: 1200px;
+}
+
 .header {
   display: flex;
   align-items: center;
@@ -55,11 +59,32 @@
   background: #fff;
   border: 1px solid #ddd;
   border-radius: 8px;
-  padding: 0.75rem 1rem;
+  padding: 0;
+  overflow: hidden;
+}
+
+.match-open {
+  width: 100%;
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 1rem;
+  padding: 0.75rem 1rem;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+}
+
+.match-open:hover {
+  background: #f3f6fb;
+}
+
+.match-open:focus-visible {
+  outline: 2px solid #036;
+  outline-offset: -2px;
 }
 
 .match-main {
@@ -286,4 +311,82 @@
 
 .import-write-progress-wait {
   margin: 0.75rem 0 0;
+}
+
+.match-review-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.back-button {
+  padding: 0.35rem 0.65rem;
+  flex-shrink: 0;
+}
+
+.match-review-title h1 {
+  margin: 0;
+  font-size: 1.35rem;
+}
+
+.match-review-sub {
+  display: block;
+  font-size: 0.85rem;
+  margin-top: 0.25rem;
+}
+
+.match-review-body {
+  display: grid;
+  grid-template-columns: 1fr minmax(200px, 280px);
+  gap: 1rem;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .match-review-body {
+    grid-template-columns: 1fr;
+  }
+}
+
+.incomplete-panel {
+  background: #fff;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  padding: 1.25rem;
+}
+
+.incomplete-panel h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.1rem;
+}
+
+.incomplete-path {
+  word-break: break-all;
+  font-size: 0.85rem;
+}
+
+.tactics-board-wrap {
+  background: #fff;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  padding: 0.75rem;
+}
+
+.tactics-board-title {
+  font-size: 0.85rem;
+  font-weight: 600;
+  display: block;
+  margin-bottom: 0.5rem;
+}
+
+.tactics-board {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.tactics-board-frame {
+  margin: 0.35rem 0 0;
+  font-size: 0.8rem;
 }

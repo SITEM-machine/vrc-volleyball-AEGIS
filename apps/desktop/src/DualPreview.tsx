@@ -7,6 +7,8 @@ import {
 import { useEffect, useRef } from "react";
 
 export type DualPreviewProps = {
+  /** import: 取り込み区間 UI。review: シークのみ（0120） */
+  mode?: "import" | "review";
   layout: "parallel" | "separate";
   fps: MatchFps;
   parallelPath?: string | null;
@@ -16,8 +18,8 @@ export type DualPreviewProps = {
   onPlayheadFrameChange: (frame: number) => void;
   matchStartFrame: number;
   matchEndFrame: number;
-  onMatchStartFrameChange: (frame: number) => void;
-  onMatchEndFrameChange: (frame: number) => void;
+  onMatchStartFrameChange?: (frame: number) => void;
+  onMatchEndFrameChange?: (frame: number) => void;
   sourceLastFrame: number;
   playing: boolean;
   onPlayingChange: (playing: boolean) => void;
@@ -84,6 +86,7 @@ function PreviewVideo({
 
 export function DualPreview(props: DualPreviewProps) {
   const {
+    mode = "import",
     layout,
     fps,
     parallelPath,
@@ -180,42 +183,48 @@ export function DualPreview(props: DualPreviewProps) {
           />
           <span>{playheadFrame}</span>
         </label>
-        <div className="dual-preview-bound-row">
-          <span>
-            試合開始: {matchStartFrame}{" "}
-            <button
-              type="button"
-              onClick={() =>
-                onMatchStartFrameChange(
-                  clampImportStartFrame(
-                    playheadFrame,
-                    matchEndFrame,
-                    sourceLastFrame,
-                  ),
-                )
-              }
-            >
-              いまのコマを開始に
-            </button>
-          </span>
-          <span>
-            試合終了: {matchEndFrame}{" "}
-            <button
-              type="button"
-              onClick={() =>
-                onMatchEndFrameChange(
-                  clampImportEndFrame(
-                    matchStartFrame,
-                    playheadFrame,
-                    sourceLastFrame,
-                  ),
-                )
-              }
-            >
-              いまのコマを終了に
-            </button>
-          </span>
-        </div>
+        {mode === "import" ? (
+          <div className="dual-preview-bound-row">
+            <span>
+              試合開始: {matchStartFrame}{" "}
+              <button
+                type="button"
+                onClick={() =>
+                  onMatchStartFrameChange?.(
+                    clampImportStartFrame(
+                      playheadFrame,
+                      matchEndFrame,
+                      sourceLastFrame,
+                    ),
+                  )
+                }
+              >
+                いまのコマを開始に
+              </button>
+            </span>
+            <span>
+              試合終了: {matchEndFrame}{" "}
+              <button
+                type="button"
+                onClick={() =>
+                  onMatchEndFrameChange?.(
+                    clampImportEndFrame(
+                      matchStartFrame,
+                      playheadFrame,
+                      sourceLastFrame,
+                    ),
+                  )
+                }
+              >
+                いまのコマを終了に
+              </button>
+            </span>
+          </div>
+        ) : (
+          <p className="muted">
+            フレーム {playheadFrame} / {matchEndFrame}
+          </p>
+        )}
         <div className="dual-preview-transport">
           <button
             type="button"
