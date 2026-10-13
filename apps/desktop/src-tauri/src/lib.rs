@@ -55,6 +55,21 @@ fn cancel_import_write(app: tauri::AppHandle) {
 }
 
 #[tauri::command]
+fn prepare_import_dir(matches_root: String, folder_name: String) -> Result<String, String> {
+    let dest = PathBuf::from(&matches_root).join(&folder_name);
+    if dest.exists() {
+        return Err("同名の試合フォルダが既にあります".into());
+    }
+    std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
+    Ok(dest.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn rollback_import_folder(folder_path: String) {
+    rollback_import_dir(&PathBuf::from(folder_path));
+}
+
+#[tauri::command]
 fn import_match_videos(
     app: tauri::AppHandle,
     matches_root: String,
@@ -73,9 +88,11 @@ fn import_match_videos(
         .and_then(|s| s.0.lock().ok().and_then(|g| g.clone()));
 
     let dest = PathBuf::from(&matches_root).join(&folder_name);
-    if dest.exists() {
-        return Err("同名の試合フォルダが既にあります".into());
+    if !dest.exists() {
+        return Err("試合フォルダがありません".into());
     }
+
+    let cancel_ref = cancel_flag.as_deref();
 
     let check_cancel = || -> Result<(), String> {
         if let Some(flag) = &cancel_flag {
@@ -100,12 +117,21 @@ fn import_match_videos(
                 end_frame,
                 fps,
                 hw,
+                cancel_ref,
             )
         }
         "separate" => {
             let oh = overhead_src.ok_or_else(|| "見下ろしがありません".to_string())?;
             let sd = side_src.ok_or_else(|| "横がありません".to_string())?;
-            write_separate_import(&dest, &oh, &sd, start_frame, end_frame, fps)
+            write_separate_import(
+                &dest,
+                &oh,
+                &sd,
+                start_frame,
+                end_frame,
+                fps,
+                cancel_ref,
+            )
         }
         _ => Err("不明な取り込みモード".into()),
     };
@@ -133,6 +159,8 @@ pub fn run() {
             probe_mp4_video,
             begin_import_write,
             cancel_import_write,
+            prepare_import_dir,
+            rollback_import_folder,
             import_match_videos
         ])
         .run(tauri::generate_context!())

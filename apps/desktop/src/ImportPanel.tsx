@@ -250,20 +250,30 @@ export function ImportPanel({ settings, onImported }: Props) {
           ? splitHalfDimensions(plan.record.resolution).width
           : undefined;
 
-      const folderPath = await invoke<string>("import_match_videos", {
+      const folderPath = await invoke<string>("prepare_import_dir", {
         matchesRoot: matchesDir,
         folderName: plan.folderName,
-        mode: plan.mode,
-        parallelSrc: parallelPath,
-        overheadSrc: overheadPath,
-        sideSrc: sidePath,
-        startFrame: matchStartFrame,
-        endFrame: matchEndFrame,
-        fps,
-        halfWidth,
       });
 
-      await writeMatchRecord(folderPath, plan.record);
+      try {
+        await writeMatchRecord(folderPath, plan.record);
+
+        await invoke<string>("import_match_videos", {
+          matchesRoot: matchesDir,
+          folderName: plan.folderName,
+          mode: plan.mode,
+          parallelSrc: parallelPath,
+          overheadSrc: overheadPath,
+          sideSrc: sidePath,
+          startFrame: matchStartFrame,
+          endFrame: matchEndFrame,
+          fps,
+          halfWidth,
+        });
+      } catch (writeError) {
+        await invoke("rollback_import_folder", { folderPath });
+        throw writeError;
+      }
 
       let nextDiscovered = await discoverMatchesTauri(matchesDir);
       const result = await completeImportAnalysisQueue(

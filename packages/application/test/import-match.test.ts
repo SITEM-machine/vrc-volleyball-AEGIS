@@ -72,6 +72,48 @@ describe("planImportMatch", () => {
     expect(plan).toEqual({ ok: false, reason: "invalid-parallel-resolution" });
   });
 
+  it("rejects non fhd/4k separate resolution", () => {
+    const plan = planImportMatch({
+      mode: "separate",
+      overheadFilename: "a.mp4",
+      sideFilename: "b.mp4",
+      overheadWidth: 1280,
+      overheadHeight: 720,
+      sideWidth: 1280,
+      sideHeight: 720,
+      overheadLastFrame: 10,
+      sideLastFrame: 10,
+      fps: 30,
+      sourceStartFrame: 0,
+      sourceEndFrame: 10,
+      importedAtMs: 1,
+      existingFolderNames: [],
+      displayNames: emptyNames,
+    });
+    expect(plan).toEqual({ ok: false, reason: "invalid-resolution" });
+  });
+
+  it("rejects separate bounds when shorter side ends early", () => {
+    const plan = planImportMatch({
+      mode: "separate",
+      overheadFilename: "a.mp4",
+      sideFilename: "b.mp4",
+      overheadWidth: 1920,
+      overheadHeight: 1080,
+      sideWidth: 1920,
+      sideHeight: 1080,
+      overheadLastFrame: 900,
+      sideLastFrame: 400,
+      fps: 30,
+      sourceStartFrame: 0,
+      sourceEndFrame: 500,
+      importedAtMs: 1,
+      existingFolderNames: [],
+      displayNames: emptyNames,
+    });
+    expect(plan).toEqual({ ok: false, reason: "separate-bounds-not-in-both" });
+  });
+
   it("rejects invalid extension", () => {
     const plan = planImportMatch({
       mode: "separate",

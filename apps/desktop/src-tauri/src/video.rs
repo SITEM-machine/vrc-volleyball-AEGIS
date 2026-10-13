@@ -1,6 +1,7 @@
 use serde::Serialize;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -129,6 +130,13 @@ fn frame_to_seconds(frame: u32, fps: u32) -> f64 {
     frame as f64 / fps as f64
 }
 
+fn import_cancelled(cancel: Option<&AtomicBool>) -> Result<(), String> {
+    if cancel.is_some_and(|f| f.load(Ordering::SeqCst)) {
+        return Err("取り込みをキャンセルしました".to_string());
+    }
+    Ok(())
+}
+
 fn run_ffmpeg(args: &[&str]) -> Result<(), String> {
     let status = Command::new(ffmpeg_path())
         .args(args)
@@ -154,6 +162,7 @@ pub fn write_separate_import(
     start_frame: u32,
     end_frame: u32,
     fps: u32,
+    cancel: Option<&AtomicBool>,
 ) -> Result<(), String> {
     std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
     let start_s = frame_to_seconds(start_frame, fps);
@@ -163,6 +172,7 @@ pub fn write_separate_import(
     let overhead_out = dest.join("overhead.mp4");
     let side_out = dest.join("side.mp4");
 
+    import_cancelled(cancel)?;
     run_ffmpeg(&[
         "-y",
         "-ss",
@@ -176,6 +186,7 @@ pub fn write_separate_import(
         overhead_out.to_str().unwrap(),
     ])?;
 
+    import_cancelled(cancel)?;
     run_ffmpeg(&[
         "-y",
         "-ss",
@@ -199,6 +210,7 @@ pub fn write_parallel_import(
     end_frame: u32,
     fps: u32,
     half_width: u32,
+    cancel: Option<&AtomicBool>,
 ) -> Result<(), String> {
     std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
     let start_s = frame_to_seconds(start_frame, fps);
@@ -208,6 +220,7 @@ pub fn write_parallel_import(
     let overhead_out = dest.join("overhead.mp4");
     let side_out = dest.join("side.mp4");
 
+    import_cancelled(cancel)?;
     run_ffmpeg(&[
         "-y",
         "-ss",
@@ -227,6 +240,7 @@ pub fn write_parallel_import(
         overhead_out.to_str().unwrap(),
     ])?;
 
+    import_cancelled(cancel)?;
     run_ffmpeg(&[
         "-y",
         "-ss",
