@@ -3,10 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { MATCH_MARKER_KIND } from "@vrc-volleyball/domain";
-import {
-  discoverMatches,
-  mapDiscoveryToCompleteness,
-} from "../src/filesystem-match-store.js";
+import { discoverMatches } from "../src/filesystem-match-store.js";
+import { mapDiscoveryToCompleteness } from "../src/match-completeness.js";
 import { createEmptyAnalysisState } from "../src/match-record.js";
 
 const tmpDirs: string[] = [];
@@ -34,6 +32,10 @@ describe("discoverMatches", () => {
         resolution: "fhd",
         startFrame: 0,
         endFrame: 100,
+        displayNames: {
+          left: ["", "", "", ""],
+          right: ["", "", "", ""],
+        },
         rallies: [],
         analysis: createEmptyAnalysisState(),
       }),

@@ -4,11 +4,10 @@ import {
   MATCH_MARKER_FILENAME,
   OVERHEAD_VIDEO_FILENAME,
   SIDE_VIDEO_FILENAME,
-  isMatchIncomplete,
-  missingRequiredMatchFiles,
 } from "@vrc-volleyball/domain";
 import { isMatchRecord, type MatchRecord } from "./match-record.js";
 import type { DiscoveredMatch } from "./discovered-match.js";
+export { mapDiscoveryToCompleteness } from "./match-completeness.js";
 
 export type { DiscoveredMatch };
 
@@ -74,22 +73,6 @@ export async function discoverMatches(
   }
 
   return results;
-}
-
-export function mapDiscoveryToCompleteness(d: DiscoveredMatch) {
-  const missing = missingRequiredMatchFiles({
-    hasMarker: d.hasMarker && d.record !== null,
-    hasOverheadVideo: d.hasOverheadVideo,
-    hasSideVideo: d.hasSideVideo,
-  });
-  return {
-    incomplete: isMatchIncomplete({
-      hasMarker: d.hasMarker && d.record !== null,
-      hasOverheadVideo: d.hasOverheadVideo,
-      hasSideVideo: d.hasSideVideo,
-    }),
-    missing,
-  };
 }
 
 export async function writeMatchRecord(

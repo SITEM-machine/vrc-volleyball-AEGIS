@@ -6,7 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./match-record": "./src/match-record.ts",
-    "./discovered-match": "./src/discovered-match.ts"
+    "./discovered-match": "./src/discovered-match.ts",
+    "./filesystem-match-store": "./src/filesystem-match-store.ts"
   },
   "scripts": {
     "test": "vitest run",
