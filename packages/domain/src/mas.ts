@@ -9,24 +9,40 @@ export type MasCell = {
 
 export type PixelPoint = { x: number; y: number };
 
-/** ADR 0021: FHD / 4K の同梱割付け（線形補間のプレースホルダ） */
+/** ADR 0021: FHD / 4K 同梱。基準は本番並列元 `2026-10-11 22-30-39.mp4` 分割後見下ろし。4K は FHD×2 */
 const OVERHEAD_COURT_CORNERS: Record<
   VideoResolution,
   { topLeft: PixelPoint; topRight: PixelPoint; bottomLeft: PixelPoint; bottomRight: PixelPoint }
 > = {
   fhd: {
-    topLeft: { x: 480, y: 120 },
-    topRight: { x: 1440, y: 120 },
-    bottomLeft: { x: 480, y: 960 },
-    bottomRight: { x: 1440, y: 960 },
+    topLeft: { x: 347, y: 231 },
+    topRight: { x: 1573, y: 231 },
+    bottomLeft: { x: 347, y: 838 },
+    bottomRight: { x: 1573, y: 838 },
   },
   "4k": {
-    topLeft: { x: 960, y: 240 },
-    topRight: { x: 2880, y: 240 },
-    bottomLeft: { x: 960, y: 1920 },
-    bottomRight: { x: 2880, y: 1920 },
+    topLeft: { x: 694, y: 462 },
+    topRight: { x: 3146, y: 462 },
+    bottomLeft: { x: 694, y: 1676 },
+    bottomRight: { x: 3146, y: 1676 },
   },
 };
+
+/** ADR 0157: 横カメラの3基準点。同じ本番並列元の右半分。4K は FHD×2 */
+export type SideLayoutRefs = {
+  netX: number;
+  floorYAtNet: number;
+  netTopY: number;
+};
+
+const SIDE_LAYOUT_REFS: Record<VideoResolution, SideLayoutRefs> = {
+  fhd: { netX: 946, floorYAtNet: 704, netTopY: 384 },
+  "4k": { netX: 1892, floorYAtNet: 1408, netTopY: 768 },
+};
+
+export function sideLayoutRefs(resolution: VideoResolution): SideLayoutRefs {
+  return SIDE_LAYOUT_REFS[resolution];
+}
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;

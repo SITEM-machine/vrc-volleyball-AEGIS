@@ -30,3 +30,22 @@ export function isMatchIncomplete(existing: {
 }): boolean {
   return missingRequiredMatchFiles(existing).length > 0;
 }
+
+/** ADR 0079: 欠け試合を開いたときの案内 */
+export function requiredMatchFileLabelJa(file: RequiredMatchFile): string {
+  switch (file) {
+    case "marker":
+      return "match.json（印）";
+    case "overheadVideo":
+      return "overhead.mp4（見下ろし）";
+    case "sideVideo":
+      return "side.mp4（横）";
+  }
+}
+
+export function formatMissingMatchFilesJa(
+  missing: RequiredMatchFile[],
+): string {
+  if (missing.length === 0) return "";
+  return missing.map(requiredMatchFileLabelJa).join("、");
+}
