@@ -167,11 +167,28 @@ export function completePositioningStage(
   return finalize(updated, queue, nowMs);
 }
 
+export function completeProposalStage(
+  entries: MatchQueueEntry[],
+  activeMatchId: string | null,
+  matchId: string,
+  nowMs: number,
+): { entries: MatchQueueEntry[]; activeMatchId: string | null } {
+  let queue = buildQueueFromEntries(entries, activeMatchId);
+  queue = onProposalComplete(queue, matchId);
+  let updated = mergeQueueIntoEntries(entries, queue).map((e) =>
+    e.matchId === matchId
+      ? { ...e, analysis: clearStageStarted(e.analysis) }
+      : e,
+  );
+  queue = buildQueueFromEntries(updated, queue.activeMatchId);
+  queue = startNextIfPossible(queue);
+  return finalize(updated, queue, nowMs);
+}
+
 export function tickAnalysisWorker(
   entries: MatchQueueEntry[],
   activeMatchId: string | null,
   nowMs: number,
-  proposalStubMs: number,
 ): { entries: MatchQueueEntry[]; activeMatchId: string | null } {
   let queue = buildQueueFromEntries(entries, activeMatchId);
   if (!queue.activeMatchId) {
@@ -196,20 +213,8 @@ export function tickAnalysisWorker(
     return { entries: withStage, activeMatchId: queue.activeMatchId };
   }
 
-  if (active.positioning === "running") {
+  if (active.positioning === "running" || active.proposal === "running") {
     return { entries: withStage, activeMatchId: queue.activeMatchId };
-  }
-
-  if (active.proposal === "running" && nowMs - started >= proposalStubMs) {
-    queue = onProposalComplete(queue, matchId);
-    let updated = mergeQueueIntoEntries(withStage, queue).map((e) =>
-      e.matchId === matchId
-        ? { ...e, analysis: clearStageStarted(e.analysis) }
-        : e,
-    );
-    queue = buildQueueFromEntries(updated, queue.activeMatchId);
-    queue = startNextIfPossible(queue);
-    return finalize(updated, queue, nowMs);
   }
 
   return { entries: withStage, activeMatchId: queue.activeMatchId };

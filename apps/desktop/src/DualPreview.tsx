@@ -21,6 +21,8 @@ export type DualPreviewProps = {
   onMatchStartFrameChange?: (frame: number) => void;
   onMatchEndFrameChange?: (frame: number) => void;
   sourceLastFrame: number;
+  /** 見直し: ラリー終了など再生停止フレーム（0124）。未指定時は matchEndFrame */
+  playbackStopFrame?: number;
   playing: boolean;
   onPlayingChange: (playing: boolean) => void;
 };
@@ -99,20 +101,22 @@ export function DualPreview(props: DualPreviewProps) {
     onMatchStartFrameChange,
     onMatchEndFrameChange,
     sourceLastFrame,
+    playbackStopFrame,
     playing,
     onPlayingChange,
   } = props;
 
+  const stopFrame = playbackStopFrame ?? matchEndFrame;
   const playheadTime = frameToTime(playheadFrame, fps);
-  const endStopTime = frameToTime(matchEndFrame + 1, fps);
+  const endStopTime = frameToTime(stopFrame + 1, fps);
 
   useEffect(() => {
     if (!playing) return;
     const id = window.setInterval(() => {
       const nextFrame = playheadFrame + 1;
-      if (nextFrame > matchEndFrame) {
+      if (nextFrame > stopFrame) {
         onPlayingChange(false);
-        onPlayheadFrameChange(matchEndFrame);
+        onPlayheadFrameChange(stopFrame);
         return;
       }
       onPlayheadFrameChange(nextFrame);
@@ -120,7 +124,7 @@ export function DualPreview(props: DualPreviewProps) {
     return () => window.clearInterval(id);
   }, [
     fps,
-    matchEndFrame,
+    stopFrame,
     onPlayheadFrameChange,
     onPlayingChange,
     playheadFrame,

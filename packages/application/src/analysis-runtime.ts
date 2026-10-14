@@ -12,6 +12,7 @@ import {
 } from "@vrc-volleyball/infrastructure";
 import type { PositioningStorePort } from "./positioning-port.js";
 import { tickPositioningIfRunning } from "./positioning-tick.js";
+import { tickProposalIfRunning } from "./proposal-tick.js";
 
 export function entriesFromDiscovered(
   discovered: DiscoveredMatch[],
@@ -78,16 +79,14 @@ export function afterImportAnalysisQueue(
   };
 }
 
-const PROPOSAL_STUB_MS = 3_000;
-
-function patchDiscoveredAnalysis(
+function patchDiscoveredRecord(
   discovered: DiscoveredMatch[],
   matchId: string,
-  analysis: MatchRecord["analysis"],
+  patch: (record: MatchRecord) => MatchRecord,
 ): DiscoveredMatch[] {
   return discovered.map((d) => {
     if (d.folderPath !== matchId || !d.record) return d;
-    return { ...d, record: applyAnalysisToRecord(d.record, analysis) };
+    return { ...d, record: patch(d.record) };
   });
 }
 
@@ -96,7 +95,6 @@ export async function tickAnalysisQueue(
   activeMatchId: string | null,
   store: PositioningStorePort,
   nowMs: number = Date.now(),
-  proposalStubMs: number = PROPOSAL_STUB_MS,
 ): Promise<{
   discovered: DiscoveredMatch[];
   activeMatchId: string | null;
@@ -104,12 +102,7 @@ export async function tickAnalysisQueue(
   let entries = entriesFromDiscovered(discovered);
   let nextDiscovered = discovered;
 
-  const stagePrep = tickAnalysisWorker(
-    entries,
-    activeMatchId,
-    nowMs,
-    proposalStubMs,
-  );
+  const stagePrep = tickAnalysisWorker(entries, activeMatchId, nowMs);
   entries = stagePrep.entries;
   activeMatchId = stagePrep.activeMatchId;
 
@@ -130,21 +123,41 @@ export async function tickAnalysisQueue(
       entries = pos.entries;
       activeMatchId = pos.activeMatchId;
       if (pos.recordPatch) {
-        nextDiscovered = patchDiscoveredAnalysis(
+        nextDiscovered = patchDiscoveredRecord(
           nextDiscovered,
           target.folderPath,
-          { ...target.record.analysis, ...pos.recordPatch },
+          (record) => ({
+            ...record,
+            analysis: { ...record.analysis, ...pos.recordPatch },
+          }),
+        );
+      }
+    } else if (target?.record.analysis.proposal === "running") {
+      const prop = await tickProposalIfRunning(
+        entries,
+        activeMatchId,
+        target.record,
+        activeMatchId,
+        store,
+        nowMs,
+      );
+      entries = prop.entries;
+      activeMatchId = prop.activeMatchId;
+      if (prop.recordPatch) {
+        nextDiscovered = patchDiscoveredRecord(
+          nextDiscovered,
+          target.folderPath,
+          (record) => ({
+            ...record,
+            rallies: prop.recordPatch!.rallies,
+            analysis: prop.recordPatch!.analysis,
+          }),
         );
       }
     }
   }
 
-  const result = tickAnalysisWorker(
-    entries,
-    activeMatchId,
-    nowMs,
-    proposalStubMs,
-  );
+  const result = tickAnalysisWorker(entries, activeMatchId, nowMs);
   return {
     discovered: applyEntriesToRecords(nextDiscovered, result.entries),
     activeMatchId: result.activeMatchId,

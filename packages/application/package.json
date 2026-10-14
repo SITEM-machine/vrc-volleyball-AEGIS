@@ -13,7 +13,8 @@
   "dependencies": {
     "@vrc-volleyball/domain": "workspace:*",
     "@vrc-volleyball/infrastructure": "workspace:*",
-    "@vrc-volleyball/positioning": "workspace:*"
+    "@vrc-volleyball/positioning": "workspace:*",
+    "@vrc-volleyball/proposal": "workspace:*"
   },
   "devDependencies": {
     "vitest": "^3.2.4"

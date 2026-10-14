@@ -349,9 +349,90 @@
 
 .match-review-body {
   display: grid;
-  grid-template-columns: 1fr minmax(200px, 280px);
+  grid-template-columns: minmax(220px, 320px) 1fr;
   gap: 1rem;
   align-items: start;
+}
+
+.match-review-side {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.match-review-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.rally-list,
+.rally-detail {
+  background: #fff;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+}
+
+.rally-list h2,
+.rally-detail h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
+.rally-list-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.rally-row {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0.5rem;
+  border: 1px solid #e3e3e3;
+  border-radius: 6px;
+  background: #fafafa;
+  cursor: pointer;
+  font: inherit;
+}
+
+.rally-row.selected {
+  border-color: #1a5fb4;
+  background: #eef4fc;
+}
+
+.badge-provisional {
+  background: #fff3cd;
+  color: #664d03;
+  font-size: 0.75rem;
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.rally-detail-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.rally-nav {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.play-list {
+  margin: 0.5rem 0 0;
+  padding-left: 1.1rem;
+  font-size: 0.9rem;
 }
 
 @media (max-width: 900px) {

@@ -12,6 +12,8 @@ export * from "./match-list-row.js";
 export * from "./match-list-sort.js";
 export * from "./positioning-height.js";
 export * from "./positioning-overlay.js";
+export * from "./play.js";
 export * from "./rally.js";
+export * from "./serve-formation.js";
 export * from "./seek-bounds.js";
 export * from "./tactics-board.js";

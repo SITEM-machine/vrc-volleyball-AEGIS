@@ -18,7 +18,6 @@ import { persistDiscoveredRecords } from "./matchStore";
 import { createTauriPositioningStore } from "./positioningFileStore";
 import { saveAppSettings } from "./settingsStore";
 
-const PROPOSAL_STUB_MS = 3_000;
 const positioningStore = createTauriPositioningStore();
 
 export async function bootstrapAnalysisQueue(
@@ -68,7 +67,6 @@ export async function runAnalysisTick(
     settings.analysisActiveMatchId,
     positioningStore,
     Date.now(),
-    PROPOSAL_STUB_MS,
   );
   await persistDiscoveredRecords(ticked.discovered);
   const nextSettings = {
@@ -151,8 +149,13 @@ export async function restartPositioningForMatch(
     matchId,
     positioningStore,
   );
+  const cleared = discovered.map((d) =>
+    d.folderPath === matchId && d.record
+      ? { ...d, record: { ...d.record, rallies: [] } }
+      : d,
+  );
   return persistQueueChange(
-    discovered,
+    cleared,
     settings,
     result.entries,
     result.activeMatchId,
@@ -170,8 +173,13 @@ export async function restartProposalForMatch(
     settings.analysisActiveMatchId,
     matchId,
   );
+  const cleared = discovered.map((d) =>
+    d.folderPath === matchId && d.record
+      ? { ...d, record: { ...d.record, rallies: [] } }
+      : d,
+  );
   return persistQueueChange(
-    discovered,
+    cleared,
     settings,
     result.entries,
     result.activeMatchId,

@@ -1,3 +1,5 @@
+import type { Play } from "./play.js";
+
 export type Side = "left" | "right";
 
 export type RallyOutcomeKind = "spike" | "block" | "serve" | "miss";
@@ -14,6 +16,8 @@ export type Rally = {
   startFrame: number;
   endFrame: number;
   outcome: RallyOutcome;
+  /** ラリー内プレー（提案。ADR 0127） */
+  plays: Play[];
   /** ADR 0117–0119: 提案由来で人が直し済みにしていない */
   provisional: boolean;
   /** 人が明示的に直し済みにした（仮を外す条件） */

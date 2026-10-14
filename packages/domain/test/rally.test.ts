@@ -12,6 +12,7 @@ const base = (id: string, side: "left" | "right"): Rally => ({
   id,
   startFrame: 0,
   endFrame: 10,
+  plays: [],
   provisional: true,
   markedCorrected: false,
   outcome: {

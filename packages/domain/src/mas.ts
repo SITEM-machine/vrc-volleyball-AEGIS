@@ -44,54 +44,47 @@ export function sideLayoutRefs(resolution: VideoResolution): SideLayoutRefs {
   return SIDE_LAYOUT_REFS[resolution];
 }
 
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
-}
-
-function bilinear(
+function courtUv(
   corners: (typeof OVERHEAD_COURT_CORNERS)["fhd"],
-  u: number,
-  v: number,
-): PixelPoint {
-  const top = {
-    x: lerp(corners.topLeft.x, corners.topRight.x, u),
-    y: lerp(corners.topLeft.y, corners.topRight.y, u),
-  };
-  const bottom = {
-    x: lerp(corners.bottomLeft.x, corners.bottomRight.x, u),
-    y: lerp(corners.bottomLeft.y, corners.bottomRight.y, u),
-  };
+  pixel: PixelPoint,
+): { u: number; v: number } | null {
+  const width = corners.topRight.x - corners.topLeft.x;
+  const height = corners.bottomLeft.y - corners.topLeft.y;
+  if (width === 0 || height === 0) return null;
   return {
-    x: lerp(top.x, bottom.x, v),
-    y: lerp(top.y, bottom.y, v),
+    u: (pixel.x - corners.topLeft.x) / width,
+    v: (pixel.y - corners.topLeft.y) / height,
   };
 }
 
-/** ピクセル → マス番号（1–18）。外側は null → コート外表示 */
+/** 0=端（マス1）〜 1=反対端（マス18）。範囲外はコート外 */
+function masFromUnit(t: number): number | null {
+  if (t < -1e-4 || t > 1 + 1e-4) return null;
+  const clamped = Math.min(1, Math.max(0, t));
+  return Math.min(18, Math.max(1, Math.round(clamped * 17) + 1));
+}
+
+/**
+ * ピクセル → そのサイドのマス（ADR 0014）。
+ * 縦軸はネット際=1・エンドライン=18。横軸は画像上（ボード上）=1・画像下=18。
+ * コート矩形の外、または指定サイドの半面の外は null。
+ */
 export function overheadPixelToMas(
   resolution: VideoResolution,
   side: Side,
   pixel: PixelPoint,
 ): MasCell | null {
-  const corners = OVERHEAD_COURT_CORNERS[resolution];
-  // 逆算: 最近傍グリッド（固定割付けの簡易版）
-  let best: { u: number; v: number; dist: number } | null = null;
-  const steps = 18;
-  for (let vi = 0; vi <= steps; vi++) {
-    for (let ui = 0; ui <= steps; ui++) {
-      const u = ui / steps;
-      const v = vi / steps;
-      const p = bilinear(corners, u, v);
-      const dist = (p.x - pixel.x) ** 2 + (p.y - pixel.y) ** 2;
-      if (!best || dist < best.dist) {
-        best = { u, v, dist };
-      }
-    }
+  const uv = courtUv(OVERHEAD_COURT_CORNERS[resolution], pixel);
+  if (!uv) return null;
+  if (uv.u < -1e-4 || uv.u > 1 + 1e-4 || uv.v < -1e-4 || uv.v > 1 + 1e-4) {
+    return null;
   }
-  if (!best) return null;
 
-  const vertical = Math.min(18, Math.max(1, Math.round(best.v * 17) + 1));
-  const horizontal = Math.min(18, Math.max(1, Math.round(best.u * 17) + 1));
+  const depth =
+    side === "left" ? (0.5 - uv.u) / 0.5 : (uv.u - 0.5) / 0.5;
+  const vertical = masFromUnit(depth);
+  const horizontal = masFromUnit(uv.v);
+  if (vertical == null || horizontal == null) return null;
   return { side, vertical, horizontal };
 }
 

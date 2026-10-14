@@ -48,11 +48,6 @@ describe("tickAnalysisWorker", () => {
     const a = r.entries.find((e) => e.matchId === "/m/a");
     expect(a?.analysis.positioning).toBe("idle");
     expect(a?.analysis.proposal).toBe("running");
-
-    r = tickAnalysisWorker(r.entries, r.activeMatchId, 7000, 1000);
-    const done = r.entries.find((e) => e.matchId === "/m/a");
-    expect(done?.analysis.proposal).toBe("idle");
-    expect(r.activeMatchId).toBeNull();
   });
 });
 

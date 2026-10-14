@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { initialAnalysisAfterImport } from "@vrc-volleyball/domain";
-import { createNodePositioningStore } from "@vrc-volleyball/infrastructure";
+import { createNodePositioningStore } from "@vrc-volleyball/infrastructure/positioning-files";
 import { MATCH_MARKER_KIND, type MatchFps } from "@vrc-volleyball/domain";
 import type { MatchRecord } from "@vrc-volleyball/infrastructure";
 import { tickPositioningIfRunning } from "../src/positioning-tick.js";

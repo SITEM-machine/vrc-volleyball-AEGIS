@@ -9,6 +9,8 @@ import {
   OVERHEAD_VIDEO_FILENAME,
   SIDE_VIDEO_FILENAME,
   clampSeekFrame,
+  nextRallyIndex,
+  prevRallyIndex,
   type TacticsFrameOverlay,
 } from "@vrc-volleyball/domain";
 import {
@@ -24,6 +26,8 @@ import {
   stopAnalysisForMatch,
 } from "./analysisCoordinator";
 import { DualPreview } from "./DualPreview";
+import { RallyDetail } from "./RallyDetail";
+import { RallyList } from "./RallyList";
 import { saveAppSettings } from "./settingsStore";
 import { TacticsBoard } from "./TacticsBoard";
 
@@ -66,6 +70,13 @@ export function MatchReview(props: MatchReviewProps) {
     ReadonlyMap<number, TacticsFrameOverlay> | null
   >(null);
   const [analysisBusy, setAnalysisBusy] = useState(false);
+  const [selectedRallyIndex, setSelectedRallyIndex] = useState<number | null>(
+    null,
+  );
+
+  const rallies = record?.rallies ?? [];
+  const selectedRally =
+    selectedRallyIndex != null ? (rallies[selectedRallyIndex] ?? null) : null;
 
   const matchEndFrame = record?.endFrame ?? 0;
   const matchStartFrame = record?.startFrame ?? 0;
@@ -100,13 +111,28 @@ export function MatchReview(props: MatchReviewProps) {
   useEffect(() => {
     if (incomplete || !record) return;
     void reloadOverlays();
-    const positioningActive =
+    const analysisActive =
       record.analysis.positioning === "running" ||
-      record.analysis.positioning === "waiting";
-    if (!positioningActive) return;
+      record.analysis.positioning === "waiting" ||
+      record.analysis.proposal === "running" ||
+      record.analysis.proposal === "waiting";
+    if (!analysisActive) return;
     const id = window.setInterval(() => void reloadOverlays(), 1500);
     return () => window.clearInterval(id);
   }, [incomplete, record, reloadOverlays, match.record?.analysis]);
+
+  const selectRally = useCallback(
+    (index: number) => {
+      const rally = rallies[index];
+      if (!rally) return;
+      setSelectedRallyIndex(index);
+      setPlaying(false);
+      setPlayheadFrame(
+        clampSeekFrame(rally.startFrame, matchStartFrame, matchEndFrame),
+      );
+    },
+    [matchEndFrame, matchStartFrame, rallies],
+  );
 
   async function runAnalysisAction(
     action: (
@@ -291,23 +317,62 @@ export function MatchReview(props: MatchReviewProps) {
         </section>
       ) : (
         <div className="match-review-body">
-          <div className="match-review-preview">
-            <DualPreview
-              mode="review"
-              layout="separate"
-              fps={fps}
-              overheadPath={overheadPath}
-              sidePath={sidePath}
+          <aside className="match-review-side">
+            <RallyList
+              rallies={rallies}
+              selectedIndex={selectedRallyIndex}
+              onSelect={(index) => selectRally(index)}
+            />
+            <RallyDetail
+              rally={selectedRally}
+              rallyNumber={
+                selectedRallyIndex != null ? selectedRallyIndex + 1 : null
+              }
+              hasPrev={
+                selectedRallyIndex != null &&
+                prevRallyIndex(selectedRallyIndex) != null
+              }
+              hasNext={
+                selectedRallyIndex != null &&
+                nextRallyIndex(selectedRallyIndex, rallies.length) != null
+              }
+              onPrev={() => {
+                if (selectedRallyIndex == null) return;
+                const pi = prevRallyIndex(selectedRallyIndex);
+                if (pi != null) selectRally(pi);
+              }}
+              onNext={() => {
+                if (selectedRallyIndex == null) return;
+                const ni = nextRallyIndex(selectedRallyIndex, rallies.length);
+                if (ni != null) selectRally(ni);
+              }}
+            />
+          </aside>
+          <div className="match-review-main">
+            <div className="match-review-preview">
+              <DualPreview
+                mode="review"
+                layout="separate"
+                fps={fps}
+                overheadPath={overheadPath}
+                sidePath={sidePath}
+                playheadFrame={playheadFrame}
+                onPlayheadFrameChange={onPlayheadFrameChange}
+                matchStartFrame={matchStartFrame}
+                matchEndFrame={matchEndFrame}
+                sourceLastFrame={matchEndFrame}
+                playbackStopFrame={selectedRally?.endFrame}
+                playing={playing}
+                onPlayingChange={setPlaying}
+              />
+            </div>
+            <TacticsBoard
               playheadFrame={playheadFrame}
-              onPlayheadFrameChange={onPlayheadFrameChange}
-              matchStartFrame={matchStartFrame}
-              matchEndFrame={matchEndFrame}
-              sourceLastFrame={matchEndFrame}
-              playing={playing}
-              onPlayingChange={setPlaying}
+              fps={fps}
+              frames={overlayFrames}
+              plays={selectedRally?.plays ?? []}
             />
           </div>
-          <TacticsBoard playheadFrame={playheadFrame} frames={overlayFrames} />
         </div>
       )}
     </div>
