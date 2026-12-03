@@ -30,7 +30,8 @@ def qcolor(hex_: str, alpha: int = 255) -> QColor:
 
 # ボタン・入力欄・進み具合のバー。カードの中では「QFrame[role="card"] QWidget」（中身を透明にする規則）
 # の方が強く効いてしまい、オレンジのボタンが白地に白文字で見えなくなるので、カードの中向けに
-# 同じ規則をもう一度、カードを前に付けて書く。
+# 同じ規則をもう一度、カードを前に付けて書く。カードから開くメニューやリストも同じで、
+# 背景が透明になると Windows では黒く塗られて文字が読めなくなる。
 _CONTROLS = """
 @P QPushButton {
     background: @CARD; color: @TEXT;
@@ -76,6 +77,18 @@ _CONTROLS = """
     background: @LINE; border: none; border-radius: 4px; height: 8px; text-align: center; color: transparent;
 }
 @P QProgressBar::chunk { background: @ACCENT; border-radius: 4px; }
+
+@P QMenu { background: @CARD; color: @TEXT; border: 1px solid @LINE; border-radius: 10px; padding: 6px; }
+@P QMenu::item { padding: 8px 28px 8px 28px; border-radius: 6px; background: transparent; color: @TEXT; }
+@P QMenu::item:selected { background: #FFF0E6; color: @TEXT; }
+@P QMenu::item:disabled { color: @SUB; }
+@P QMenu::separator { height: 1px; background: @LINE; margin: 4px 8px; }
+
+@P QComboBox { background: @CARD; color: @TEXT; border: 1px solid @LINE; border-radius: 10px; padding: 6px 10px; }
+@P QComboBox QAbstractItemView {
+    background: @CARD; color: @TEXT; border: 1px solid @LINE;
+    selection-background-color: #FFF0E6; selection-color: @TEXT;
+}
 """
 
 
@@ -122,16 +135,9 @@ QScrollBar::handle:hover {{ background: #AEB3C2; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; border: none; background: none; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
 
-QMenu {{ background: {CARD}; color: {TEXT}; border: 1px solid {LINE}; border-radius: 10px; padding: 6px; }}
-QMenu::item {{ padding: 8px 28px 8px 28px; border-radius: 6px; background: transparent; }}
-QMenu::item:selected {{ background: #FFF0E6; color: {TEXT}; }}
-QMenu::item:disabled {{ color: {SUB}; }}
-QMenu::separator {{ height: 1px; background: {LINE}; margin: 4px 8px; }}
-
 QToolTip {{ background: {TEXT}; color: white; border: none; padding: 6px; border-radius: 6px; }}
 QSlider::groove:horizontal {{ height: 6px; background: {LINE}; border-radius: 3px; }}
 QSlider::handle:horizontal {{ background: {ACCENT}; width: 16px; margin: -6px 0; border-radius: 8px; }}
-QComboBox {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 10px; padding: 6px 10px; }}
 QDialog, QMessageBox, QInputDialog {{ background: {BG}; }}
 QMessageBox QPushButton, QInputDialog QPushButton, QDialogButtonBox QPushButton {{ min-width: 72px; }}
 """
