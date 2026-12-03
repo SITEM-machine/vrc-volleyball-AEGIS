@@ -30,9 +30,11 @@ def qcolor(hex_: str, alpha: int = 255) -> QColor:
 
 # ボタン・入力欄・進み具合のバー。カードの中では「QFrame[role="card"] QWidget」（中身を透明にする規則）
 # の方が強く効いてしまい、オレンジのボタンが白地に白文字で見えなくなるので、カードの中向けに
-# 同じ規則をもう一度、カードを前に付けて書く。カードから開くメニューやリストも同じで、
-# 背景が透明になると Windows では黒く塗られて文字が読めなくなる。
+# 同じ規則をもう一度、カードを前に付けて書く。カードから開くメニュー・確認の小窓・入力の小窓・
+# リストも同じで、背景が透明になると Windows では黒く塗られて文字が読めなくなる。
 _CONTROLS = """
+@P QDialog { background: @BG; color: @TEXT; }
+
 @P QPushButton {
     background: @CARD; color: @TEXT;
     border: 1px solid @LINE;
@@ -123,6 +125,9 @@ QFrame[role="card"] {{
 QFrame[role="card"] QWidget {{ background: transparent; }}
 QFrame[role="card"]:hover[clickable="true"] {{ border: 2px solid {ACCENT}; }}
 QFrame[role="card"][selected="true"] {{ border: 2px solid {ACCENT}; background: #FFF6F0; }}
+/* カードから開いた小窓の中のカード（中身を透明にする規則が効かないよう、もう一度書く） */
+QFrame[role="card"] QFrame[role="card"] {{ background: {CARD}; }}
+QFrame[role="card"] QFrame[role="card"][selected="true"] {{ background: #FFF6F0; }}
 
 {CONTROLS}
 QScrollArea {{ border: none; background: transparent; }}
