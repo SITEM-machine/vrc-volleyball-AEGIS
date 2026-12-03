@@ -301,6 +301,14 @@ def label_plays(contacts: list[tuple[int, int, float, float]]) -> list[dict]:
     return plays
 
 
+def is_serve_miss(plays: list[dict], scorer: str | None) -> bool:
+    """サーブ側が失点し、相手が一度もボールに触れていない（サーブが相手へ渡らなかった）か。"""
+    if not plays or not scorer or plays[0]["kind"] != "serve":
+        return False
+    serving = plays[0]["team"]
+    return scorer != serving and all(p["team"] == serving for p in plays)
+
+
 def classify_rally(
     players: np.ndarray,
     ball: np.ndarray,
@@ -330,6 +338,10 @@ def classify_rally(
         contacts.append((f, slot if (slot is not None and d <= REACH_PX) else None, bx, by))
 
     plays = label_plays([c for c in contacts if c[1] is not None])
+
+    if is_serve_miss(plays, scorer):
+        # ネットを越えずに失点したサーブ。そのあと味方が触っても、ラリーはサーブミスで終わり
+        return plays[:1], "miss", plays[0]["player"]
 
     landing = _landing(ball, plays[-1]["frame"] if plays else start, end)
     outcome, who = "unknown", None

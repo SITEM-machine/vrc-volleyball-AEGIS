@@ -1,7 +1,7 @@
 import numpy as np
 
 from vbstudio import court
-from vbstudio.analyze import contact_candidates, find_serve, label_plays
+from vbstudio.analyze import classify_rally, contact_candidates, find_serve, is_serve_miss, label_plays
 
 L = court.to_pixel(-8, 9)  # 左半面の中ほど
 R = court.to_pixel(8, 9)
@@ -42,6 +42,33 @@ def test_block_right_after_attack_at_net():
 def test_two_touch_attack_over_net():
     contacts = [_c(0, 4, R), _c(40, 0, L), _c(60, 1, L), _c(100, 5, R)]
     assert kinds(label_plays(contacts))[1:3] == [("receive", "blue-1"), ("attack", "blue-2")]
+
+
+def test_serve_miss_ends_at_the_serve_even_if_a_teammate_touches():
+    # blue-1 のサーブがネットを越えず、味方の blue-2 が触る → 赤の得点
+    plays = label_plays([_c(0, 0, L), _c(40, 1, L)])
+    assert is_serve_miss(plays, "red")
+    assert not is_serve_miss(plays, "blue")
+    # 相手が触っていればサーブミスではない
+    assert not is_serve_miss(label_plays([_c(0, 0, L), _c(40, 4, R)]), "red")
+
+
+def test_classify_rally_cuts_teammate_touch_after_serve_miss():
+    n = 80
+    players = np.full((n, 8, 2), np.nan, np.float32)
+    players[:, 0] = court.to_pixel(-17, 9)
+    players[:, 1] = court.to_pixel(-5, 9)
+    players[:, 4] = court.to_pixel(8, 9)
+    ball = np.full((n, 2), np.nan, np.float32)
+    s, t = np.array(court.to_pixel(-17, 9)), np.array(court.to_pixel(-5, 9))
+    for f in range(n):
+        if f <= 40:  # サーブ → 味方の手元へ
+            ball[f] = s + (t - s) * f / 40
+        else:  # 味方が触って後ろへ
+            ball[f] = t + np.array([-15.0, 8.0]) * (f - 40)
+    plays, outcome, who = classify_rally(players, ball, 0, n - 1, "red", serve=0, server=0)
+    assert kinds(plays) == [("serve", "blue-1")]
+    assert (outcome, who) == ("miss", "blue-1")
 
 
 def test_straight_flight_with_drag_is_not_a_contact():
