@@ -1,0 +1,89 @@
+import numpy as np
+
+from vbstudio import court
+from vbstudio.tracking import RallySpan, Tracklet, follow_rotation
+
+# 片面の 4 区画（見下ろし画像の向き）。左半面は u<0、右半面は u>0
+LEFT = {"TL": (-13, 4), "TR": (-4, 4), "BR": (-4, 13), "BL": (-13, 13)}
+RIGHT = {"TL": (4, 4), "TR": (13, 4), "BR": (13, 13), "BL": (4, 13)}
+CLOCKWISE = ["TL", "TR", "BR", "BL"]
+
+
+def _feat(person: int) -> np.ndarray:
+    f = np.zeros(56, np.float32)
+    f[person] = 1.0
+    return f
+
+
+def _tracklet(team: int, pid: int, f0: int, f1: int, uv, person: int) -> Tracklet:
+    t = Tracklet(team)
+    x, y = court.to_pixel(*uv)
+    for f in range(f0, f1):
+        t.add(f, x, y, _feat(team * 4 + person))
+    t.pid = pid
+    return t
+
+
+def _pids_by_person(tracklets: list[Tracklet], f0: int) -> dict[int, int]:
+    """f0 以降に始まるトラックレットの、人（見た目）→ ID。"""
+    return {int(np.argmax(t.feat)) % 4: t.pid for t in tracklets if t.start >= f0}
+
+
+def test_serving_side_that_scored_keeps_its_ids():
+    # ラリー 1: 青がサーブ（人 0 がサーバー、空き区画は BL）。青が得点。
+    # ラリー 2: 青が続けてサーブ。回らないので同じ人が同じ区画に戻るが、見た目の ID はサーバーと BR が入れ替わった。
+    blue = [
+        _tracklet(0, 0, 0, 100, (-20, 13), 0),
+        _tracklet(0, 1, 0, 100, LEFT["TL"], 1),
+        _tracklet(0, 2, 0, 100, LEFT["TR"], 2),
+        _tracklet(0, 3, 0, 100, LEFT["BR"], 3),
+        _tracklet(0, 3, 101, 200, (-20, 13), 0),
+        _tracklet(0, 1, 101, 200, LEFT["TL"], 1),
+        _tracklet(0, 2, 101, 200, LEFT["TR"], 2),
+        _tracklet(0, 0, 101, 200, LEFT["BR"], 3),
+    ]
+    red = [_tracklet(1, k, 0, 200, RIGHT[q], k) for k, q in enumerate(CLOCKWISE)]
+    spans = [RallySpan(0, 100, None, False), RallySpan(101, 200, 0, True)]
+
+    follow_rotation([blue, red], spans, 201)
+
+    assert _pids_by_person(blue, 101) == {0: 0, 1: 1, 2: 2, 3: 3}
+    assert _pids_by_person(red, 101) == {0: 0, 1: 1, 2: 2, 3: 3}
+
+
+def test_side_that_wins_serve_rotates_one_step():
+    # ラリー 1: 青がサーブ、赤が得点。ラリー 2: 赤がサーブ権を取って時計回りに一つ回る。
+    red1 = {0: "TL", 1: "TR", 2: "BR", 3: "BL"}
+    red = [_tracklet(1, k, 0, 100, RIGHT[q], k) for k, q in red1.items()]
+    # 回ったあと: 人 k は一つ先の区画へ。BR → BL へ回る人 2 がサーバーになり、BL が空く。
+    nxt = {k: CLOCKWISE[(CLOCKWISE.index(q) + 1) % 4] for k, q in red1.items()}
+    # 見た目の ID はずれている（人 1 と人 2 が入れ替わった）
+    red += [
+        _tracklet(1, 0, 101, 200, RIGHT[nxt[0]], 0),
+        _tracklet(1, 3, 101, 200, RIGHT[nxt[1]], 1),
+        _tracklet(1, 1, 101, 200, (20, 13), 2),
+        _tracklet(1, 2, 101, 200, RIGHT[nxt[3]], 3),
+    ]
+    blue = [
+        _tracklet(0, 0, 0, 100, (-20, 13), 0),
+        _tracklet(0, 1, 0, 100, LEFT["TL"], 1),
+        _tracklet(0, 2, 0, 100, LEFT["TR"], 2),
+        _tracklet(0, 3, 0, 100, LEFT["BR"], 3),
+        _tracklet(0, 0, 101, 200, LEFT["BL"], 0),
+        _tracklet(0, 1, 101, 200, LEFT["TL"], 1),
+        _tracklet(0, 2, 101, 200, LEFT["TR"], 2),
+        _tracklet(0, 3, 101, 200, LEFT["BR"], 3),
+    ]
+    spans = [RallySpan(0, 100, None, False), RallySpan(101, 200, 1, True)]
+
+    follow_rotation([blue, red], spans, 201)
+
+    assert _pids_by_person(red, 101) == {0: 0, 1: 1, 2: 2, 3: 3}
+    assert _pids_by_person(blue, 101) == {0: 0, 1: 1, 2: 2, 3: 3}
+
+
+def test_tracklet_across_point_is_split_at_next_rally():
+    t = _tracklet(0, 2, 90, 120, LEFT["TL"], 0)
+    tail = t.split(101)
+    assert (t.start, t.end, tail.start, tail.end) == (90, 100, 101, 119)
+    assert tail.pid == 2 and t.feat_n == 11 and tail.feat_n == 19

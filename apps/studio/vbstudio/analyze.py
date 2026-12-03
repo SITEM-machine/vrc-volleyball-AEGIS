@@ -14,7 +14,7 @@ import numpy as np
 from . import court
 from .points import Point, SetSpan, extract_points
 from .project import PLAYER_IDS
-from .tracking import track_players
+from .tracking import rally_spans, track_players
 
 FPS_DEFAULT = 30.0
 
@@ -324,7 +324,9 @@ def analyze(detections_path, tracks_out, n_frames: int | None = None) -> dict:
     scores = d["scores"]
     n = n_frames or len(scores)
     points, sets = extract_points(scores)
-    players, _ = track_players(d["circles"], d["feats"], n, [s.start for s in sets])
+    players, _ = track_players(
+        d["circles"], d["feats"], n, [s.start for s in sets], rally_spans(points, sets)
+    )
     ball = track_ball(d["balls"], n)
     np.savez_compressed(tracks_out, players=players, ball=ball)
     rallies = build_rallies(points, sets, players, ball)
