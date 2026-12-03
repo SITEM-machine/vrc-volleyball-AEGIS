@@ -576,6 +576,77 @@ pub fn rollback_import_dir(dest: &Path) {
     remove_dir_all_if_exists(dest);
 }
 
+fn base64_encode(data: &[u8]) -> String {
+    const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
+    let mut i = 0;
+    while i + 3 <= data.len() {
+        let n = ((data[i] as u32) << 16) | ((data[i + 1] as u32) << 8) | data[i + 2] as u32;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(TABLE[((n >> 6) & 63) as usize] as char);
+        out.push(TABLE[(n & 63) as usize] as char);
+        i += 3;
+    }
+    if i < data.len() {
+        let rem = data.len() - i;
+        let n = if rem == 1 {
+            (data[i] as u32) << 16
+        } else {
+            ((data[i] as u32) << 16) | ((data[i + 1] as u32) << 8)
+        };
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        if rem == 2 {
+            out.push(TABLE[((n >> 6) & 63) as usize] as char);
+            out.push('=');
+        } else {
+            out.push('=');
+            out.push('=');
+        }
+    }
+    out
+}
+
+/// 横映像から 1 秒 1 枚、スコア帯を 200×32 BGR で取り出す。
+pub fn extract_scoreboard_crops(
+    ffmpeg: &Path,
+    video: &str,
+    scale: u32,
+) -> Result<String, String> {
+    let scale = scale.max(1);
+    let filter = format!(
+        "fps=1,crop={w}:{h}:{x}:{y},scale=200:32:flags=neighbor",
+        w = 200 * scale,
+        h = 32 * scale,
+        x = 920 * scale,
+        y = 486 * scale,
+    );
+    let output = Command::new(ffmpeg)
+        .args([
+            "-v",
+            "error",
+            "-i",
+            video,
+            "-vf",
+            &filter,
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "bgr24",
+            "pipe:1",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("ffmpeg を起動できません: {e}"))?;
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("スコア帯の取り出しに失敗しました: {err}"));
+    }
+    Ok(base64_encode(&output.stdout))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

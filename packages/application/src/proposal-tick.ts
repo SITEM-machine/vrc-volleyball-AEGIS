@@ -1,6 +1,8 @@
 import {
   completeProposalStage,
+  ralliesFromScoreReads,
   type MatchQueueEntry,
+  type ScoreRead,
 } from "@vrc-volleyball/domain";
 import type { MatchRecord } from "@vrc-volleyball/infrastructure";
 import { proposeRalliesFromPositioning } from "@vrc-volleyball/proposal";
@@ -20,20 +22,25 @@ export async function tickProposalIfRunning(
   folderPath: string,
   store: PositioningStorePort,
   nowMs: number,
+  scoreReads?: ScoreRead[] | null,
 ): Promise<ProposalTickOutcome> {
   const entry = entries.find((e) => e.matchId === folderPath);
   if (!entry || entry.analysis.proposal !== "running") {
     return { entries, activeMatchId, recordPatch: null };
   }
 
-  const frames = await store.readAllFrames(folderPath);
-  const rallies = await proposeRalliesFromPositioning({
-    frames,
-    resolution: record.resolution,
-    startFrame: record.startFrame,
-    endFrame: record.endFrame,
-    displayNames: record.displayNames,
-  });
+  // ADR 0175–0183: スコア表示から得点が取れたらそれを使い、取れなければ位置取りの規則へ戻る
+  const fromScoreboard = scoreReads ? ralliesFromScoreReads(scoreReads) : [];
+  const rallies =
+    fromScoreboard.length > 0
+      ? fromScoreboard
+      : await proposeRalliesFromPositioning({
+          frames: await store.readAllFrames(folderPath),
+          resolution: record.resolution,
+          startFrame: record.startFrame,
+          endFrame: record.endFrame,
+          displayNames: record.displayNames,
+        });
 
   const completed = completeProposalStage(
     entries,

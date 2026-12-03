@@ -5,7 +5,8 @@ export type Side = "left" | "right";
 export type RallyOutcomeKind = "spike" | "block" | "serve" | "miss";
 
 export type RallyOutcome = {
-  kind: RallyOutcomeKind;
+  /** null は結末がまだ無い（ADR 0179 の補ったラリーなど） */
+  kind: RallyOutcomeKind | null;
   /** 表示名。空なら ADR 0135 で行は空欄 */
   displayName: string;
   scoringSide: Side;
@@ -13,8 +14,9 @@ export type RallyOutcome = {
 
 export type Rally = {
   id: string;
-  startFrame: number;
-  endFrame: number;
+  /** null は映像の区間を持たない（ADR 0180）。開いてもシークしない */
+  startFrame: number | null;
+  endFrame: number | null;
   outcome: RallyOutcome;
   /** ラリー内プレー（提案。ADR 0127） */
   plays: Play[];
@@ -33,8 +35,8 @@ const OUTCOME_LABEL: Record<RallyOutcomeKind, string> = {
   miss: "ミス",
 };
 
-export function outcomeLabel(kind: RallyOutcomeKind): string {
-  return OUTCOME_LABEL[kind];
+export function outcomeLabel(kind: RallyOutcomeKind | null): string {
+  return kind == null ? "" : OUTCOME_LABEL[kind];
 }
 
 export function renumberRallies(rallies: Rally[]): Rally[] {
@@ -78,9 +80,8 @@ export function formatRallyListRow(
 ): string {
   const score = `${scoreAfter.left}-${scoreAfter.right}`;
   const label = outcomeLabel(outcome.kind);
-  const namePart =
-    outcome.displayName.trim() === "" ? "" : ` ${outcome.displayName.trim()}`;
-  return `${number}. ${score} ${label}${namePart}`;
+  const name = outcome.displayName.trim();
+  return [`${number}.`, score, label, name].filter((p) => p !== "").join(" ");
 }
 
 export function markRallyCorrected(rally: Rally): Rally {

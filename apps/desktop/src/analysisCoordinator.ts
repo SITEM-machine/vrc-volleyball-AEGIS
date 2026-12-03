@@ -1,12 +1,16 @@
+import { invoke } from "@tauri-apps/api/core";
+import { join } from "@tauri-apps/api/path";
 import {
   afterImportAnalysisQueue,
   applyEntriesToRecords,
   entriesFromDiscovered,
   launchAnalysisQueue,
   persistAnalysisOnAppExit,
+  readScoreTimeline,
   tickAnalysisQueue,
   type AppSettings,
 } from "@vrc-volleyball/application";
+import { SIDE_VIDEO_FILENAME, type VideoResolution } from "@vrc-volleyball/domain";
 import {
   restartMatchPositioning,
   restartMatchProposalOnly,
@@ -19,6 +23,30 @@ import { createTauriPositioningStore } from "./positioningFileStore";
 import { saveAppSettings } from "./settingsStore";
 
 const positioningStore = createTauriPositioningStore();
+
+function decodeBase64(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function readMatchScoreboard(
+  folderPath: string,
+  fps: number,
+  resolution: VideoResolution,
+): Promise<ReturnType<typeof readScoreTimeline> | null> {
+  try {
+    const side = await join(folderPath, SIDE_VIDEO_FILENAME);
+    const b64 = await invoke<string>("extract_scoreboard_crops_b64", {
+      path: side,
+      scale: resolution === "4k" ? 2 : 1,
+    });
+    return readScoreTimeline(decodeBase64(b64), 200, 32, fps);
+  } catch {
+    return null;
+  }
+}
 
 export async function bootstrapAnalysisQueue(
   discovered: DiscoveredMatch[],
@@ -67,6 +95,7 @@ export async function runAnalysisTick(
     settings.analysisActiveMatchId,
     positioningStore,
     Date.now(),
+    readMatchScoreboard,
   );
   await persistDiscoveredRecords(ticked.discovered);
   const nextSettings = {

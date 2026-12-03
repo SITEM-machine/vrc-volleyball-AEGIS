@@ -15,5 +15,6 @@ export * from "./positioning-overlay.js";
 export * from "./play.js";
 export * from "./rally.js";
 export * from "./serve-formation.js";
+export * from "./score-rallies.js";
 export * from "./seek-bounds.js";
 export * from "./tactics-board.js";

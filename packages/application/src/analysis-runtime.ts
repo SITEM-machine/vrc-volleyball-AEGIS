@@ -1,4 +1,5 @@
-import type { MatchQueueEntry } from "@vrc-volleyball/domain";
+import type { MatchQueueEntry, ScoreRead } from "@vrc-volleyball/domain";
+import type { VideoResolution } from "@vrc-volleyball/domain";
 import {
   enqueueImportedMatch,
   reconcileQueueOnLaunch,
@@ -90,11 +91,18 @@ function patchDiscoveredRecord(
   });
 }
 
+export type ScoreboardReader = (
+  folderPath: string,
+  fps: number,
+  resolution: VideoResolution,
+) => Promise<ScoreRead[] | null>;
+
 export async function tickAnalysisQueue(
   discovered: DiscoveredMatch[],
   activeMatchId: string | null,
   store: PositioningStorePort,
   nowMs: number = Date.now(),
+  readScoreboard?: ScoreboardReader,
 ): Promise<{
   discovered: DiscoveredMatch[];
   activeMatchId: string | null;
@@ -133,6 +141,13 @@ export async function tickAnalysisQueue(
         );
       }
     } else if (target?.record.analysis.proposal === "running") {
+      const scores = readScoreboard
+        ? await readScoreboard(
+            target.folderPath,
+            target.record.fps,
+            target.record.resolution,
+          )
+        : null;
       const prop = await tickProposalIfRunning(
         entries,
         activeMatchId,
@@ -140,6 +155,7 @@ export async function tickAnalysisQueue(
         activeMatchId,
         store,
         nowMs,
+        scores,
       );
       entries = prop.entries;
       activeMatchId = prop.activeMatchId;

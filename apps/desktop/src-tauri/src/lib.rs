@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager};
 
 use video::{
-    bundled_ffmpeg_tools, emit_import_progress_quantized, kill_active_ffmpeg, probe_mp4,
+    bundled_ffmpeg_tools, emit_import_progress_quantized, extract_scoreboard_crops,
+    kill_active_ffmpeg, probe_mp4,
     rollback_import_dir, write_parallel_import, write_separate_import, FfmpegChildSlot,
     FfmpegRunControl, FfmpegTools, ImportWriteProgress, Mp4Probe,
 };
@@ -42,6 +43,16 @@ fn ensure_matches_root(app: tauri::AppHandle) -> Result<String, String> {
 fn ffmpeg_tools(app: &tauri::AppHandle) -> Result<FfmpegTools, String> {
     let resource_dir = app.path().resource_dir().map_err(|e| e.to_string())?;
     bundled_ffmpeg_tools(&resource_dir)
+}
+
+#[tauri::command]
+fn extract_scoreboard_crops_b64(
+    app: tauri::AppHandle,
+    path: String,
+    scale: u32,
+) -> Result<String, String> {
+    let tools = ffmpeg_tools(&app)?;
+    extract_scoreboard_crops(&tools.ffmpeg, &path, scale)
 }
 
 #[tauri::command]
@@ -237,6 +248,7 @@ pub fn run() {
             app_settings_dir,
             ensure_matches_root,
             probe_mp4_video,
+            extract_scoreboard_crops_b64,
             allow_preview_video_path,
             begin_import_write,
             cancel_import_write,

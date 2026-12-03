@@ -127,6 +127,8 @@ export function MatchReview(props: MatchReviewProps) {
       if (!rally) return;
       setSelectedRallyIndex(index);
       setPlaying(false);
+      // ADR 0180: 補ったラリーはフレームを持たないので、開いてもシークしない
+      if (rally.startFrame == null) return;
       setPlayheadFrame(
         clampSeekFrame(rally.startFrame, matchStartFrame, matchEndFrame),
       );
@@ -361,7 +363,7 @@ export function MatchReview(props: MatchReviewProps) {
                 matchStartFrame={matchStartFrame}
                 matchEndFrame={matchEndFrame}
                 sourceLastFrame={matchEndFrame}
-                playbackStopFrame={selectedRally?.endFrame}
+                playbackStopFrame={selectedRally?.endFrame ?? undefined}
                 playing={playing}
                 onPlayingChange={setPlaying}
               />

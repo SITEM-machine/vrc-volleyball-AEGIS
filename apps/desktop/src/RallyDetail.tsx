@@ -40,7 +40,9 @@ export function RallyDetail({
         </div>
       </div>
       <p className="muted">
-        フレーム {rally.startFrame} 〜 {rally.endFrame}
+        {rally.startFrame == null || rally.endFrame == null
+          ? "映像の区間はありません（スコアが2点進んだときに補ったラリー）"
+          : `フレーム ${rally.startFrame} 〜 ${rally.endFrame}`}
       </p>
       <ul className="play-list">
         {rally.plays.map((play) => (
