@@ -108,6 +108,21 @@ def test_formation_is_read_after_the_warp():
     assert form.homes[0] == {0: 3, 1: 0, 2: 1, 3: 2}
 
 
+def test_formation_is_read_at_landing_even_if_a_player_walks_out_of_zone():
+    # ワープで着地した直後、後衛の上（TL）の blue-2 が前へ歩いて前衛の上（TR）に入り、
+    # サーブを待つあいだ blue-4 と同じ区画にいる。着地した瞬間の並びで読む。
+    before = [LEFT["TL"], LEFT["TR"], LEFT["BR"], (-1, 1)] + RECV
+    landed = [(-19, 13), (-12, 5), (-5, 13), (-5, 5)] + [(5, 5), (12, 5), (12, 13), (5, 13)]
+    walked = [(-19, 13), (-7.5, 5), (-5, 13), (-5, 5)] + [(5, 5), (12, 5), (12, 13), (5, 13)]
+    players = _positions([(30, before), (8, landed), (200, walked)])
+
+    form = find_formation(players, RallySpan(0, 238, 0, True))
+
+    assert form.frame == 30 and form.server == 0
+    assert form.homes[0] == {0: 3, 1: 0, 2: 2, 3: 1}
+    assert form.homes[1] == {0: 0, 1: 1, 2: 2, 3: 3}
+
+
 def test_formation_allows_one_unseen_player():
     # red-4 の足元円が写っていない。残りの区画を受け持つとして並びを決める。
     row = [LEFT[q] for q in CLOCKWISE] + [(20, 4), RIGHT["TL"], RIGHT["BL"], None]

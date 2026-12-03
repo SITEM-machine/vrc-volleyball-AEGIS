@@ -365,15 +365,81 @@ def _most_common(items: list):
     return vals[int(np.argmax(counts))]
 
 
+# ワープの着地点（マス）。片面の 4 区画の中ほどと、サーバーの位置。ワープ先は毎回同じ
+LANDING_U = (5.0, 12.0)  # ネットからの距離
+LANDING_V = (5.0, 13.0)  # 上端からの距離
+SERVER_LANDING = {"left": (-19.0, 13.0), "right": (19.0, 5.0)}
+LANDING_TOL_MAS = 2.0
+LANDING_WINDOW = 30  # ワープからこのフレーム数のうちに着地した並びを探す
+LANDING_HOLD = 4  # 着地点にこのフレーム数そろっていれば採る
+
+
+def _landed(xy: np.ndarray) -> bool:
+    """写っている人が全員、ワープの着地点のどれかの近くにいるか。"""
+    uv = [court.to_court(float(x), float(y)) for x, y in xy if not np.isnan(x)]
+    if not uv:
+        return False
+    left = float(np.median([u for u, _ in uv])) < 0
+    sign = -1.0 if left else 1.0
+    spots = [(sign * su, sv) for su in LANDING_U for sv in LANDING_V]
+    spots.append(SERVER_LANDING["left" if left else "right"])
+    return all(min(np.hypot(u - a, v - b) for a, b in spots) <= LANDING_TOL_MAS for u, v in uv)
+
+
+def _team_keys(players: np.ndarray, frames: range, team: int, serving: bool, landed: bool) -> list:
+    """フレームごとの、そのチームのサーブ時配置の並び（区画, サーバー）。配置でなければ None。"""
+    keys = []
+    for f in frames:
+        xy = players[f, team * 4 : team * 4 + 4]
+        got = _team_formation(xy, serving)
+        if got is None or (landed and not _landed(xy)):
+            keys.append(None)
+        else:
+            keys.append((tuple(sorted(got[0].items())), got[1]))
+    return keys
+
+
+def _landing_formation(players: np.ndarray, span: RallySpan, warp: int) -> Formation | None:
+    """ワープ直後、全員が着地点にそろった並び。着地のあと区画の外へ歩いて出ても、この並びは崩れない。"""
+    frames = range(warp, min(warp + LANDING_WINDOW, span.end))
+    best = None
+    for sv in [span.serving] if span.serving is not None else [0, 1]:
+        run = _longest_run(_team_keys(players, frames, sv, True, True))
+        if run is not None and run[1] >= LANDING_HOLD and (best is None or run[1] > best[1][1]):
+            best = (sv, run)
+    if best is None:
+        return None
+    sv, (i0, _length, (serve_homes, server)) = best
+    rv = 1 - sv
+    run = _longest_run(_team_keys(players, frames, rv, False, True))
+    if run is None or run[1] < LANDING_HOLD:
+        # 着地点で読めなければ、サーブを待つあいだのいちばん長く続いた並び
+        run = _longest_run(_team_keys(players, range(warp, min(warp + 3 * LANDING_WINDOW, span.end)), rv, False, False))
+        if run is not None and run[1] < FORMATION_HOLD // 2:
+            run = None
+    homes: list[dict[int, int] | None] = [None, None]
+    homes[sv] = dict(serve_homes)
+    homes[rv] = dict(run[2][0]) if run is not None else None
+    return Formation(warp + i0, sv, homes, sv * 4 + server)
+
+
 def find_formation(players: np.ndarray, span: RallySpan) -> Formation | None:
     """ラリーのサーブ時配置。
 
-    ワープより後で、サーブ側がサーブ時配置のまま同じサーバーで FORMATION_HOLD 以上続いたうち、
-    いちばん長いものを使う（ワープ前のラリー終わりの立ち位置や、サーブ後の動きと取り違えないため）。
+    ワープが見つかれば、ワープ直後に全員が着地点にそろった並びを使う（_landing_formation）。
+    着地の直後に区画の境目をまたいで歩き、サーブ待ちのあいだ区画がそろわない人がいても読めるため。
+
+    着地で読めないとき（ワープが見つからないセットの最初など）は、ワープより後で、サーブ側が
+    サーブ時配置のまま同じサーバーで FORMATION_HOLD 以上続いたうち、いちばん長いものを使う
+    （ワープ前のラリー終わりの立ち位置や、サーブ後の動きと取り違えないため）。
     区画の境目に立つ人は区画が入れ替わって見えるので、区画はそのあいだで最も多かった並びにする。
     レシーブ側はワープ後すぐ動き出すことがあるので、サーブ側の並びの時間帯で、いちばん長く続いた並びを読む。
     """
     warp = find_warp(players, span)
+    if warp is not None:
+        landed = _landing_formation(players, span, warp)
+        if landed is not None:
+            return landed
     f0 = span.start if warp is None else warp
     best = None
     for sv in [span.serving] if span.serving is not None else [0, 1]:
