@@ -25,6 +25,8 @@ FRAME_H = OV_H
 FEAT_DIM = 56
 MAX_PER_TEAM = 6
 RING_THRESHOLD = 0.35
+# 並列のチャンク（フレーム数）。小さいほど最後に 1 つだけ残って待つ時間が短い
+CHUNK_FRAMES = 600  # 30fps で 20 秒
 
 # 右下の「VRC Volleyball」ロゴは検出から外す（FHD 見下ろし座標）
 _LOGO = (1400, 960, 1920, 1080)
@@ -137,19 +139,24 @@ def _kernel_spectrum() -> np.ndarray:
 _KSPEC = _kernel_spectrum()
 
 
-def _ring_score(mask: np.ndarray) -> np.ndarray:
-    h, w = mask.shape
-    pad = np.zeros((_FFT_H, _FFT_W), np.float32)
-    pad[:h, :w] = mask
+def _ring_scores(m0: np.ndarray, m1: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """2 チームのマスクを実部・虚部に詰めて 1 回の複素 DFT で相関をとる。
+
+    カーネルは実数なので、結果の実部・虚部がそれぞれのマスクの相関になる（2 回の実 DFT と同じ値）。
+    """
+    h, w = m0.shape
+    pad = np.zeros((_FFT_H, _FFT_W, 2), np.float32)
+    pad[:h, :w, 0] = m0
+    pad[:h, :w, 1] = m1
     spec = cv2.dft(pad, flags=cv2.DFT_COMPLEX_OUTPUT)
     out = cv2.idft(
-        cv2.mulSpectrums(spec, _KSPEC, 0), flags=cv2.DFT_REAL_OUTPUT | cv2.DFT_SCALE
+        cv2.mulSpectrums(spec, _KSPEC, 0), flags=cv2.DFT_COMPLEX_OUTPUT | cv2.DFT_SCALE
     )
-    return out[:h, :w].copy()
+    return out[:h, :w, 0].copy(), out[:h, :w, 1].copy()
 
 
-def _ring_peaks(mask: np.ndarray) -> list[tuple[float, float, float]]:
-    score = _ring_score(mask)
+def _ring_peaks(score: np.ndarray) -> list[tuple[float, float, float]]:
+    """相関の山を強い順に拾う（score は書き換える）。"""
     out = []
     for _ in range(MAX_PER_TEAM):
         _, v, _, (x, y) = cv2.minMaxLoc(score)
@@ -215,16 +222,22 @@ def _ball_candidates(hsv: np.ndarray) -> list[tuple[float, float, float]]:
     green = cv2.inRange(hsv, (35, 90, 50), (85, 255, 255))
     lx0, ly0, lx1, ly1 = _LOGO
     green[ly0:ly1, lx0:lx1] = 0
-    green = cv2.dilate(green, np.ones((7, 7), np.uint8))
-    green[green > 0] = 1
-    n, _, st, cen = cv2.connectedComponentsWithStats(green)
+    # 緑はほとんど無いので、緑のある範囲（膨張の分だけ広げる）だけを見る。全面を数えると遅い
+    bx, by, bw, bh = cv2.boundingRect(green)
+    if bw == 0:
+        return []
+    x0, y0 = max(0, bx - 3), max(0, by - 3)
+    x1, y1 = min(green.shape[1], bx + bw + 3), min(green.shape[0], by + bh + 3)
+    roi = cv2.dilate(green[y0:y1, x0:x1], np.ones((7, 7), np.uint8))
+    roi[roi > 0] = 1
+    n, _, st, cen = cv2.connectedComponentsWithStats(roi)
     cands = []
     for i in range(1, n):
         area = st[i, 4]
         w, h = st[i, 2], st[i, 3]
         if area < 60 or w > 60 or h > 60:
             continue
-        cands.append((float(cen[i, 0]), float(cen[i, 1]), float(area)))
+        cands.append((float(cen[i, 0]) + x0, float(cen[i, 1]) + y0, float(area)))
     cands.sort(key=lambda c: -c[2])
     return cands[:3]
 
@@ -241,11 +254,14 @@ def detect_frame(ov: np.ndarray, sb: np.ndarray):
     }
     lx0, ly0, lx1, ly1 = (v // 2 for v in _LOGO)
     hsv = cv2.cvtColor(ov, cv2.COLOR_BGR2HSV)
-    circles = []
-    for ti, team in enumerate(TEAMS):
+    ms = []
+    for team in TEAMS:
         m = masks[team].astype(np.float32) * (1.0 / 255.0)
         m[ly0:ly1, lx0:lx1] = 0
-        for x, y, s in _ring_peaks(m):
+        ms.append(m)
+    circles = []
+    for ti, score in enumerate(_ring_scores(*ms)):
+        for x, y, s in _ring_peaks(score):
             circles.append((ti, x, y, s, _appearance(ov, x, y)))
     balls = _ball_candidates(hsv)
     score = read_score(sb)
@@ -309,7 +325,7 @@ def run_detection(
     chunk_dir = out_dir / "chunks"
     chunk_dir.mkdir(exist_ok=True)
     total = end - start + 1
-    chunk = 1800  # 30fps で 1 分
+    chunk = CHUNK_FRAMES
     jobs = []
     for s in range(start, end + 1, chunk):
         n = min(chunk, end + 1 - s)
