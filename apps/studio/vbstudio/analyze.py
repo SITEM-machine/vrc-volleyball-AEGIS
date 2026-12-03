@@ -14,13 +14,14 @@ import numpy as np
 from . import court
 from .points import Point, SetSpan, extract_points
 from .project import PLAYER_IDS
+from .timebase import BASE_FPS, frames, per_frame, to_base
 from .tracking import Formation, find_formation, rally_spans, track_players
 
-FPS_DEFAULT = 30.0
-
+# コマ数と 1 コマあたりの量は 30fps での値。使うところで timebase で映像の fps に直す
 # ボール
 BALL_GATE = 90.0  # 1 フレームあたりの最大移動（FHD px）
 BALL_FILL = 6
+BALL_LOST = 15  # これより長く見えなかったら、つながりを切って探し直す
 # 接触
 VEL_WIN = 5
 CONTACT_ANGLE = 35.0  # 向きの変化（度）
@@ -32,7 +33,7 @@ SERVE_STEP_IN_U = 15.0  # サーブで打つ瞬間の立ち位置（ネットか
 
 # ---------------------------------------------------------------- ボール
 
-def track_ball(balls: np.ndarray, n: int) -> np.ndarray:
+def track_ball(balls: np.ndarray, n: int, fps: float = BASE_FPS) -> np.ndarray:
     out = np.full((n, 2), np.nan, np.float32)
     if len(balls) == 0:
         return out
@@ -42,14 +43,17 @@ def track_ball(balls: np.ndarray, n: int) -> np.ndarray:
     bounds = np.searchsorted(fr, np.arange(n + 1))
     last = None
     last_f = -100
+    lost = frames(BALL_LOST, fps)
+    gate = per_frame(BALL_GATE, fps)
+    fill = frames(BALL_FILL, fps)
     for f in range(n):
         c = b[bounds[f] : bounds[f + 1]]
         if len(c) == 0:
             continue
-        if last is not None and f - last_f <= 15:
+        if last is not None and f - last_f <= lost:
             d = np.hypot(c[:, 1] - last[0], c[:, 2] - last[1])
             k = int(np.argmin(d))
-            if d[k] <= BALL_GATE * (f - last_f):
+            if d[k] <= gate * (f - last_f):
                 pick = c[k]
             else:
                 # 遠いが大きい候補は再出現として採る（3 フレーム連続で離れたら）
@@ -63,14 +67,15 @@ def track_ball(balls: np.ndarray, n: int) -> np.ndarray:
     valid = ~np.isnan(out[:, 0])
     idx = np.nonzero(valid)[0]
     for a, bb in zip(idx[:-1], idx[1:]):
-        if 1 < bb - a <= BALL_FILL:
+        if 1 < bb - a <= fill:
             for f in range(a + 1, bb):
                 w = (f - a) / (bb - a)
                 out[f] = (1 - w) * out[a] + w * out[bb]
     return out
 
 
-def _velocity(seg: np.ndarray) -> np.ndarray | None:
+def _velocity(seg: np.ndarray, fps: float = BASE_FPS) -> np.ndarray | None:
+    """seg の中のボールの速度。30fps の 1 フレームあたりの px で返す。"""
     ok = ~np.isnan(seg[:, 0])
     if ok.sum() < 3:
         return None
@@ -79,7 +84,7 @@ def _velocity(seg: np.ndarray) -> np.ndarray | None:
     A = np.vstack([t, np.ones_like(t)]).T
     vx = np.linalg.lstsq(A, xy[:, 0], rcond=None)[0][0]
     vy = np.linalg.lstsq(A, xy[:, 1], rcond=None)[0][0]
-    return np.array([vx, vy])
+    return np.array([to_base(vx, fps), to_base(vy, fps)])
 
 
 def _change_score(vb: np.ndarray, va: np.ndarray) -> float:
@@ -99,14 +104,16 @@ def _change_score(vb: np.ndarray, va: np.ndarray) -> float:
     return score
 
 
-def contact_candidates(ball: np.ndarray, f0: int, f1: int) -> list[tuple[int, float]]:
+def contact_candidates(ball: np.ndarray, f0: int, f1: int, fps: float = BASE_FPS) -> list[tuple[int, float]]:
     """f0..f1 の中で、ボールの動きが接触らしく変わるフレームと、その強さ。"""
+    win = frames(VEL_WIN, fps)
+    nms = frames(CONTACT_NMS, fps)
     scores = []
-    for f in range(max(f0, VEL_WIN), min(f1, len(ball) - VEL_WIN)):
+    for f in range(max(f0, win), min(f1, len(ball) - win)):
         if np.isnan(ball[f, 0]):
             continue
-        vb = _velocity(ball[f - VEL_WIN : f + 1])
-        va = _velocity(ball[f : f + VEL_WIN + 1])
+        vb = _velocity(ball[f - win : f + 1], fps)
+        va = _velocity(ball[f : f + win + 1], fps)
         if vb is None or va is None:
             continue
         sc = _change_score(vb, va)
@@ -114,19 +121,20 @@ def contact_candidates(ball: np.ndarray, f0: int, f1: int) -> list[tuple[int, fl
             scores.append((f, sc))
     picked: list[tuple[int, float]] = []
     for f, sc in sorted(scores, key=lambda s: -s[1]):
-        if all(abs(f - g) > CONTACT_NMS for g, _ in picked):
+        if all(abs(f - g) > nms for g, _ in picked):
             picked.append((f, sc))
     return sorted(picked)
 
 
 def nearest_player(
-    players: np.ndarray, ball_xy: np.ndarray, f: int, team: str | None = None
+    players: np.ndarray, ball_xy: np.ndarray, f: int, team: str | None = None, fps: float = BASE_FPS
 ) -> tuple[int | None, float]:
-    """f の前後 2 フレームで、ボールに一番近い人のスロットと距離。team があればそのチームの中から。"""
+    """f の前後 2 フレーム（30fps で）で、ボールに一番近い人のスロットと距離。team があればそのチームの中から。"""
     off = 0 if team in (None, "blue") else 4
     width = 8 if team is None else 4
     best, bd = None, 1e9
-    for k in range(-2, 3):
+    near = frames(2, fps)
+    for k in range(-near, near + 1):
         g = f + k
         if not (0 <= g < len(players)):
             continue
@@ -154,38 +162,41 @@ def _side_of_team(players: np.ndarray, f0: int, f1: int, team: str) -> str | Non
     return "left" if np.nanmedian(xs) < court.NET_X else "right"
 
 
-def _landing(ball: np.ndarray, after: int, end: int) -> tuple[float, float] | None:
+def _landing(ball: np.ndarray, after: int, end: int, fps: float = BASE_FPS) -> tuple[float, float] | None:
     """最後の触球のあと、ボールが落ちた（止まった・消えた）位置。得点表示の変化より前を見る。"""
-    seg = ball[after + 3 : end + 1]
+    gap = frames(3, fps)
+    seg = ball[after + gap : end + 1]
     idx = np.nonzero(~np.isnan(seg[:, 0]))[0]
     if len(idx) < 3:
         return None
     for k in range(2, len(idx)):
         a, b = idx[k - 2], idx[k]
-        if b - a <= 3:
-            sp = float(np.hypot(*(seg[b] - seg[a]))) / (b - a)
+        if b - a <= gap:
+            sp = to_base(float(np.hypot(*(seg[b] - seg[a]))) / (b - a), fps)
             if sp < 1.0:
                 return float(seg[a, 0]), float(seg[a, 1])
     # 止まらないまま得点になったら、得点 0.5 秒前の位置
-    k = idx[np.searchsorted(idx, max(0, len(seg) - 16)) if np.searchsorted(idx, max(0, len(seg) - 16)) < len(idx) else -1]
+    j = np.searchsorted(idx, max(0, len(seg) - frames(16, fps)))
+    k = idx[j if j < len(idx) else -1]
     return float(seg[k, 0]), float(seg[k, 1])
 
 
-def _departs_to_net(ball: np.ndarray, f: int, x: float, y: float, u: float) -> bool:
+def _departs_to_net(ball: np.ndarray, f: int, x: float, y: float, u: float, fps: float = BASE_FPS) -> bool:
     """f のあと、ボールが (x, y) の人から大きく離れ、ネットへ近づいていくか。"""
-    ahead = ball[f + 5 : min(f + 30, len(ball))]
+    ahead = ball[f + frames(5, fps) : min(f + frames(30, fps), len(ball))]
     ahead = ahead[~np.isnan(ahead[:, 0])]
-    if len(ahead) < 5:
+    if len(ahead) < frames(5, fps):
         return False
     dist = np.hypot(ahead[:, 0] - x, ahead[:, 1] - y)
     au = np.abs((ahead[:, 0] - court.NET_X) / court.MAS_X)
     return bool(dist.max() > 250 and au.min() < abs(u) - 6)
 
 
-def _reach(players: np.ndarray, ball_xy: np.ndarray, f: int, slot: int) -> float:
-    """f の前後 2 フレームで、slot の人の足元円からボールまでの最短距離。"""
+def _reach(players: np.ndarray, ball_xy: np.ndarray, f: int, slot: int, fps: float = BASE_FPS) -> float:
+    """f の前後 2 フレーム（30fps で）で、slot の人の足元円からボールまでの最短距離。"""
     best = np.inf
-    for g in range(max(0, f - 2), min(len(players), f + 3)):
+    near = frames(2, fps)
+    for g in range(max(0, f - near), min(len(players), f + near + 1)):
         x, y = players[g, slot]
         if not np.isnan(x):
             best = min(best, float(np.hypot(x - ball_xy[0], y - ball_xy[1])))
@@ -216,6 +227,7 @@ def find_serve(
     f1: int,
     server: int | None = None,
     team: str | None = None,
+    fps: float = BASE_FPS,
 ) -> int | None:
     """サーブ: サーバーから、ボールがネットへ向かって離れていく最初のフレーム。
 
@@ -225,13 +237,13 @@ def find_serve(
     無ければ、コート外（エンドラインの後ろ）にいる一番近い人（team があればそのチームの人）から
     離れていくものを探す。
     """
-    for f, _dv in contact_candidates(ball, f0, f1):
+    for f, _dv in contact_candidates(ball, f0, f1, fps):
         if server is not None:
-            if _reach(players, ball[f], f, server) > REACH_PX or np.isnan(players[f, server, 0]):
+            if _reach(players, ball[f], f, server, fps) > REACH_PX or np.isnan(players[f, server, 0]):
                 continue
             slot = server
         else:
-            slot, d = nearest_player(players, ball[f], f, team)
+            slot, d = nearest_player(players, ball[f], f, team, fps)
             if slot is None or d > REACH_PX:
                 continue
         x, y = players[f, slot]
@@ -239,7 +251,7 @@ def find_serve(
         # 打つ瞬間に踏み込むので、チームが分かっていれば少し内側まで許す
         if server is None and abs(u) < (SERVE_STEP_IN_U if team is not None else 17.0):
             continue
-        if _departs_to_net(ball, f, float(x), float(y), u):
+        if _departs_to_net(ball, f, float(x), float(y), u, fps):
             return f
     return None
 
@@ -257,12 +269,14 @@ def _possession_kinds(n: int, crossed: bool) -> list[str]:
     return kinds
 
 
-def label_plays(contacts: list[tuple[int, int, float, float]]) -> list[dict]:
+def label_plays(contacts: list[tuple[int, int, float, float]], fps: float = BASE_FPS) -> list[dict]:
     """人に結びついた接触の列に、サーブ/レシーブ/トス/スパイク/ブロックの名前を付ける。"""
+    hold = frames(45, fps)
+    block_gap = frames(20, fps)
     # 同じ人が続けて触ったことにはならない（ボールを持つ・つく動き）。最後の 1 回だけ残す
     merged: list[tuple[int, int, float, float]] = []
     for c in contacts:
-        if merged and merged[-1][1] == c[1] and c[0] - merged[-1][0] < 45:
+        if merged and merged[-1][1] == c[1] and c[0] - merged[-1][0] < hold:
             merged[-1] = c
         else:
             merged.append(c)
@@ -289,7 +303,7 @@ def label_plays(contacts: list[tuple[int, int, float, float]]) -> list[dict]:
                 first["team"] != prev["team"]
                 and prev["kind"] in ("attack", "serve")
                 and abs(u) < 3.5
-                and first["frame"] - prev["frame"] < 20
+                and first["frame"] - prev["frame"] < block_gap
                 and prev["kind"] != "serve"
             ):
                 first["kind"] = "block"
@@ -317,6 +331,7 @@ def classify_rally(
     scorer: str | None,
     serve: int | None = None,
     server: int | None = None,
+    fps: float = BASE_FPS,
 ) -> tuple[list[dict], str, str | None]:
     """プレーの列と、結末（種類・選手）を返す。serve より前の動きはプレーにしない。
 
@@ -328,22 +343,22 @@ def classify_rally(
     contacts = []  # (frame, slot|None, x, y)
     if serve is not None and server is not None:
         contacts.append((serve, server, float(ball[serve, 0]), float(ball[serve, 1])))
-    for f, _dv in contact_candidates(ball, start, end):
+    for f, _dv in contact_candidates(ball, start, end, fps):
         if serve is not None and f < serve:
             continue
-        if serve is not None and server is not None and f <= serve + CONTACT_NMS:
+        if serve is not None and server is not None and f <= serve + frames(CONTACT_NMS, fps):
             continue
-        slot, d = nearest_player(players, ball[f], f)
+        slot, d = nearest_player(players, ball[f], f, fps=fps)
         bx, by = float(ball[f, 0]), float(ball[f, 1])
         contacts.append((f, slot if (slot is not None and d <= REACH_PX) else None, bx, by))
 
-    plays = label_plays([c for c in contacts if c[1] is not None])
+    plays = label_plays([c for c in contacts if c[1] is not None], fps)
 
     if is_serve_miss(plays, scorer):
         # ネットを越えずに失点したサーブ。そのあと味方が触っても、ラリーはサーブミスで終わり
         return plays[:1], "miss", plays[0]["player"]
 
-    landing = _landing(ball, plays[-1]["frame"] if plays else start, end)
+    landing = _landing(ball, plays[-1]["frame"] if plays else start, end, fps)
     outcome, who = "unknown", None
     if plays and scorer:
         loser = "red" if scorer == "blue" else "blue"
@@ -371,10 +386,14 @@ def build_rallies(
     players: np.ndarray,
     ball: np.ndarray,
     formations: dict[int, Formation] | None = None,
+    fps: float = BASE_FPS,
 ) -> list[dict]:
     """formations（得点フレーム → そのラリーのサーブ時配置）があれば、ワープ完了より後で、
     そのサーバーのサーブを探す。"""
     formations = formations or {}
+    after_point = frames(30, fps)  # 得点のあと、次のサーブを探しはじめるまで
+    before_serve = frames(45, fps)  # サーブの前に、ラリーのはじまりとして含める長さ
+    no_serve = frames(120, fps)  # サーブが見つからないとき、得点からラリーのはじまりまで
     rallies = []
     prev_end_by_set: dict[int, int] = {}
     prev_scorer_by_set: dict[int, str] = {}  # サーブ側 = 直前のラリーで得点したチーム
@@ -390,24 +409,24 @@ def build_rallies(
             prev_scorer_by_set[p.set_index] = p.team
             continue
         end = p.frame
-        search0 = prev + 30
+        search0 = prev + after_point
         form = formations.get(end)
         server = None
         serving = prev_scorer_by_set.get(p.set_index)
         if form is not None:
             server = form.server
             search0 = server_waiting_since(players, server, form.frame, search0)
-        serve = find_serve(players, ball, search0, end, server, serving)
+        serve = find_serve(players, ball, search0, end, server, serving, fps)
         if serve is not None and server is None and serving is not None:
-            server, _d = nearest_player(players, ball[serve], serve, serving)
+            server, _d = nearest_player(players, ball[serve], serve, serving, fps)
         if serve is not None:
-            start = max(prev + 30, serve - 45)
+            start = max(prev + after_point, serve - before_serve)
         elif form is not None:
             start = search0
         else:
-            start = prev + 120 - 45
-        start = min(max(start, prev + 30), end - 1)
-        plays, outcome, who = classify_rally(players, ball, start, end, p.team, serve, server)
+            start = prev + no_serve - before_serve
+        start = min(max(start, prev + after_point), end - 1)
+        plays, outcome, who = classify_rally(players, ball, start, end, p.team, serve, server, fps)
         rallies.append({
             "id": uuid.uuid4().hex[:10], "set": p.set_index, "start": int(start), "end": int(end),
             "scorer": p.team, "outcome": outcome, "outcome_player": who,
@@ -418,17 +437,18 @@ def build_rallies(
     return rallies
 
 
-def analyze(detections_path, tracks_out, n_frames: int | None = None) -> dict:
+def analyze(detections_path, tracks_out, n_frames: int | None = None, fps: float = BASE_FPS) -> dict:
+    """fps は映像の毎秒コマ数。しきい値の時間をこれに合わせる。"""
     d = np.load(detections_path)
     scores = d["scores"]
     n = n_frames or len(scores)
-    points, sets = extract_points(scores)
+    points, sets = extract_points(scores, fps)
     spans = rally_spans(points, sets)
-    players, _ = track_players(d["circles"], d["feats"], n, [s.start for s in sets], spans)
-    ball = track_ball(d["balls"], n)
+    players, _ = track_players(d["circles"], d["feats"], n, [s.start for s in sets], spans, fps)
+    ball = track_ball(d["balls"], n, fps)
     np.savez_compressed(tracks_out, players=players, ball=ball)
-    formations = {sp.end: f for sp in spans if (f := find_formation(players, sp)) is not None}
-    rallies = build_rallies(points, sets, players, ball, formations)
+    formations = {sp.end: f for sp in spans if (f := find_formation(players, sp, fps)) is not None}
+    rallies = build_rallies(points, sets, players, ball, formations, fps)
     return {
         "generated": datetime.now().isoformat(timespec="seconds"),
         "sets": [{"index": s.index, "start": s.start, "end": s.end} for s in sets],

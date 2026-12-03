@@ -14,9 +14,11 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 from . import court
+from .timebase import BASE_FPS, frames, per_frame
 
-GATE_PX = 45.0
-GATE_PER_MISS = 8.0
+# コマ数と 1 コマあたりの量は 30fps での値。使うところで timebase で映像の fps に直す
+GATE_PX = 45.0  # 検出の揺れを含む余裕なので fps によらない
+GATE_PER_MISS = 8.0  # 見えなかった 1 コマごとに広げる
 MAX_MISS = 12
 MIN_TRACKLET = 8
 GROUP_WINDOW = 20  # このフレーム数以内に始まったトラックレットは同時に割り当てる
@@ -77,14 +79,18 @@ class Tracklet:
         return self.feat_sum / self.feat_n
 
 
-def build_tracklets(circles: np.ndarray, feats: np.ndarray, team: int, n_frames: int) -> list[Tracklet]:
+def build_tracklets(
+    circles: np.ndarray, feats: np.ndarray, team: int, n_frames: int, fps: float = BASE_FPS
+) -> list[Tracklet]:
+    max_miss = frames(MAX_MISS, fps)
+    per_miss = per_frame(GATE_PER_MISS, fps)
     sel = circles[:, 1] == team
     c = circles[sel]
     fe = feats[sel]
     order = np.argsort(c[:, 0], kind="stable")
     c, fe = c[order], fe[order]
-    frames = c[:, 0].astype(int)
-    bounds = np.searchsorted(frames, np.arange(n_frames + 1))
+    det_frames = c[:, 0].astype(int)
+    bounds = np.searchsorted(det_frames, np.arange(n_frames + 1))
     active: list[Tracklet] = []
     done: list[Tracklet] = []
     for f in range(n_frames):
@@ -94,7 +100,7 @@ def build_tracklets(circles: np.ndarray, feats: np.ndarray, team: int, n_frames:
         # 古いトラックを閉じる
         still = []
         for t in active:
-            (done if f - t.end > MAX_MISS else still).append(t)
+            (done if f - t.end > max_miss else still).append(t)
         active = still
         if len(dets) == 0:
             continue
@@ -102,7 +108,7 @@ def build_tracklets(circles: np.ndarray, feats: np.ndarray, team: int, n_frames:
             cost = np.full((len(active), len(dets)), 1e6)
             for i, t in enumerate(active):
                 lx, ly = t.xy[-1]
-                gate = GATE_PX + GATE_PER_MISS * (f - t.end - 1)
+                gate = GATE_PX + per_miss * (f - t.end - 1)
                 d = np.hypot(dets[:, 2] - lx, dets[:, 3] - ly)
                 cost[i] = np.where(d <= gate, d, 1e6)
             ri, ci = linear_sum_assignment(cost)
@@ -119,7 +125,7 @@ def build_tracklets(circles: np.ndarray, feats: np.ndarray, team: int, n_frames:
             t.add(f, float(dets[j, 2]), float(dets[j, 3]), dfe[j])
             active.append(t)
     done.extend(active)
-    return sorted([t for t in done if len(t.frames) >= MIN_TRACKLET], key=lambda t: t.start)
+    return sorted([t for t in done if len(t.frames) >= frames(MIN_TRACKLET, fps)], key=lambda t: t.start)
 
 
 def _hellinger(a: np.ndarray | None, b: np.ndarray | None) -> float:
@@ -128,7 +134,11 @@ def _hellinger(a: np.ndarray | None, b: np.ndarray | None) -> float:
     return float(np.sqrt(max(0.0, 1.0 - np.sqrt(a * b).sum())))
 
 
-def assign_ids(tracklets: list[Tracklet], n_ids: int = 4) -> None:
+def assign_ids(tracklets: list[Tracklet], n_ids: int = 4, fps: float = BASE_FPS) -> None:
+    window = frames(GROUP_WINDOW, fps)
+    tol = frames(OVERLAP_TOL, fps)
+    short = frames(30, fps)
+    full = frames(300, fps)
     protos: list[np.ndarray | None] = [None] * n_ids
     holder_end = [-(10**9)] * n_ids  # その ID を持つトラックレットの終わり
     i = 0
@@ -136,7 +146,7 @@ def assign_ids(tracklets: list[Tracklet], n_ids: int = 4) -> None:
     while i < n:
         group = [tracklets[i]]
         j = i + 1
-        while j < n and tracklets[j].start - tracklets[i].start <= GROUP_WINDOW:
+        while j < n and tracklets[j].start - tracklets[i].start <= window:
             group.append(tracklets[j])
             j += 1
         free = list(range(n_ids))
@@ -146,7 +156,7 @@ def assign_ids(tracklets: list[Tracklet], n_ids: int = 4) -> None:
                 c = _hellinger(t.feat, protos[k])
                 # まだ別のトラックレットが持っている ID は、ワープで重なる数フレームだけ許す
                 overlap = holder_end[k] - t.start
-                if overlap > OVERLAP_TOL:
+                if overlap > tol:
                     c += 10.0 + overlap / 1000.0
                 cost[a, k] = c
         # 長いトラックレットを優先して 4 つまで割り当てる
@@ -159,26 +169,27 @@ def assign_ids(tracklets: list[Tracklet], n_ids: int = 4) -> None:
         for a0, k in zip(ri, ci):
             a = keep[a0]
             t = group[a]
-            if cost[a, k] >= 10.0 and len(t.frames) < 30:
+            if cost[a, k] >= 10.0 and len(t.frames) < short:
                 continue  # 重なりの短い重複はプレイヤーにしない
             t.pid = int(k)
             assigned.add(a)
             holder_end[k] = max(holder_end[k], t.end)
             f = t.feat
             if f is not None:
-                w = min(0.5, len(t.frames) / 300.0)
+                w = min(0.5, len(t.frames) / full)
                 protos[k] = f.copy() if protos[k] is None else (1 - w) * protos[k] + w * f
         # 余ったトラックレット（5 人目以上）は ID なし
         i = j
 
 
-def _groups(tracklets: list[Tracklet]) -> list[list[Tracklet]]:
+def _groups(tracklets: list[Tracklet], fps: float = BASE_FPS) -> list[list[Tracklet]]:
+    window = frames(GROUP_WINDOW, fps)
     out = []
     i, n = 0, len(tracklets)
     while i < n:
         g = [tracklets[i]]
         j = i + 1
-        while j < n and tracklets[j].start - tracklets[i].start <= GROUP_WINDOW:
+        while j < n and tracklets[j].start - tracklets[i].start <= window:
             g.append(tracklets[j])
             j += 1
         out.append(g)
@@ -186,9 +197,11 @@ def _groups(tracklets: list[Tracklet]) -> list[list[Tracklet]]:
     return out
 
 
-def refine_ids(tracklets: list[Tracklet], n_ids: int = 4, iterations: int = 6) -> None:
+def refine_ids(tracklets: list[Tracklet], n_ids: int = 4, iterations: int = 6, fps: float = BASE_FPS) -> None:
     """順に割り当てた結果から ID ごとの見た目を全体平均で作り直し、各組を割り当て直す（ずれの累積を防ぐ）。"""
-    groups = _groups(tracklets)
+    groups = _groups(tracklets, fps)
+    tol = frames(OVERLAP_TOL, fps)
+    short = frames(30, fps)
     for _ in range(iterations):
         protos = []
         for k in range(n_ids):
@@ -207,7 +220,7 @@ def refine_ids(tracklets: list[Tracklet], n_ids: int = 4, iterations: int = 6) -
                     c = _hellinger(t.feat, protos[k])
                     # 組の外で同じ ID を持つトラックレットと重なるなら避ける
                     for o in tracklets:
-                        if o.pid == k and id(o) not in members and o.start < t.end - OVERLAP_TOL and o.end > t.start + OVERLAP_TOL:
+                        if o.pid == k and id(o) not in members and o.start < t.end - tol and o.end > t.start + tol:
                             c += 10.0
                             break
                     cost[a, k] = c
@@ -216,7 +229,7 @@ def refine_ids(tracklets: list[Tracklet], n_ids: int = 4, iterations: int = 6) -
             new = {keep[a]: int(k) for a, k in zip(ri, ci)}
             for a, t in enumerate(g):
                 pid = new.get(a)
-                if pid is not None and cost[a, pid] >= 10.0 and len(t.frames) < 30:
+                if pid is not None and cost[a, pid] >= 10.0 and len(t.frames) < short:
                     pid = None
                 if pid != t.pid:
                     changed += 1
@@ -225,8 +238,9 @@ def refine_ids(tracklets: list[Tracklet], n_ids: int = 4, iterations: int = 6) -
             break
 
 
-def player_positions(tracklets_by_team: list[list[Tracklet]], n_frames: int) -> np.ndarray:
+def player_positions(tracklets_by_team: list[list[Tracklet]], n_frames: int, fps: float = BASE_FPS) -> np.ndarray:
     """(n_frames, 8, 2)。並びは blue-1..4, red-1..4。無いところは NaN。"""
+    fill = frames(FILL_GAP, fps)
     out = np.full((n_frames, 8, 2), np.nan, np.float32)
     for team, tracklets in enumerate(tracklets_by_team):
         for t in tracklets:
@@ -240,7 +254,7 @@ def player_positions(tracklets_by_team: list[list[Tracklet]], n_frames: int) -> 
             gaps = np.nonzero(np.diff(fr) > 1)[0]
             for g in gaps:
                 f0, f1 = fr[g], fr[g + 1]
-                if f1 - f0 <= FILL_GAP:
+                if f1 - f0 <= fill:
                     for f in range(f0 + 1, f1):
                         w = (f - f0) / (f1 - f0)
                         out[f, slot] = (1 - w) * xy[g] + w * xy[g + 1]
@@ -334,8 +348,10 @@ WARP_PLAYERS = 3  # WARP_WINDOW フレームのうちにこれだけの人が飛
 WARP_WINDOW = 10
 
 
-def find_warp(players: np.ndarray, span: RallySpan) -> int | None:
+def find_warp(players: np.ndarray, span: RallySpan, fps: float = BASE_FPS) -> int | None:
     """得点のあとのワープ（何人もの足元円が同時に大きく飛ぶ）の最初のフレーム。見つからなければ None。"""
+    lost = frames(15, fps)
+    window = frames(WARP_WINDOW, fps)
     last: list[tuple[int, float, float] | None] = [None] * players.shape[1]
     recent: list[int] = []
     for f in range(span.start, span.end):
@@ -344,11 +360,11 @@ def find_warp(players: np.ndarray, span: RallySpan) -> int | None:
             if np.isnan(x):
                 continue
             prev = last[k]
-            if prev is not None and f - prev[0] <= 15:
+            if prev is not None and f - prev[0] <= lost:
                 if np.hypot(x - prev[1], y - prev[2]) / court.MAS_X > WARP_JUMP_MAS:
                     recent.append(f)
             last[k] = (f, float(x), float(y))
-        recent = [g for g in recent if f - g < WARP_WINDOW]
+        recent = [g for g in recent if f - g < window]
         if len(recent) >= WARP_PLAYERS:
             return recent[0]
     return None
@@ -399,23 +415,25 @@ def _team_keys(players: np.ndarray, frames: range, team: int, serving: bool, lan
     return keys
 
 
-def _landing_formation(players: np.ndarray, span: RallySpan, warp: int) -> Formation | None:
+def _landing_formation(players: np.ndarray, span: RallySpan, warp: int, fps: float = BASE_FPS) -> Formation | None:
     """ワープ直後、全員が着地点にそろった並び。着地のあと区画の外へ歩いて出ても、この並びは崩れない。"""
-    frames = range(warp, min(warp + LANDING_WINDOW, span.end))
+    window = frames(LANDING_WINDOW, fps)
+    hold = frames(LANDING_HOLD, fps)
+    near = range(warp, min(warp + window, span.end))
     best = None
     for sv in [span.serving] if span.serving is not None else [0, 1]:
-        run = _longest_run(_team_keys(players, frames, sv, True, True))
-        if run is not None and run[1] >= LANDING_HOLD and (best is None or run[1] > best[1][1]):
+        run = _longest_run(_team_keys(players, near, sv, True, True))
+        if run is not None and run[1] >= hold and (best is None or run[1] > best[1][1]):
             best = (sv, run)
     if best is None:
         return None
     sv, (i0, _length, (serve_homes, server)) = best
     rv = 1 - sv
-    run = _longest_run(_team_keys(players, frames, rv, False, True))
-    if run is None or run[1] < LANDING_HOLD:
+    run = _longest_run(_team_keys(players, near, rv, False, True))
+    if run is None or run[1] < hold:
         # 着地点で読めなければ、サーブを待つあいだのいちばん長く続いた並び
-        run = _longest_run(_team_keys(players, range(warp, min(warp + 3 * LANDING_WINDOW, span.end)), rv, False, False))
-        if run is not None and run[1] < FORMATION_HOLD // 2:
+        run = _longest_run(_team_keys(players, range(warp, min(warp + 3 * window, span.end)), rv, False, False))
+        if run is not None and run[1] < frames(FORMATION_HOLD, fps) // 2:
             run = None
     homes: list[dict[int, int] | None] = [None, None]
     homes[sv] = dict(serve_homes)
@@ -423,7 +441,7 @@ def _landing_formation(players: np.ndarray, span: RallySpan, warp: int) -> Forma
     return Formation(warp + i0, sv, homes, sv * 4 + server)
 
 
-def find_formation(players: np.ndarray, span: RallySpan) -> Formation | None:
+def find_formation(players: np.ndarray, span: RallySpan, fps: float = BASE_FPS) -> Formation | None:
     """ラリーのサーブ時配置。
 
     ワープが見つかれば、ワープ直後に全員が着地点にそろった並びを使う（_landing_formation）。
@@ -435,9 +453,10 @@ def find_formation(players: np.ndarray, span: RallySpan) -> Formation | None:
     区画の境目に立つ人は区画が入れ替わって見えるので、区画はそのあいだで最も多かった並びにする。
     レシーブ側はワープ後すぐ動き出すことがあるので、サーブ側の並びの時間帯で、いちばん長く続いた並びを読む。
     """
-    warp = find_warp(players, span)
+    hold = frames(FORMATION_HOLD, fps)
+    warp = find_warp(players, span, fps)
     if warp is not None:
-        landed = _landing_formation(players, span, warp)
+        landed = _landing_formation(players, span, warp, fps)
         if landed is not None:
             return landed
     f0 = span.start if warp is None else warp
@@ -445,7 +464,7 @@ def find_formation(players: np.ndarray, span: RallySpan) -> Formation | None:
     for sv in [span.serving] if span.serving is not None else [0, 1]:
         got = [_team_formation(players[f, sv * 4 : sv * 4 + 4], True) for f in range(f0, span.end)]
         run = _longest_run([None if g is None else g[1] for g in got])
-        if run is not None and run[1] >= FORMATION_HOLD and (best is None or run[1] > best[1][1]):
+        if run is not None and run[1] >= hold and (best is None or run[1] > best[1][1]):
             best = (sv, run, got)
     if best is None:
         return None
@@ -453,18 +472,20 @@ def find_formation(players: np.ndarray, span: RallySpan) -> Formation | None:
     serve_homes = _most_common([tuple(sorted(g[0].items())) for g in got[i0 : i0 + length]])
     rv = 1 - sv
     keys = []
-    for f in range(f0 + max(0, i0 - FORMATION_HOLD), f0 + i0 + length):
+    for f in range(f0 + max(0, i0 - hold), f0 + i0 + length):
         g = _team_formation(players[f, rv * 4 : rv * 4 + 4], False)
         keys.append(None if g is None else tuple(sorted(g[0].items())))
     run = _longest_run(keys)
-    recv_homes = dict(run[2]) if run is not None and run[1] >= FORMATION_HOLD // 2 else None
+    recv_homes = dict(run[2]) if run is not None and run[1] >= hold // 2 else None
     homes: list[dict[int, int] | None] = [None, None]
     homes[sv] = dict(serve_homes)
     homes[rv] = recv_homes
     return Formation(f0 + i0, sv, homes, sv * 4 + server)
 
 
-def follow_rotation(by_team: list[list[Tracklet]], spans: list[RallySpan], n_frames: int) -> None:
+def follow_rotation(
+    by_team: list[list[Tracklet]], spans: list[RallySpan], n_frames: int, fps: float = BASE_FPS
+) -> None:
     """ローテーションの規則に合うよう、ラリーごとに ID を並べ替える（by_team をその場で書き換える）。
 
     チームはサーブ権を取ったラリーでだけ時計回りか反時計回りに一つ回り、それ以外は前のラリーと同じ区画に
@@ -480,8 +501,8 @@ def follow_rotation(by_team: list[list[Tracklet]], spans: list[RallySpan], n_fra
                 if tail is not None:
                     tracklets.append(tail)
         tracklets.sort(key=lambda t: t.start)
-    players = player_positions(by_team, n_frames)
-    formations = [find_formation(players, span) for span in spans]
+    players = player_positions(by_team, n_frames, fps)
+    formations = [find_formation(players, span, fps) for span in spans]
 
     for team, tracklets in enumerate(by_team):
         ref: dict[int, int] | None = None  # 正しい ID → 区画（直前のラリー）
@@ -556,6 +577,7 @@ def track_players(
     n_frames: int,
     set_starts: list[int] | None = None,
     spans: list[RallySpan] | None = None,
+    fps: float = BASE_FPS,
 ) -> tuple[np.ndarray, list[list[Tracklet]]]:
     """set_starts で区切ったセットごとに ID を割り当てる（セット間で選手が替わってもよい）。
 
@@ -564,12 +586,12 @@ def track_players(
     bounds = sorted(set([0] + list(set_starts or []))) + [n_frames]
     by_team = []
     for team in (0, 1):
-        tl = build_tracklets(circles, feats, team, n_frames)
+        tl = build_tracklets(circles, feats, team, n_frames, fps)
         for s0, s1 in zip(bounds[:-1], bounds[1:]):
             part = [t for t in tl if s0 <= t.start < s1]
-            assign_ids(part)
-            refine_ids(part)
+            assign_ids(part, fps=fps)
+            refine_ids(part, fps=fps)
         by_team.append(tl)
     if spans:
-        follow_rotation(by_team, spans, n_frames)
-    return player_positions(by_team, n_frames), by_team
+        follow_rotation(by_team, spans, n_frames, fps)
+    return player_positions(by_team, n_frames, fps), by_team

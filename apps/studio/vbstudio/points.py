@@ -12,7 +12,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
-MIN_STABLE = 12  # 0.4 秒（30fps）
+from .timebase import BASE_FPS, frames
+
+# コマ数は 30fps での値。使うところで timebase で映像の fps に直す
+MIN_STABLE = 12  # 0.4 秒
+MAX_UNREAD = 45  # 1.5 秒。これより長く読めなければ区間を切る
 
 
 @dataclass
@@ -31,8 +35,10 @@ class SetSpan:
     end: int
 
 
-def stable_reads(scores: np.ndarray, min_stable: int = MIN_STABLE) -> list[tuple[int, int, int, int]]:
+def stable_reads(scores: np.ndarray, fps: float = BASE_FPS) -> list[tuple[int, int, int, int]]:
     """(開始フレーム, 終了フレーム, blue, red) の安定区間。"""
+    min_stable = frames(MIN_STABLE, fps)
+    max_unread = frames(MAX_UNREAD, fps)
     out = []
     n = len(scores)
     i = 0
@@ -48,7 +54,7 @@ def stable_reads(scores: np.ndarray, min_stable: int = MIN_STABLE) -> list[tuple
         while k < n:
             bb, rr = int(scores[k, 0]), int(scores[k, 1])
             if bb < 0 or rr < 0:
-                if k - last > 45:
+                if k - last > max_unread:
                     break
                 k += 1
                 continue
@@ -67,8 +73,8 @@ def stable_reads(scores: np.ndarray, min_stable: int = MIN_STABLE) -> list[tuple
     return out
 
 
-def extract_points(scores: np.ndarray) -> tuple[list[Point], list[SetSpan]]:
-    reads = stable_reads(scores)
+def extract_points(scores: np.ndarray, fps: float = BASE_FPS) -> tuple[list[Point], list[SetSpan]]:
+    reads = stable_reads(scores, fps)
     points: list[Point] = []
     sets: list[SetSpan] = []
     if not reads:

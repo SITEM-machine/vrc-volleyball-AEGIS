@@ -92,6 +92,6 @@ class AnalysisQueue(QObject):
         )
         m.set_analysis("analyzing")
         self.changed.emit(str(m.folder))
-        result = analyze(det, m.tracks_path, m.frame_count)
+        result = analyze(det, m.tracks_path, m.frame_count, m.fps)
         m.save_rallies(result)
         m.set_analysis("done", 1.0, f"{len(result['rallies'])} ラリー")

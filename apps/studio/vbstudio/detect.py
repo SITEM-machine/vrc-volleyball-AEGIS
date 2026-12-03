@@ -26,7 +26,7 @@ FEAT_DIM = 56
 MAX_PER_TEAM = 6
 RING_THRESHOLD = 0.35
 # 並列のチャンク（フレーム数）。小さいほど最後に 1 つだけ残って待つ時間が短い
-CHUNK_FRAMES = 600  # 30fps で 20 秒
+CHUNK_FRAMES = 600  # 仕事の分け方だけなので fps によらない（30fps で 20 秒、60fps で 10 秒）
 
 # 右下の「VRC Volleyball」ロゴは検出から外す（FHD 見下ろし座標）
 _LOGO = (1400, 960, 1920, 1080)
