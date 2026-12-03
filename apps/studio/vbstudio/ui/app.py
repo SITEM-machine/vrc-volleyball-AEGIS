@@ -6,7 +6,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit, QMainWindow,
@@ -56,11 +56,13 @@ def _result_line(m: Match) -> str:
 # ====================================================================== ホーム
 
 class MatchCard(Card):
+    WIDTH = 340
+
     def __init__(self, win: "MainWindow", m: Match):
         super().__init__(clickable=True)
         self.win = win
         self.m = m
-        self.setFixedWidth(340)
+        self.setFixedWidth(self.WIDTH)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 12, 12, 14)
         lay.setSpacing(8)
@@ -73,6 +75,7 @@ class MatchCard(Card):
         row = QHBoxLayout()
         name = label(m.name, "h2")
         name.setWordWrap(True)
+        name.setToolTip(m.name)
         row.addWidget(name, 1)
         more = button("⋯", "ghost", self._menu, "その他の操作")
         more.setStyleSheet("font-size: 20px;")
@@ -192,6 +195,9 @@ class HomePage(QWidget):
         self.grid.setSpacing(18)
         self.grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         self.scroll.setWidget(self.inner)
+        # 列の数はスクロール域の幅で決める。ページの resizeEvent の時点ではまだ古い幅なので、
+        # 見えている幅が変わったときに並べ直す。
+        self.scroll.viewport().installEventFilter(self)
         root.addWidget(self.scroll, 1)
 
         self.empty = Card()
@@ -236,7 +242,9 @@ class HomePage(QWidget):
         self.empty.setVisible(not matches)
 
     def _relayout(self) -> None:
-        cols = max(1, (self.scroll.viewport().width() - 10) // 358)
+        mg = self.grid.contentsMargins()
+        sp = self.grid.spacing()
+        cols = max(1, (self.scroll.viewport().width() - mg.left() - mg.right() + sp) // (MatchCard.WIDTH + sp))
         if cols == getattr(self, "_cols", 0):
             return
         self._cols = cols
@@ -245,9 +253,10 @@ class HomePage(QWidget):
         for i, c in enumerate(getattr(self, "_order", [])):
             self.grid.addWidget(c, i // cols, i % cols)
 
-    def resizeEvent(self, e):
-        super().resizeEvent(e)
-        self._relayout()
+    def eventFilter(self, obj, e):
+        if obj is self.scroll.viewport() and e.type() == QEvent.Type.Resize:
+            self._relayout()
+        return super().eventFilter(obj, e)
 
     def _thumb_ready(self, key: str, path: str):
         c = self.cards.get(key)
@@ -373,6 +382,7 @@ class ImportPage(QWidget):
         nl.addWidget(self.name_edit, 1)
         nl.addWidget(button("解析をはじめる", "primary", self._commit))
         pl.addWidget(name_card)
+        pl.addStretch()  # 映像は縦横比までしか伸びないので、余った高さは下にまとめる
         self.stack.addWidget(page)
         self._set_step(1)
 

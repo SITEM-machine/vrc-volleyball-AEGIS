@@ -1,7 +1,8 @@
 """見た目（色・角丸・文字の大きさ）をまとめる。"""
 from __future__ import annotations
 
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QApplication
 
 BG = "#F4F5F9"
@@ -27,6 +28,68 @@ def qcolor(hex_: str, alpha: int = 255) -> QColor:
     return c
 
 
+# ボタン・入力欄・進み具合のバー。カードの中では「QFrame[role="card"] QWidget」（中身を透明にする規則）
+# の方が強く効いてしまい、オレンジのボタンが白地に白文字で見えなくなるので、カードの中向けに
+# 同じ規則をもう一度、カードを前に付けて書く。
+_CONTROLS = """
+@P QPushButton {
+    background: @CARD; color: @TEXT;
+    border: 1px solid @LINE;
+    border-radius: 12px;
+    padding: 8px 16px;
+    font-size: 14px;
+}
+@P QPushButton:hover { border-color: @ACCENT; }
+@P QPushButton:pressed { background: @BG; }
+@P QPushButton:disabled { color: #A9AEBB; background: @CARD; border-color: @LINE; }
+@P QPushButton[kind="primary"] {
+    background: @ACCENT; color: white; border: none; font-weight: 700; font-size: 15px; padding: 12px 22px;
+}
+@P QPushButton[kind="primary"]:hover { background: @ACCENT_DARK; }
+@P QPushButton[kind="primary"]:pressed { background: #CC5612; }
+@P QPushButton[kind="primary"]:disabled { background: #F6C3A6; color: white; }
+@P QPushButton[kind="ghost"] { background: transparent; border: none; color: @SUB; padding: 6px 10px; }
+@P QPushButton[kind="ghost"]:hover { color: @TEXT; background: @LINE; border-radius: 8px; }
+@P QPushButton[kind="ghost"]:disabled { color: #C3C7D1; background: transparent; }
+@P QPushButton[kind="round"] {
+    background: @ACCENT; color: white; border: none; border-radius: 26px; padding: 0; font-size: 20px;
+}
+@P QPushButton[kind="round"]:hover { background: @ACCENT_DARK; }
+@P QPushButton[kind="nav"] {
+    border-radius: 22px; min-height: 44px; padding: 0 18px; font-size: 14px;
+}
+@P QPushButton[kind="toggle"] {
+    border-radius: 18px; padding: 8px 16px; font-size: 14px;
+}
+@P QPushButton[kind="toggle"]:checked { background: @TEXT; color: white; border-color: @TEXT; font-weight: 700; }
+@P QPushButton[kind="toggle"][team="blue"]:checked { background: @BLUE; border-color: @BLUE; }
+@P QPushButton[kind="toggle"][team="red"]:checked { background: @RED; border-color: @RED; }
+@P QPushButton[kind="toggle"]:checked:disabled { background: #9DA2B0; border-color: #9DA2B0; color: white; }
+
+@P QLineEdit {
+    background: @CARD; color: @TEXT; border: 1px solid @LINE; border-radius: 10px; padding: 10px 12px; font-size: 15px;
+    selection-background-color: @ACCENT; selection-color: white;
+}
+@P QLineEdit:focus { border-color: @ACCENT; }
+
+@P QProgressBar {
+    background: @LINE; border: none; border-radius: 4px; height: 8px; text-align: center; color: transparent;
+}
+@P QProgressBar::chunk { background: @ACCENT; border-radius: 4px; }
+"""
+
+
+def _controls(prefix: str) -> str:
+    out = _CONTROLS
+    for k in ("ACCENT_DARK", "ACCENT", "CARD", "TEXT", "LINE", "SUB", "BLUE", "RED", "BG"):
+        out = out.replace("@" + k, globals()[k])
+    out = out.replace("@P ", prefix)
+    return out
+
+
+CONTROLS = _controls("") + _controls('QFrame[role="card"] ')
+
+
 QSS = f"""
 QWidget {{
     background: {BG};
@@ -48,65 +111,59 @@ QFrame[role="card"] QWidget {{ background: transparent; }}
 QFrame[role="card"]:hover[clickable="true"] {{ border: 2px solid {ACCENT}; }}
 QFrame[role="card"][selected="true"] {{ border: 2px solid {ACCENT}; background: #FFF6F0; }}
 
-QPushButton {{
-    background: {CARD};
-    border: 1px solid {LINE};
-    border-radius: 12px;
-    padding: 8px 16px;
-    font-size: 14px;
-}}
-QPushButton:hover {{ border-color: {ACCENT}; }}
-QPushButton:disabled {{ color: #B0B4C0; }}
-QPushButton[kind="primary"] {{
-    background: {ACCENT}; color: white; border: none; font-weight: 700; font-size: 15px; padding: 12px 22px;
-}}
-QPushButton[kind="primary"]:hover {{ background: {ACCENT_DARK}; }}
-QPushButton[kind="primary"]:disabled {{ background: #F6C3A6; color: white; }}
-QPushButton[kind="ghost"] {{ background: transparent; border: none; color: {SUB}; padding: 6px 10px; }}
-QPushButton[kind="ghost"]:hover {{ color: {TEXT}; }}
-QPushButton[kind="round"] {{
-    background: {ACCENT}; color: white; border: none; border-radius: 26px; padding: 0; font-size: 20px;
-}}
-QPushButton[kind="round"]:hover {{ background: {ACCENT_DARK}; }}
-QPushButton[kind="nav"] {{
-    border-radius: 22px; min-height: 44px; padding: 0 18px; font-size: 14px;
-}}
-QPushButton[kind="toggle"] {{
-    border-radius: 18px; padding: 8px 16px; font-size: 14px;
-}}
-QPushButton[kind="toggle"]:checked {{ background: {TEXT}; color: white; border-color: {TEXT}; font-weight: 700; }}
-QPushButton[kind="toggle"][team="blue"]:checked {{ background: {BLUE}; border-color: {BLUE}; }}
-QPushButton[kind="toggle"][team="red"]:checked {{ background: {RED}; border-color: {RED}; }}
-
-QLineEdit {{
-    background: {CARD}; border: 1px solid {LINE}; border-radius: 10px; padding: 10px 12px; font-size: 15px;
-}}
-QLineEdit:focus {{ border-color: {ACCENT}; }}
-
+{CONTROLS}
 QScrollArea {{ border: none; background: transparent; }}
 QScrollArea > QWidget > QWidget {{ background: transparent; }}
-QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
-QScrollBar::handle:vertical {{ background: #CDD1DC; border-radius: 4px; min-height: 30px; }}
-QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
+QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; border: none; }}
+QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; border: none; }}
+QScrollBar::handle:vertical {{ background: #CDD1DC; border-radius: 3px; min-height: 30px; }}
+QScrollBar::handle:horizontal {{ background: #CDD1DC; border-radius: 3px; min-width: 30px; }}
+QScrollBar::handle:hover {{ background: #AEB3C2; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; border: none; background: none; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
 
-QProgressBar {{
-    background: {LINE}; border: none; border-radius: 4px; height: 8px; text-align: center; font-size: 0px;
-}}
-QProgressBar::chunk {{ background: {ACCENT}; border-radius: 4px; }}
-
-QMenu {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 10px; padding: 6px; }}
-QMenu::item {{ padding: 8px 18px; border-radius: 6px; }}
-QMenu::item:selected {{ background: {BG}; }}
+QMenu {{ background: {CARD}; color: {TEXT}; border: 1px solid {LINE}; border-radius: 10px; padding: 6px; }}
+QMenu::item {{ padding: 8px 28px 8px 28px; border-radius: 6px; background: transparent; }}
+QMenu::item:selected {{ background: #FFF0E6; color: {TEXT}; }}
+QMenu::item:disabled {{ color: {SUB}; }}
 QMenu::separator {{ height: 1px; background: {LINE}; margin: 4px 8px; }}
 
 QToolTip {{ background: {TEXT}; color: white; border: none; padding: 6px; border-radius: 6px; }}
 QSlider::groove:horizontal {{ height: 6px; background: {LINE}; border-radius: 3px; }}
 QSlider::handle:horizontal {{ background: {ACCENT}; width: 16px; margin: -6px 0; border-radius: 8px; }}
 QComboBox {{ background: {CARD}; border: 1px solid {LINE}; border-radius: 10px; padding: 6px 10px; }}
+QDialog, QMessageBox, QInputDialog {{ background: {BG}; }}
+QMessageBox QPushButton, QInputDialog QPushButton, QDialogButtonBox QPushButton {{ min-width: 72px; }}
 """
 
 
+def _light_palette() -> QPalette:
+    """Windows がダークモードでも、標準の部品（ダイアログ・メニューの印など）を明るい配色で描く。"""
+    p = QPalette()
+    roles = {
+        QPalette.ColorRole.Window: BG, QPalette.ColorRole.WindowText: TEXT,
+        QPalette.ColorRole.Base: CARD, QPalette.ColorRole.AlternateBase: BG,
+        QPalette.ColorRole.Text: TEXT, QPalette.ColorRole.Button: CARD,
+        QPalette.ColorRole.ButtonText: TEXT, QPalette.ColorRole.BrightText: "#FFFFFF",
+        QPalette.ColorRole.Highlight: ACCENT, QPalette.ColorRole.HighlightedText: "#FFFFFF",
+        QPalette.ColorRole.ToolTipBase: TEXT, QPalette.ColorRole.ToolTipText: "#FFFFFF",
+        QPalette.ColorRole.PlaceholderText: "#9DA2B0", QPalette.ColorRole.Link: BLUE,
+        QPalette.ColorRole.Light: "#FFFFFF", QPalette.ColorRole.Midlight: LINE,
+        QPalette.ColorRole.Mid: "#CDD1DC", QPalette.ColorRole.Dark: "#9DA2B0", QPalette.ColorRole.Shadow: "#6B7184",
+    }
+    for role, c in roles.items():
+        p.setColor(role, QColor(c))
+    for role in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText):
+        p.setColor(QPalette.ColorGroup.Disabled, role, QColor("#A9AEBB"))
+    return p
+
+
 def apply(app: QApplication) -> None:
+    hints = app.styleHints()
+    if hasattr(hints, "setColorScheme"):  # Qt 6.8+
+        hints.setColorScheme(Qt.ColorScheme.Light)
+    app.setStyle("Fusion")
+    app.setPalette(_light_palette())
     f = QFont()
     f.setFamilies(["Yu Gothic UI", "Meiryo UI", "Segoe UI"])
     f.setPointSizeF(10.5)

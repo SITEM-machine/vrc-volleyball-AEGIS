@@ -34,7 +34,20 @@ class VideoView(QWidget):
 
     def set_image(self, img: QImage) -> None:
         self._img = img
+        self._fit_height()
         self.update()
+
+    def _fit_height(self) -> None:
+        # 映像より縦に広げても上下が黒い帯になるだけなので、高さは映像の縦横比までにして
+        # 余った縦の場所を下の部品に回す
+        iw, ih = (self._img.width(), self._img.height()) if self._img is not None else (3840, 1080)
+        h = max(self.minimumHeight(), int(self.width() * ih / iw) + 1)
+        if self.maximumHeight() != h:
+            self.setMaximumHeight(h)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._fit_height()
 
     def _target(self) -> QRectF:
         if self._img is None:
@@ -100,8 +113,8 @@ class TacticsBoard(QWidget):
         return int(w * 0.55)
 
     def _geom(self):
-        # 表示範囲: u -22..22, v -3..21（マス）
-        u0, u1, v0, v1 = -22.0, 22.0, -3.0, 21.0
+        # 表示範囲: u -24..24, v -3..21（マス）。コートの外にいる選手の名前も入るよう横に余裕を持たせる
+        u0, u1, v0, v1 = -24.0, 24.0, -3.0, 21.0
         s = min(self.width() / (u1 - u0), self.height() / (v1 - v0))
         ox = (self.width() - (u1 - u0) * s) / 2 - u0 * s
         oy = (self.height() - (v1 - v0) * s) / 2 - v0 * s
