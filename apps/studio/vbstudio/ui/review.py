@@ -1,0 +1,813 @@
+"""見直し画面: 映像・作戦ボード・ラリーのカード一覧・かんたんな直し。"""
+from __future__ import annotations
+
+import uuid
+
+import numpy as np
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QKeySequence, QPixmap, QShortcut
+from PySide6.QtWidgets import (
+    QDialog, QGridLayout, QHBoxLayout, QLineEdit, QMenu, QMessageBox, QPushButton,
+    QScrollArea, QVBoxLayout, QWidget,
+)
+
+from .. import court
+from ..analyze import score_after
+from ..project import OUTCOME_LABEL, PLAY_KINDS, PLAY_LABEL, PLAYER_IDS, Match
+from . import theme
+from .components import (
+    Card, Choice, FlowLayout, Thumbnailer, Timeline, bgr_to_pixmap, button, label, player_crops,
+)
+from .video import VideoReader
+from .widgets import TacticsBoard, VideoView, fmt_time, nan_to_none
+
+TRAIL_SEC = 0.5
+SPEEDS = [1.0, 0.5, 0.25]
+OUTCOME_CHOICES = [("スパイク", "attack"), ("ブロック", "block"), ("サーブ", "serve"), ("ミス", "miss"), ("わからない", "unknown")]
+
+
+def team_of(pid: str | None) -> str | None:
+    return pid.split("-")[0] if pid else None
+
+
+# ====================================================================== 選手
+
+class PlayersDialog(QDialog):
+    """8 人の選手カード（アバターの画像つき）で表示名を付ける。"""
+
+    def __init__(self, m: Match, players: np.ndarray | None, rallies: list[dict], parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("選手の名前")
+        self.setMinimumWidth(760)
+        self.m = m
+        root = QVBoxLayout(self)
+        root.setContentsMargins(24, 20, 24, 20)
+        root.setSpacing(12)
+        root.addWidget(label("選手の名前", "title"))
+        root.addWidget(label("画像のアバターに名前を付けると、ボードやラリーの一覧に出ます。空欄のままでもかまいません。", "sub", wrap=True))
+        grid = QGridLayout()
+        grid.setSpacing(12)
+        self.edits: dict[str, QLineEdit] = {}
+        self.pics: dict[int, object] = {}
+        for i, pid in enumerate(PLAYER_IDS):
+            team = team_of(pid)
+            card = Card()
+            card.setStyleSheet(f"QFrame[role='card'] {{ border-top: 4px solid {theme.TEAM[team]}; }}")
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(12, 12, 12, 12)
+            pic = label("…")
+            pic.setFixedSize(128, 128)
+            pic.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            pic.setStyleSheet(f"background: {theme.BG}; border-radius: 64px; color: {theme.SUB};")
+            cl.addWidget(pic, 0, Qt.AlignmentFlag.AlignHCenter)
+            self.pics[i] = pic
+            cl.addWidget(label(f"{theme.TEAM_NAME[team]} {pid.split('-')[1]}", "sub"), 0, Qt.AlignmentFlag.AlignHCenter)
+            e = QLineEdit(m.player_names.get(pid, ""))
+            e.setPlaceholderText("名前")
+            e.setFixedWidth(150)
+            self.edits[pid] = e
+            cl.addWidget(e)
+            grid.addWidget(card, i // 4, i % 4)
+        root.addLayout(grid)
+        row = QHBoxLayout()
+        row.addStretch()
+        row.addWidget(button("キャンセル", None, self.reject))
+        row.addWidget(button("保存", "primary", self._ok))
+        root.addLayout(row)
+        if players is not None:
+            frames = []
+            for r in rallies:
+                if r.get("start") is not None:
+                    frames.append((r["start"] + r["end"]) // 2)
+            self._thumbs = Thumbnailer()
+            self._thumbs.ready.connect(lambda *_: None)
+            import threading
+
+            def run():
+                crops = player_crops(m.video, players, m.start_frame, frames[:20], m.width / 2 / 1920)
+                self._crops = crops
+            self._crops = None
+            t = threading.Thread(target=run, daemon=True)
+            t.start()
+            from PySide6.QtCore import QTimer
+
+            def poll():
+                if self._crops is None:
+                    QTimer.singleShot(200, poll)
+                    return
+                for slot, img in self._crops.items():
+                    pm = bgr_to_pixmap(img)
+                    self.pics[slot].setPixmap(pm)
+                    self.pics[slot].setStyleSheet("border-radius: 64px;")
+            QTimer.singleShot(200, poll)
+
+    def _ok(self):
+        names = [e.text().strip() for e in self.edits.values() if e.text().strip()]
+        if len(names) != len(set(names)):
+            QMessageBox.warning(self, "選手の名前", "同じ名前を 2 人には付けられません。")
+            return
+        self.accept()
+
+    def values(self) -> dict[str, str]:
+        return {pid: e.text().strip() for pid, e in self.edits.items()}
+
+
+class SwapDialog(QDialog):
+    def __init__(self, m: Match, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("選手を入れ替える")
+        root = QVBoxLayout(self)
+        root.setContentsMargins(24, 20, 24, 20)
+        root.setSpacing(12)
+        root.addWidget(label("選手を入れ替える", "h2"))
+        root.addWidget(label("このラリーの中だけ、2 人の選手の位置とプレーを入れ替えます。\n（自動の見分けが取り違えたときに使います）", "sub", wrap=True))
+        opts = [(m.player_label(p), p) for p in PLAYER_IDS]
+        self.a = Choice(opts, team_of)
+        self.b = Choice(opts, team_of)
+        root.addWidget(label("この選手と…", "sub"))
+        root.addWidget(self.a)
+        root.addWidget(label("この選手を入れ替える", "sub"))
+        root.addWidget(self.b)
+        self.va = self.vb = None
+        self.a.changed.connect(lambda v: setattr(self, "va", v))
+        self.b.changed.connect(lambda v: setattr(self, "vb", v))
+        row = QHBoxLayout()
+        row.addStretch()
+        row.addWidget(button("キャンセル", None, self.reject))
+        row.addWidget(button("入れ替える", "primary", self._ok))
+        root.addLayout(row)
+
+    def _ok(self):
+        if not self.va or not self.vb or self.va == self.vb:
+            QMessageBox.information(self, "入れ替え", "違う 2 人を選んでください。")
+            return
+        if team_of(self.va) != team_of(self.vb):
+            QMessageBox.information(self, "入れ替え", "同じチームの 2 人を選んでください。")
+            return
+        self.accept()
+
+
+# ====================================================================== ラリーのカード
+
+class RallyCard(Card):
+    picked = Signal(int)
+
+    def __init__(self, idx: int, r: dict, score: tuple[int, int], m: Match):
+        super().__init__(clickable=True)
+        self.idx = idx
+        scorer = r.get("scorer")
+        color = theme.TEAM.get(scorer or "", theme.SUB)
+        self.setStyleSheet(f"QFrame[role='card'] {{ border-left: 6px solid {color}; border-radius: 12px; }}")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(12, 8, 12, 8)
+        lay.setSpacing(10)
+        num = label(str(idx + 1))
+        num.setFixedWidth(26)
+        num.setStyleSheet(f"color: {theme.SUB}; font-weight: 700;")
+        lay.addWidget(num)
+        col = QVBoxLayout()
+        col.setSpacing(0)
+        b, rr = score
+        bw = "800" if scorer == "blue" else "500"
+        rw = "800" if scorer == "red" else "500"
+        sc = label(f"<span style='color:{theme.BLUE}; font-weight:{bw}'>{b}</span>"
+                   f"<span style='color:{theme.SUB}'> - </span>"
+                   f"<span style='color:{theme.RED}; font-weight:{rw}'>{rr}</span>")
+        sc.setStyleSheet("font-size: 18px;")
+        col.addWidget(sc)
+        if r.get("inferred") and r.get("start") is None:
+            detail = "見落とした 1 点（映像の場面なし）"
+        else:
+            parts = [OUTCOME_LABEL.get(r.get("outcome") or "unknown", "")]
+            if r.get("outcome_player"):
+                parts.append(m.player_label(r["outcome_player"]))
+            detail = "・".join(p for p in parts if p and p != "不明") or "決まり手はまだ"
+        col.addWidget(label(detail, "sub"))
+        lay.addLayout(col, 1)
+        badge = label("未確認" if r.get("provisional") else "✓")
+        if r.get("provisional"):
+            badge.setStyleSheet(f"background: #FFF0E6; color: {theme.ACCENT_DARK}; border-radius: 9px; padding: 2px 8px; font-size: 12px;")
+        else:
+            badge.setStyleSheet(f"color: #2DAA6B; font-size: 18px; font-weight: 800;")
+        lay.addWidget(badge)
+        self.clicked.connect(lambda: self.picked.emit(self.idx))
+
+
+# ====================================================================== 本体
+
+class ReviewPage(QWidget):
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        self.m: Match | None = None
+        self.reader: VideoReader | None = None
+        self.players: np.ndarray | None = None
+        self.ball: np.ndarray | None = None
+        self.data: dict | None = None
+        self.cur = 0
+        self.sel: int | None = None
+        self.speed_i = 0
+        self.only_todo = False
+        self._updating = False
+        self.cards: list[RallyCard] = []
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 14, 20, 16)
+        root.setSpacing(12)
+
+        # ---- 上の帯
+        top = QHBoxLayout()
+        top.addWidget(button("←  試合", "ghost", self._back))
+        self.title = label("", "h2")
+        top.addWidget(self.title)
+        self.summary = label("", "sub")
+        top.addWidget(self.summary)
+        top.addStretch()
+        self.status = label("", "sub")
+        top.addWidget(self.status)
+        top.addWidget(button("選手の名前", None, self._edit_names))
+        more = button("⋯", "ghost", self._page_menu)
+        more.setStyleSheet("font-size: 20px;")
+        top.addWidget(more)
+        root.addLayout(top)
+
+        body = QHBoxLayout()
+        body.setSpacing(16)
+        root.addLayout(body, 1)
+
+        # ---- 左: ラリー
+        side = QVBoxLayout()
+        side.setSpacing(8)
+        sh = QHBoxLayout()
+        sh.addWidget(label("ラリー", "h2"))
+        sh.addStretch()
+        self.filter = Choice([("すべて", False), ("未確認", True)], wrap=False)
+        self.filter.set_value(False)
+        self.filter.changed.connect(self._set_filter)
+        sh.addWidget(self.filter)
+        side.addLayout(sh)
+        self.progress = label("", "sub")
+        side.addWidget(self.progress)
+        self.list_scroll = QScrollArea()
+        self.list_scroll.setWidgetResizable(True)
+        self.list_inner = QWidget()
+        self.list_lay = QVBoxLayout(self.list_inner)
+        self.list_lay.setContentsMargins(0, 0, 6, 0)
+        self.list_lay.setSpacing(6)
+        self.list_lay.addStretch()
+        self.list_scroll.setWidget(self.list_inner)
+        side.addWidget(self.list_scroll, 1)
+        sw = QWidget()
+        sw.setLayout(side)
+        sw.setFixedWidth(300)
+        body.addWidget(sw)
+
+        # ---- 右: 映像・操作・ボード・詳細
+        main = QVBoxLayout()
+        main.setSpacing(10)
+        self.view = VideoView()
+        self.view.clicked.connect(self._toggle_play)
+        main.addWidget(self.view, 5)
+
+        ctl = QHBoxLayout()
+        ctl.setSpacing(10)
+        ctl.addWidget(button("‹  前のラリー", "nav", self._prev_rally, "前のラリー（↑）"))
+        self.play_btn = button("▶", "round", self._toggle_play, "再生 / 停止（スペース）")
+        ctl.addWidget(self.play_btn)
+        ctl.addWidget(button("次のラリー  ›", "nav", self._next_rally, "次のラリー（↓）"))
+        self.speed_btn = button("1×", "nav", self._cycle_speed, "再生の速さ")
+        ctl.addWidget(self.speed_btn)
+        self.time_label = label("", "sub")
+        self.time_label.setMinimumWidth(110)
+        ctl.addWidget(self.time_label)
+        self.timeline = Timeline()
+        self.timeline.seek.connect(self._seek)
+        ctl.addWidget(self.timeline, 1)
+        main.addLayout(ctl)
+
+        lower = QHBoxLayout()
+        lower.setSpacing(14)
+        board_card = Card()
+        bl = QVBoxLayout(board_card)
+        bl.setContentsMargins(10, 10, 10, 10)
+        self.board = TacticsBoard()
+        bl.addWidget(self.board)
+        lower.addWidget(board_card, 5)
+
+        self.detail = Card()
+        dl = QVBoxLayout(self.detail)
+        dl.setContentsMargins(18, 14, 18, 14)
+        dl.setSpacing(8)
+        dh = QHBoxLayout()
+        self.d_title = label("ラリーを選んでください", "h2")
+        dh.addWidget(self.d_title)
+        self.d_score = label("")
+        dh.addWidget(self.d_score)
+        dh.addStretch()
+        self.d_more = button("⋯", "ghost", self._rally_menu, "このラリーのその他の操作")
+        self.d_more.setStyleSheet("font-size: 20px;")
+        dh.addWidget(self.d_more)
+        dl.addLayout(dh)
+
+        dl.addWidget(label("点を取ったのは", "sub"))
+        self.c_scorer = Choice([("青チーム", "blue"), ("赤チーム", "red")], lambda v: v, wrap=False)
+        self.c_scorer.changed.connect(lambda v: self._set_field("scorer", v))
+        dl.addWidget(self.c_scorer)
+        dl.addWidget(label("決まり手", "sub"))
+        self.c_outcome = Choice(OUTCOME_CHOICES)
+        self.c_outcome.changed.connect(lambda v: self._set_field("outcome", v))
+        dl.addWidget(self.c_outcome)
+        self.who_label = label("だれが", "sub")
+        dl.addWidget(self.who_label)
+        self.c_who = Choice([], team_of)
+        self.c_who.changed.connect(lambda v: self._set_field("outcome_player", v))
+        dl.addWidget(self.c_who)
+        dl.addWidget(label("プレーの流れ（押すとその場面へ・右クリックで直す）", "sub"))
+        self.plays_box = QWidget()
+        self.plays_flow = FlowLayout(self.plays_box, spacing=6)
+        dl.addWidget(self.plays_box)
+        dl.addStretch()
+        self.done_btn = button("✓  確認OK、次のラリーへ", "primary", self._toggle_done)
+        dl.addWidget(self.done_btn)
+        lower.addWidget(self.detail, 6)
+        main.addLayout(lower, 4)
+        body.addLayout(main, 1)
+
+        QShortcut(QKeySequence(Qt.Key.Key_Space), self, self._toggle_play)
+        QShortcut(QKeySequence(Qt.Key.Key_Left), self, lambda: self._step(-1))
+        QShortcut(QKeySequence(Qt.Key.Key_Right), self, lambda: self._step(1))
+        QShortcut(QKeySequence("Shift+Left"), self, lambda: self._step(-30))
+        QShortcut(QKeySequence("Shift+Right"), self, lambda: self._step(30))
+        QShortcut(QKeySequence(Qt.Key.Key_Up), self, self._prev_rally)
+        QShortcut(QKeySequence(Qt.Key.Key_Down), self, self._next_rally)
+        QShortcut(QKeySequence(Qt.Key.Key_Return), self, self._toggle_done)
+
+    # ================================================================ 読み込み
+    def load(self, m: Match) -> None:
+        self.close_reader()
+        self.m = m
+        self.title.setText(m.name)
+        self.timeline.total = m.frame_count
+        self.reader = VideoReader(m.video, m.fps)
+        self.reader.frameReady.connect(self._on_frame)
+        self.reader.playbackStopped.connect(lambda _f: self.play_btn.setText("▶"))
+        self.sel = None
+        self._load_results()
+        self.cur = 0
+        if self.data and self.data["rallies"]:
+            first = next((i for i, r in enumerate(self.data["rallies"]) if r.get("provisional")), 0)
+            self._select(first)
+        else:
+            self._seek(0)
+
+    def _load_results(self) -> None:
+        m = self.m
+        tr = m.load_tracks()
+        self.players = tr["players"] if tr else None
+        self.ball = tr["ball"] if tr else None
+        self.data = m.load_rallies()
+        a = m.analysis
+        self.status.setText({
+            "detecting": f"解析中 {a.progress * 100:.0f}%… 終わるとラリーが出ます",
+            "analyzing": "ラリーをまとめています…",
+            "pending": "解析の順番待ち",
+            "stopped": "解析を止めています",
+            "error": "解析できませんでした",
+        }.get(a.status, ""))
+        self._refresh_all()
+
+    def on_analysis_changed(self, folder: str) -> None:
+        if self.m and folder == str(self.m.folder):
+            self.m = Match.load(self.m.folder)
+            had = self.data is not None
+            self._load_results()
+            if not had and self.data:
+                self._render()
+
+    def close_reader(self) -> None:
+        if self.reader:
+            self.reader.close()
+            self.reader = None
+
+    def _back(self):
+        self.close_reader()
+        self.win.show_home()
+
+    # ================================================================ 再生
+    def _seek(self, f: int) -> None:
+        if not self.m or not self.reader:
+            return
+        f = min(max(0, f), self.m.frame_count - 1)
+        self.reader.seek(self.m.start_frame + f)
+        self.play_btn.setText("▶")
+
+    def _step(self, d):
+        self._seek(self.cur + d)
+
+    def _rally(self) -> dict | None:
+        if self.data is None or self.sel is None or self.sel >= len(self.data["rallies"]):
+            return None
+        return self.data["rallies"][self.sel]
+
+    def _toggle_play(self):
+        if not self.reader or not self.m:
+            return
+        if self.reader.playing:
+            self.reader.pause()
+            self.play_btn.setText("▶")
+            return
+        r = self._rally()
+        until = self.m.frame_count - 1
+        start = self.cur + 1
+        if r and r.get("start") is not None:
+            if self.cur >= r["end"]:
+                start = r["start"]  # 終わりまで見たら、もう一度はじめから
+            if r["start"] <= start <= r["end"]:
+                until = r["end"]  # ラリーの終わりで止まる
+        self.reader.play(self.m.start_frame + start, self.m.start_frame + until, SPEEDS[self.speed_i])
+        self.play_btn.setText("⏸")
+
+    def _cycle_speed(self):
+        self.speed_i = (self.speed_i + 1) % len(SPEEDS)
+        s = SPEEDS[self.speed_i]
+        self.speed_btn.setText(f"{s:g}×")
+        if self.reader and self.reader.playing:
+            self.reader.pause()
+            self._toggle_play()
+
+    def _on_frame(self, src_frame: int, img):
+        if not self.m:
+            return
+        self.cur = src_frame - self.m.start_frame
+        self.view.set_image(img)
+        self._render()
+
+    def _page_menu(self):
+        menu = QMenu(self)
+        a = menu.addAction("映像に選手とボールの印を重ねる")
+        a.setCheckable(True)
+        a.setChecked(self.view.show_overlay)
+        a.toggled.connect(lambda on: (setattr(self.view, "show_overlay", on), self.view.update()))
+        menu.addSeparator()
+        menu.addAction("キー操作: スペース=再生、←→=1コマ、Shift+←→=1秒、↑↓=前後のラリー、Enter=確認OK").setEnabled(False)
+        menu.exec(self.cursor().pos())
+
+    def _render(self) -> None:
+        f = self.cur
+        m = self.m
+        players, ball, trail = {}, None, []
+        if self.players is not None and f < len(self.players):
+            for i, pid in enumerate(PLAYER_IDS):
+                xy = nan_to_none(self.players[f, i])
+                if xy:
+                    players[pid] = xy
+        if self.ball is not None and f < len(self.ball):
+            ball = nan_to_none(self.ball[f])
+            n = int(round(TRAIL_SEC * m.fps))
+            for g in range(max(0, f - n), f + 1):
+                xy = nan_to_none(self.ball[g])
+                if xy:
+                    trail.append(xy)
+        labels = {pid: m.player_label(pid) for pid in PLAYER_IDS}
+        self.view.overlay = {"players": players, "ball": ball, "labels": labels}
+        self.view.update()
+        self.board.players = players
+        self.board.labels = {pid: labels[pid] for pid in players}
+        self.board.ball = ball
+        self.board.trail = trail
+        self.board.play_mark = None
+        caption = ""
+        if self.data:
+            rallies = self.data["rallies"]
+            scores = score_after(rallies)
+            for i, r in enumerate(rallies):
+                if r.get("start") is not None and r["start"] <= f <= r["end"]:
+                    prev = scores[i - 1] if i > 0 and rallies[i - 1]["set"] == r["set"] else (0, 0)
+                    caption = f"ラリー {i + 1}　　青 {prev[0]} - {prev[1]} 赤"
+                    for p in r.get("plays", []):
+                        if abs(p["frame"] - f) <= 3 and p.get("x") is not None:
+                            self.board.play_mark = (p["x"], p["y"], f"{PLAY_LABEL[p['kind']]}  {m.player_label(p['player'])}")
+                    break
+        self.board.caption = caption
+        self.board.update()
+        self.timeline.pos = f
+        self.timeline.update()
+        self.time_label.setText(f"{fmt_time(f, m.fps)[:5]} / {fmt_time(m.frame_count, m.fps)[:5]}")
+
+    # ================================================================ 一覧
+    def _set_filter(self, v):
+        self.only_todo = bool(v)
+        self._fill_list()
+
+    def _refresh_all(self):
+        self._fill_list()
+        self._fill_detail()
+        self._fill_timeline()
+        self._fill_summary()
+
+    def _fill_summary(self):
+        if not self.data or not self.data["rallies"]:
+            self.summary.setText("")
+            self.progress.setText("")
+            return
+        rallies = self.data["rallies"]
+        scores = score_after(rallies)
+        finals = {}
+        for r, s in zip(rallies, scores):
+            finals[r["set"]] = s
+        self.summary.setText("　" + "　/　".join(f"{b} - {r}" for _k, (b, r) in sorted(finals.items())))
+        done = sum(1 for r in rallies if not r.get("provisional"))
+        self.progress.setText(f"確認済み {done} / {len(rallies)}")
+
+    def _fill_timeline(self):
+        segs = []
+        if self.data:
+            for i, r in enumerate(self.data["rallies"]):
+                if r.get("start") is not None:
+                    segs.append((r["start"], r["end"], r.get("scorer"), bool(r.get("provisional")), i + 1))
+        self.timeline.segments = segs
+        self.timeline.selected = (self.sel + 1) if self.sel is not None else None
+        self.timeline.update()
+
+    def _fill_list(self):
+        self.cards = []
+        while self.list_lay.count() > 1:
+            it = self.list_lay.takeAt(0)
+            w = it.widget()
+            if w:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+        if not self.data:
+            msg = label("解析が終わるとここにラリーが並びます。", "sub", wrap=True)
+            self.list_lay.insertWidget(0, msg)
+            return
+        rallies = self.data["rallies"]
+        scores = score_after(rallies)
+        pos = 0
+        cur_set = None
+        for i, (r, s) in enumerate(zip(rallies, scores)):
+            if r["set"] != cur_set:
+                cur_set = r["set"]
+                h = label(f"セット {cur_set + 1}", "sub")
+                h.setStyleSheet("font-weight: 700; padding-top: 6px;")
+                self.list_lay.insertWidget(pos, h)
+                pos += 1
+            if self.only_todo and not r.get("provisional") and i != self.sel:
+                continue
+            c = RallyCard(i, r, s, self.m)
+            c.picked.connect(self._select)
+            c.set_selected(i == self.sel)
+            self.list_lay.insertWidget(pos, c)
+            pos += 1
+            self.cards.append(c)
+
+    def _select(self, i: int):
+        if not self.data or not (0 <= i < len(self.data["rallies"])):
+            return
+        self.sel = i
+        for c in self.cards:
+            c.set_selected(c.idx == i)
+            if c.idx == i:
+                self.list_scroll.ensureWidgetVisible(c, 0, 60)
+        self._fill_detail()
+        self._fill_timeline()
+        r = self._rally()
+        if r and r.get("start") is not None:
+            self._seek(r["start"])
+
+    def _prev_rally(self):
+        if self.data:
+            self._select(max(0, (self.sel if self.sel is not None else 1) - 1))
+
+    def _next_rally(self):
+        if self.data:
+            self._select(min(len(self.data["rallies"]) - 1, (self.sel if self.sel is not None else -1) + 1))
+
+    # ================================================================ 詳細
+    def _fill_detail(self):
+        r = self._rally()
+        for w in (self.c_scorer, self.c_outcome, self.c_who, self.done_btn, self.d_more):
+            w.setEnabled(r is not None)
+        self.plays_flow.clear()
+        if r is None:
+            self.d_title.setText("ラリーを選んでください")
+            self.d_score.setText("")
+            return
+        m = self.m
+        scores = score_after(self.data["rallies"])
+        b, rr = scores[self.sel]
+        self.d_title.setText(f"ラリー {self.sel + 1}")
+        self.d_score.setText(f"<span style='color:{theme.BLUE}; font-size:22px; font-weight:800'>{b}</span>"
+                             f"<span style='color:{theme.SUB}; font-size:22px'> - </span>"
+                             f"<span style='color:{theme.RED}; font-size:22px; font-weight:800'>{rr}</span>")
+        self.c_scorer.set_value(r.get("scorer"))
+        self.c_outcome.set_value(r.get("outcome") or "unknown")
+        # だれが: ミスなら点を取られた側、それ以外は点を取った側
+        scorer = r.get("scorer") or "blue"
+        who_team = scorer if (r.get("outcome") or "unknown") != "miss" else ("red" if scorer == "blue" else "blue")
+        self.who_label.setText("だれがミスした？" if r.get("outcome") == "miss" else "だれが決めた？")
+        opts = [(m.player_label(p), p) for p in PLAYER_IDS if team_of(p) == who_team]
+        cur = r.get("outcome_player")
+        if cur and team_of(cur) != who_team:
+            opts.append((m.player_label(cur), cur))
+        self.c_who.set_options(opts)
+        self.c_who.set_value(cur)
+
+        for k, p in enumerate(r.get("plays", [])):
+            team = p.get("team") or team_of(p.get("player"))
+            chip = QPushButton(f"{PLAY_LABEL[p['kind']]}\n{m.player_label(p.get('player'))}")
+            chip.setCursor(Qt.CursorShape.PointingHandCursor)
+            chip.setStyleSheet(
+                f"QPushButton {{ background: {theme.TEAM_SOFT.get(team, theme.BG)}; color: {theme.TEXT};"
+                f" border: 1px solid {theme.TEAM.get(team, theme.LINE)}; border-radius: 12px; padding: 6px 12px; font-size: 13px; }}"
+                f"QPushButton:hover {{ border-width: 2px; }}"
+            )
+            chip.setToolTip(f"{fmt_time(p['frame'], m.fps)}　{court.mas_label(p.get('x'), p.get('y'))}")
+            chip.clicked.connect(lambda _=False, f=p["frame"]: self._seek(f))
+            chip.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            chip.customContextMenuRequested.connect(lambda _pt, k=k: self._play_menu(k))
+            self.plays_flow.addWidget(chip)
+            if k < len(r["plays"]) - 1:
+                arrow = label("›")
+                arrow.setStyleSheet(f"color: {theme.SUB}; font-size: 18px;")
+                self.plays_flow.addWidget(arrow)
+        if not r.get("inferred") or r.get("start") is not None:
+            add = button("＋ この場面", "ghost", self._add_play, "いま映っている場面にプレーを足す")
+            self.plays_flow.addWidget(add)
+        self.plays_box.updateGeometry()
+        if r.get("provisional"):
+            self.done_btn.setText("✓  確認OK、次のラリーへ（Enter）")
+            self.done_btn.setProperty("kind", "primary")
+        else:
+            self.done_btn.setText("確認済み — 未確認に戻す")
+            self.done_btn.setProperty("kind", None)
+        self.done_btn.style().unpolish(self.done_btn)
+        self.done_btn.style().polish(self.done_btn)
+
+    def _save(self, relist: bool = True):
+        if self.m and self.data is not None:
+            self.m.save_rallies(self.data)
+        if relist:
+            self._refresh_all()
+
+    def _set_field(self, key: str, value):
+        r = self._rally()
+        if r is None:
+            return
+        r[key] = value
+        if key == "outcome" and r.get("outcome_player"):
+            # 決まり手を変えたら、選手が合わない側なら外す
+            scorer = r.get("scorer")
+            want = scorer if value != "miss" else ("red" if scorer == "blue" else "blue")
+            if team_of(r["outcome_player"]) != want:
+                r["outcome_player"] = None
+        self._save()
+
+    def _play_menu(self, k: int):
+        r = self._rally()
+        if r is None or k >= len(r["plays"]):
+            return
+        p = r["plays"][k]
+        menu = QMenu(self)
+        km = menu.addMenu("プレーの種類")
+        for kind in PLAY_KINDS:
+            a = km.addAction(PLAY_LABEL[kind])
+            a.setCheckable(True)
+            a.setChecked(kind == p["kind"])
+            a.triggered.connect(lambda _=False, kind=kind: self._edit_play(k, "kind", kind))
+        pm = menu.addMenu("だれのプレー")
+        for pid in PLAYER_IDS:
+            a = pm.addAction(self.m.player_label(pid))
+            a.setCheckable(True)
+            a.setChecked(pid == p.get("player"))
+            a.triggered.connect(lambda _=False, pid=pid: self._edit_play(k, "player", pid))
+        menu.addSeparator()
+        menu.addAction("このプレーを消す", lambda: self._delete_play(k))
+        menu.exec(self.cursor().pos())
+
+    def _edit_play(self, k: int, key: str, value):
+        r = self._rally()
+        r["plays"][k][key] = value
+        if key == "player":
+            r["plays"][k]["team"] = team_of(value)
+        self._save()
+
+    def _delete_play(self, k: int):
+        r = self._rally()
+        del r["plays"][k]
+        self._save()
+
+    def _add_play(self):
+        r = self._rally()
+        if r is None:
+            return
+        f = self.cur
+        pid, x, y = PLAYER_IDS[0], None, None
+        if self.ball is not None:
+            xy = nan_to_none(self.ball[f])
+            if xy:
+                x, y = xy
+        if self.players is not None and x is not None:
+            d = np.hypot(self.players[f, :, 0] - x, self.players[f, :, 1] - y)
+            if not np.all(np.isnan(d)):
+                pid = PLAYER_IDS[int(np.nanargmin(d))]
+        r["plays"].append({"frame": f, "kind": "touch", "player": pid, "team": team_of(pid), "x": x, "y": y})
+        r["plays"].sort(key=lambda p: p["frame"])
+        self._save()
+
+    def _toggle_done(self):
+        r = self._rally()
+        if r is None:
+            return
+        r["provisional"] = not r.get("provisional", True)
+        self._save()
+        if not r["provisional"]:
+            nxt = next((i for i in range(self.sel + 1, len(self.data["rallies"])) if self.data["rallies"][i].get("provisional")), None)
+            if nxt is not None:
+                self._select(nxt)
+
+    def _rally_menu(self):
+        r = self._rally()
+        if r is None:
+            return
+        menu = QMenu(self)
+        menu.addAction(f"いまの場面（{fmt_time(self.cur, self.m.fps)[:5]}）をラリーのはじまりにする", lambda: self._set_bound("start"))
+        menu.addAction(f"いまの場面（{fmt_time(self.cur, self.m.fps)[:5]}）をラリーの終わりにする", lambda: self._set_bound("end"))
+        menu.addSeparator()
+        menu.addAction("選手を入れ替える…", self._swap_players)
+        menu.addSeparator()
+        menu.addAction("この前にラリーを足す", self._insert_rally)
+        menu.addAction("このラリーを消す", self._delete_rally)
+        menu.exec(self.cursor().pos())
+
+    def _set_bound(self, key: str):
+        r = self._rally()
+        f = self.cur
+        other = r.get("end" if key == "start" else "start")
+        if other is not None and ((key == "start" and f >= other) or (key == "end" and f <= other)):
+            QMessageBox.information(self, "ラリー", "終わりは、はじまりより後にしてください。")
+            return
+        r[key] = f
+        if r.get("start") is not None and r.get("end") is None:
+            r["end"] = min(self.m.frame_count - 1, f + int(self.m.fps * 5))
+        if r.get("end") is not None and r.get("start") is None:
+            r["start"] = max(0, f - int(self.m.fps * 5))
+        self._save()
+
+    def _insert_rally(self):
+        i = self.sel if self.sel is not None else len(self.data["rallies"])
+        ref = self.data["rallies"][i] if i < len(self.data["rallies"]) else None
+        self.data["rallies"].insert(i, {
+            "id": uuid.uuid4().hex[:10], "set": ref["set"] if ref else 0, "start": None, "end": None,
+            "scorer": "blue", "outcome": "unknown", "outcome_player": None, "plays": [],
+            "provisional": True, "inferred": True,
+        })
+        self.sel = i
+        self._save()
+
+    def _delete_rally(self):
+        if QMessageBox.question(self, "ラリーを消す", f"ラリー {self.sel + 1} を消します。後ろのスコアは自動で付け直します。") != QMessageBox.StandardButton.Yes:
+            return
+        del self.data["rallies"][self.sel]
+        self.sel = min(self.sel, len(self.data["rallies"]) - 1) if self.data["rallies"] else None
+        self._save()
+
+    def _swap_players(self):
+        r = self._rally()
+        if r.get("start") is None or self.players is None:
+            QMessageBox.information(self, "入れ替え", "映像の場面がないラリーでは入れ替えられません。")
+            return
+        d = SwapDialog(self.m, self)
+        if not d.exec():
+            return
+        a, b = d.va, d.vb
+        ia, ib = PLAYER_IDS.index(a), PLAYER_IDS.index(b)
+        s, e = r["start"], r["end"] + 1
+        tmp = self.players[s:e, ia].copy()
+        self.players[s:e, ia] = self.players[s:e, ib]
+        self.players[s:e, ib] = tmp
+        np.savez_compressed(self.m.tracks_path, players=self.players, ball=self.ball)
+        swap = {a: b, b: a}
+        for p in r["plays"]:
+            if p.get("player") in swap:
+                p["player"] = swap[p["player"]]
+        if r.get("outcome_player") in swap:
+            r["outcome_player"] = swap[r["outcome_player"]]
+        self._save()
+        self._render()
+
+    def _edit_names(self):
+        if not self.m:
+            return
+        d = PlayersDialog(self.m, self.players, self.data["rallies"] if self.data else [], self)
+        if d.exec():
+            m = Match.load(self.m.folder)
+            m.player_names = d.values()
+            m.save()
+            self.m = m
+            self._refresh_all()
+            self._render()
+
+
+__all__ = ["ReviewPage", "QPixmap"]

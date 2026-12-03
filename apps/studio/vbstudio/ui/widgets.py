@@ -1,0 +1,197 @@
+"""映像表示（検出の重ね描き付き）と作戦ボード。"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPen
+from PySide6.QtWidgets import QSizePolicy, QWidget
+
+from .. import court
+from ..project import PLAYER_IDS
+
+TEAM_COLOR = {"blue": QColor(80, 120, 255), "red": QColor(240, 70, 70)}
+BALL_COLOR = QColor(255, 230, 40)
+
+
+def team_of(pid: str) -> str:
+    return pid.split("-")[0]
+
+
+class VideoView(QWidget):
+    """2 画面並列の元映像（左=見下ろし・右=横）。見下ろし側に検出を重ねる。"""
+
+    clicked = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._img: QImage | None = None
+        self.overlay: dict | None = None  # {"players": {pid: (x,y)}, "ball": (x,y)|None, "labels": {pid: str}}
+        self.show_overlay = True
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setMinimumHeight(200)
+
+    def set_image(self, img: QImage) -> None:
+        self._img = img
+        self.update()
+
+    def _target(self) -> QRectF:
+        if self._img is None:
+            return QRectF(0, 0, self.width(), self.height())
+        iw, ih = self._img.width(), self._img.height()
+        s = min(self.width() / iw, self.height() / ih)
+        w, h = iw * s, ih * s
+        return QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
+
+    def mousePressEvent(self, e):
+        self.clicked.emit()
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(20, 20, 24))
+        if self._img is None:
+            p.setPen(QColor(160, 160, 160))
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "映像を読み込み中…")
+            return
+        t = self._target()
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        p.drawImage(t, self._img)
+        if not (self.show_overlay and self.overlay):
+            return
+        # 見下ろし（左半分）の FHD 座標 → 表示座標
+        sx = (t.width() / 2) / 1920.0
+        sy = t.height() / 1080.0
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        f = QFont(self.font())
+        f.setPointSizeF(max(7.0, 9.0 * t.width() / 1600))
+        f.setBold(True)
+        p.setFont(f)
+        for pid, (x, y) in self.overlay.get("players", {}).items():
+            c = TEAM_COLOR[team_of(pid)]
+            cx, cy = t.left() + x * sx, t.top() + y * sy
+            p.setPen(QPen(c, 2))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(QPointF(cx, cy), 34 * sx, 34 * sy)
+            label = self.overlay.get("labels", {}).get(pid, pid)
+            p.setPen(QColor(255, 255, 255))
+            p.drawText(QPointF(cx + 30 * sx, cy - 30 * sy), label)
+        ball = self.overlay.get("ball")
+        if ball is not None:
+            p.setPen(QPen(BALL_COLOR, 2))
+            p.drawEllipse(QPointF(t.left() + ball[0] * sx, t.top() + ball[1] * sy), 16 * sx, 16 * sy)
+
+
+class TacticsBoard(QWidget):
+    """コートを真上から見た作戦ボード。マス目・選手・ボールと 0.5 秒の軌跡。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.players: dict[str, tuple[float, float]] = {}
+        self.labels: dict[str, str] = {}
+        self.ball: tuple[float, float] | None = None
+        self.trail: list[tuple[float, float]] = []
+        self.play_mark: tuple[float, float, str] | None = None
+        self.caption = ""
+        self.setMinimumSize(320, 180)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+    def heightForWidth(self, w: int) -> int:
+        return int(w * 0.55)
+
+    def _geom(self):
+        # 表示範囲: u -22..22, v -3..21（マス）
+        u0, u1, v0, v1 = -22.0, 22.0, -3.0, 21.0
+        s = min(self.width() / (u1 - u0), self.height() / (v1 - v0))
+        ox = (self.width() - (u1 - u0) * s) / 2 - u0 * s
+        oy = (self.height() - (v1 - v0) * s) / 2 - v0 * s
+        return s, ox, oy
+
+    def _pt(self, px: float, py: float) -> QPointF:
+        s, ox, oy = self._geom()
+        u, v = court.to_court(px, py)
+        return QPointF(ox + u * s, oy + v * s)
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.fillRect(self.rect(), QColor(64, 190, 200))
+        s, ox, oy = self._geom()
+        court_rect = QRectF(ox - 18 * s, oy, 36 * s, 18 * s)
+        p.fillRect(court_rect, QColor(230, 150, 60))
+        # マス目
+        p.setPen(QPen(QColor(200, 120, 40), 1))
+        for i in range(-17, 18):
+            x = ox + i * s
+            p.drawLine(QPointF(x, oy), QPointF(x, oy + 18 * s))
+        for j in range(1, 18):
+            y = oy + j * s
+            p.drawLine(QPointF(ox - 18 * s, y), QPointF(ox + 18 * s, y))
+        p.setPen(QPen(QColor(255, 255, 255), 2))
+        p.drawRect(court_rect)
+        p.setPen(QPen(QColor(255, 255, 255), 3))
+        p.drawLine(QPointF(ox, oy - 1.5 * s), QPointF(ox, oy + 19.5 * s))
+        dash = QPen(QColor(255, 255, 255), 1.5, Qt.PenStyle.DashLine)
+        p.setPen(dash)
+        for u in (-6, 6):
+            p.drawLine(QPointF(ox + u * s, oy - 1.5 * s), QPointF(ox + u * s, oy + 19.5 * s))
+
+        # ボール軌跡
+        if len(self.trail) >= 2:
+            for i in range(1, len(self.trail)):
+                a = int(60 + 195 * i / len(self.trail))
+                p.setPen(QPen(QColor(255, 230, 40, a), max(1.5, s * 0.25)))
+                p.drawLine(self._pt(*self.trail[i - 1]), self._pt(*self.trail[i]))
+
+        f = QFont(self.font())
+        f.setPointSizeF(max(7.0, s * 0.55))
+        f.setBold(True)
+        p.setFont(f)
+        r = max(4.0, s * 0.55)
+        for pid, (x, y) in self.players.items():
+            c = TEAM_COLOR[team_of(pid)]
+            pt = self._pt(x, y)
+            p.setPen(QPen(QColor(255, 255, 255), 1.5))
+            p.setBrush(QBrush(c))
+            p.drawEllipse(pt, r, r)
+            label = self.labels.get(pid, "")
+            if label:
+                p.setPen(QColor(20, 20, 20))
+                p.drawText(QPointF(pt.x() + r + 2, pt.y() - r), label)
+
+        if self.play_mark is not None:
+            x, y, text = self.play_mark
+            pt = self._pt(x, y)
+            p.setPen(QPen(QColor(255, 255, 255), 2))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(pt, r * 2.2, r * 2.2)
+            p.setPen(QColor(255, 255, 255))
+            p.drawText(QPointF(pt.x() - r * 2, pt.y() + r * 4.2), text)
+
+        if self.ball is not None:
+            p.setPen(QPen(QColor(60, 60, 60), 1))
+            p.setBrush(QBrush(BALL_COLOR))
+            p.drawEllipse(self._pt(*self.ball), r * 0.7, r * 0.7)
+
+        if self.caption:
+            cf = QFont(self.font())
+            cf.setPointSizeF(12)
+            cf.setBold(True)
+            p.setFont(cf)
+            p.setPen(QColor(20, 40, 50))
+            p.drawText(QRectF(12, 8, self.width() - 24, 28), Qt.AlignmentFlag.AlignLeft, self.caption)
+
+
+def nan_to_none(a: np.ndarray) -> tuple[float, float] | None:
+    if a is None or np.isnan(a).any():
+        return None
+    return float(a[0]), float(a[1])
+
+
+def fmt_time(frame: int, fps: float) -> str:
+    sec = frame / fps
+    m = int(sec // 60)
+    return f"{m:02d}:{sec - m * 60:05.2f}"
+
+
+__all__ = ["VideoView", "TacticsBoard", "TEAM_COLOR", "team_of", "nan_to_none", "fmt_time", "PLAYER_IDS", "math"]

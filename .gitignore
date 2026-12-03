@@ -8,3 +8,7 @@ apps/desktop/src-tauri/resources/ffmpeg/_download/
 .DS_Store
 .tmp-ref-frame/
 tests/sample_videos/
+
+# VB Studio
+__pycache__/
+.pytest_cache/

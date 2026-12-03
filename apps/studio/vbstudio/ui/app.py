@@ -1,0 +1,557 @@
+"""VB Studio — VRC Volleyball の試合を記録・解析するデスクトップアプリ。"""
+from __future__ import annotations
+
+import shutil
+import sys
+from datetime import datetime
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QPixmap
+from PySide6.QtWidgets import (
+    QApplication, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit, QMainWindow,
+    QMenu, QMessageBox, QProgressBar, QScrollArea, QSlider, QStackedWidget, QVBoxLayout, QWidget,
+)
+
+from ..analyze import score_after
+from ..detect import probe
+from ..project import Match, list_matches
+from . import theme
+from .components import Card, Thumbnailer, button, label, match_thumbnail
+from .review import ReviewPage
+from .video import VideoReader
+from .widgets import VideoView, fmt_time
+
+
+def _status_text(m: Match) -> tuple[str, float | None]:
+    a = m.analysis
+    if a.status == "detecting":
+        return f"解析中… 選手とボールを読んでいます {a.progress * 100:.0f}%", a.progress
+    if a.status == "analyzing":
+        return "解析中… ラリーをまとめています", 1.0
+    if a.status == "pending":
+        return "解析の順番待ち", 0.0
+    if a.status == "stopped":
+        return "解析を止めています（メニューから再開できます）", None
+    if a.status == "error":
+        return "解析できませんでした: " + a.message, None
+    return "", None
+
+
+def _result_line(m: Match) -> str:
+    data = m.load_rallies() if m.analysis.status == "done" else None
+    if not data or not data["rallies"]:
+        return ""
+    rallies = data["rallies"]
+    scores = score_after(rallies)
+    finals = {}
+    for r, s in zip(rallies, scores):
+        finals[r["set"]] = s
+    parts = [f"{b} - {r}" for _k, (b, r) in sorted(finals.items())]
+    todo = sum(1 for r in rallies if r.get("provisional"))
+    tail = f"　・未確認 {todo}" if todo else "　・確認済み"
+    return "　/　".join(parts) + tail
+
+
+# ====================================================================== ホーム
+
+class MatchCard(Card):
+    def __init__(self, win: "MainWindow", m: Match):
+        super().__init__(clickable=True)
+        self.win = win
+        self.m = m
+        self.setFixedWidth(340)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 12, 12, 14)
+        lay.setSpacing(8)
+        self.thumb = label()
+        self.thumb.setFixedSize(316, 178)
+        self.thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.thumb.setStyleSheet(f"background: {theme.LINE}; border-radius: 10px; color: {theme.SUB};")
+        self.thumb.setText("🏐")
+        lay.addWidget(self.thumb)
+        row = QHBoxLayout()
+        name = label(m.name, "h2")
+        name.setWordWrap(True)
+        row.addWidget(name, 1)
+        more = button("⋯", "ghost", self._menu, "その他の操作")
+        more.setStyleSheet("font-size: 20px;")
+        row.addWidget(more, 0, Qt.AlignmentFlag.AlignTop)
+        lay.addLayout(row)
+        lay.addWidget(label(f"{m.created[:10].replace('-', '/')} 取り込み　・　{fmt_time(m.frame_count, m.fps)[:5]}", "sub"))
+        res = _result_line(m)
+        if res:
+            r = label(res)
+            r.setStyleSheet("font-size: 15px; font-weight: 700;")
+            lay.addWidget(r)
+        text, prog = _status_text(m)
+        if text:
+            lay.addWidget(label(text, "sub", wrap=True))
+        if prog is not None:
+            bar = QProgressBar()
+            bar.setRange(0, 1000)
+            bar.setValue(int(prog * 1000))
+            bar.setFixedHeight(8)
+            lay.addWidget(bar)
+        self.clicked.connect(lambda: win.open_match(self.m))
+
+    def set_thumb(self, path: str) -> None:
+        pm = QPixmap(path).scaled(316, 178, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                                  Qt.TransformationMode.SmoothTransformation)
+        self.thumb.setPixmap(pm)
+        self.thumb.setStyleSheet("border-radius: 10px;")
+
+    def _menu(self):
+        m = self.m
+        menu = QMenu(self)
+        menu.addAction("開く", lambda: self.win.open_match(m))
+        menu.addAction("名前を変える", self._rename)
+        menu.addSeparator()
+        st = m.analysis.status
+        if st in ("pending", "detecting", "analyzing"):
+            menu.addAction("解析を止める", lambda: (self.win.queue.stop(m), self.win.home.refresh()))
+        if st in ("stopped", "error"):
+            menu.addAction("解析を再開する", lambda: self.win.queue.enqueue(m, front=True))
+        if (m.work_dir / "detections.npz").exists():
+            menu.addAction("ラリーの提案を作り直す", self._redo_proposal)
+        menu.addAction("最初から解析し直す", self._redo_all)
+        menu.addSeparator()
+        menu.addAction("試合を削除", self._delete)
+        menu.exec(self.cursor().pos())
+
+    def _rename(self):
+        m = self.m
+        name, ok = QInputDialog.getText(self, "名前を変える", "試合の名前", text=m.name)
+        if ok and name.strip():
+            if self.win.queue.current and self.win.queue.current.folder == m.folder:
+                QMessageBox.information(self, "名前を変える", "解析中は名前を変えられません。終わってから変えてください。")
+                return
+            try:
+                m.rename(name.strip())
+            except OSError as e:
+                QMessageBox.warning(self, "名前を変える", str(e))
+            self.win.home.refresh()
+
+    def _redo_proposal(self):
+        m = self.m
+        if QMessageBox.question(self, "提案を作り直す", "ラリー・プレー・決まり手を作り直します。\n手で直した内容は消えます。よろしいですか？") != QMessageBox.StandardButton.Yes:
+            return
+        if m.rallies_path.exists():
+            m.rallies_path.unlink()
+        self.win.queue.enqueue(m, front=True)
+
+    def _redo_all(self):
+        m = self.m
+        if QMessageBox.question(self, "最初から解析し直す", "映像の読み取りからやり直します（時間がかかります）。\n手で直した内容も消えます。よろしいですか？") != QMessageBox.StandardButton.Yes:
+            return
+        self.win.queue.stop(m)
+        shutil.rmtree(m.work_dir, ignore_errors=True)
+        for p in (m.tracks_path, m.rallies_path):
+            if p.exists():
+                p.unlink()
+        self.win.queue.enqueue(m, front=True)
+
+    def _delete(self):
+        m = self.m
+        if self.win.queue.current and self.win.queue.current.folder == m.folder:
+            QMessageBox.information(self, "削除", "解析中の試合は削除できません。先に解析を止めてください。")
+            return
+        if QMessageBox.question(self, "試合を削除", f"「{m.name}」を削除します。\n元の録画ファイルは消えません。") != QMessageBox.StandardButton.Yes:
+            return
+        self.win.queue.stop(m)
+        try:
+            m.delete()
+        except OSError as e:
+            QMessageBox.warning(self, "削除", f"消せませんでした。\n場所: {m.folder}\n{e}")
+        self.win.home.refresh()
+
+
+class HomePage(QWidget):
+    def __init__(self, win: "MainWindow"):
+        super().__init__()
+        self.win = win
+        self.thumbs = Thumbnailer()
+        self.thumbs.ready.connect(self._thumb_ready)
+        self.cards: dict[str, MatchCard] = {}
+        root = QVBoxLayout(self)
+        root.setContentsMargins(36, 28, 36, 20)
+        head = QHBoxLayout()
+        col = QVBoxLayout()
+        col.addWidget(label("試合", "title"))
+        col.addWidget(label("録画を取り込むと、ラリー・得点・選手の動きを自動でまとめます。", "sub"))
+        head.addLayout(col)
+        head.addStretch()
+        head.addWidget(button("＋  試合を取り込む", "primary", win.show_import))
+        root.addLayout(head)
+        root.addSpacing(16)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.inner = QWidget()
+        self.grid = QGridLayout(self.inner)
+        self.grid.setSpacing(18)
+        self.grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        self.scroll.setWidget(self.inner)
+        root.addWidget(self.scroll, 1)
+
+        self.empty = Card()
+        el = QVBoxLayout(self.empty)
+        el.setContentsMargins(40, 50, 40, 50)
+        el.setSpacing(12)
+        big = label("🏐")
+        big.setStyleSheet("font-size: 54px;")
+        big.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        el.addWidget(big)
+        t = label("まだ試合がありません", "h2")
+        t.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        el.addWidget(t)
+        s = label("VRC Volleyball の録画（左に見下ろし・右に横の 2 画面）を取り込んでみましょう。", "sub", wrap=True)
+        s.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        el.addWidget(s)
+        root.addWidget(self.empty)
+        root.addStretch()
+
+    def refresh(self) -> None:
+        matches = sorted(list_matches(), key=lambda m: m.created, reverse=True)
+        while self.grid.count():
+            w = self.grid.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        self.cards = {}
+        self._order = []
+        for m in matches:
+            c = MatchCard(self.win, m)
+            self._order.append(c)
+            key = str(m.folder)
+            self.cards[key] = c
+            thumb = m.folder / "thumb.jpg"
+            if thumb.exists():
+                c.set_thumb(str(thumb))
+            else:
+                self.thumbs.request(key, lambda m=m, thumb=thumb: match_thumbnail(
+                    m.video, m.start_frame + min(m.frame_count - 1, int(m.fps * 60)), thumb))
+        self._cols = 0
+        self._relayout()
+        self.scroll.setVisible(bool(matches))
+        self.empty.setVisible(not matches)
+
+    def _relayout(self) -> None:
+        cols = max(1, (self.scroll.viewport().width() - 10) // 358)
+        if cols == getattr(self, "_cols", 0):
+            return
+        self._cols = cols
+        for c in getattr(self, "_order", []):
+            self.grid.removeWidget(c)
+        for i, c in enumerate(getattr(self, "_order", [])):
+            self.grid.addWidget(c, i // cols, i % cols)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._relayout()
+
+    def _thumb_ready(self, key: str, path: str):
+        c = self.cards.get(key)
+        if c:
+            c.set_thumb(path)
+
+
+# ====================================================================== 取り込み
+
+class DropZone(Card):
+    def __init__(self, on_file):
+        super().__init__(clickable=True)
+        self.on_file = on_file
+        self.setAcceptDrops(True)
+        self.setMinimumHeight(260)
+        lay = QVBoxLayout(self)
+        lay.setSpacing(10)
+        lay.addStretch()
+        for text, role, style in [
+            ("🎬", None, "font-size: 56px;"),
+            ("録画ファイル（mp4）をここにドラッグ", "h2", ""),
+            ("またはクリックしてファイルを選ぶ", "sub", ""),
+            ("左に見下ろし・右に横の 2 画面が並んだ録画（3840×1080 など）", "sub", ""),
+        ]:
+            lb = label(text, role)
+            if style:
+                lb.setStyleSheet(style)
+            lb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lay.addWidget(lb)
+        lay.addStretch()
+        self.clicked.connect(self._pick)
+
+    def _pick(self):
+        path, _ = QFileDialog.getOpenFileName(self, "録画を選ぶ", "", "MP4 (*.mp4)")
+        if path:
+            self.on_file(path)
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls() and e.mimeData().urls()[0].toLocalFile().lower().endswith(".mp4"):
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        self.on_file(e.mimeData().urls()[0].toLocalFile())
+
+
+class ImportPage(QWidget):
+    def __init__(self, win: "MainWindow"):
+        super().__init__()
+        self.win = win
+        self.reader: VideoReader | None = None
+        self.info = None
+        self.path: str | None = None
+        self.cur = 0
+        self.start = 0
+        self.end = 0
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(36, 22, 36, 24)
+        head = QHBoxLayout()
+        head.addWidget(button("←  もどる", "ghost", self._back))
+        head.addStretch()
+        root.addLayout(head)
+        root.addWidget(label("試合を取り込む", "title"))
+        self.steps = label("", "sub")
+        root.addWidget(self.steps)
+        root.addSpacing(10)
+
+        self.stack = QStackedWidget()
+        root.addWidget(self.stack, 1)
+
+        # ① 選ぶ
+        self.drop = DropZone(self._load)
+        self.stack.addWidget(self.drop)
+
+        # ② 区間 ③ 名前
+        page = QWidget()
+        pl = QVBoxLayout(page)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.setSpacing(12)
+        self.file_label = label("", "sub")
+        pl.addWidget(self.file_label)
+        self.view = VideoView()
+        self.view.show_overlay = False
+        self.view.clicked.connect(self._toggle)
+        pl.addWidget(self.view, 1)
+        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider.valueChanged.connect(self._slide)
+        pl.addWidget(self.slider)
+
+        ctl = QHBoxLayout()
+        ctl.addWidget(button("−10秒", "nav", lambda: self._step(-300)))
+        ctl.addWidget(button("−1秒", "nav", lambda: self._step(-30)))
+        self.play_btn = button("▶", "round", self._toggle, "再生 / 停止（スペース）")
+        ctl.addWidget(self.play_btn)
+        ctl.addWidget(button("+1秒", "nav", lambda: self._step(30)))
+        ctl.addWidget(button("+10秒", "nav", lambda: self._step(300)))
+        self.time_label = label("", "sub")
+        ctl.addWidget(self.time_label)
+        ctl.addStretch()
+        pl.addLayout(ctl)
+
+        bounds = Card()
+        bl = QHBoxLayout(bounds)
+        bl.setContentsMargins(18, 14, 18, 14)
+        bl.setSpacing(14)
+        col = QVBoxLayout()
+        col.addWidget(label("② 試合のはじまりと終わり", "h2"))
+        col.addWidget(label("試合が始まる場面・終わる場面まで動かして、ボタンを押してください。", "sub"))
+        bl.addLayout(col, 1)
+        self.start_btn = button("ここからはじまる", None, self._set_start)
+        self.end_btn = button("ここで終わる", None, self._set_end)
+        bl.addWidget(self.start_btn)
+        bl.addWidget(self.end_btn)
+        pl.addWidget(bounds)
+
+        name_card = Card()
+        nl = QHBoxLayout(name_card)
+        nl.setContentsMargins(18, 14, 18, 14)
+        nl.setSpacing(14)
+        nl.addWidget(label("③ 名前", "h2"))
+        self.name_edit = QLineEdit()
+        self.name_edit.setPlaceholderText("試合の名前")
+        nl.addWidget(self.name_edit, 1)
+        nl.addWidget(button("解析をはじめる", "primary", self._commit))
+        pl.addWidget(name_card)
+        self.stack.addWidget(page)
+        self._set_step(1)
+
+    def _set_step(self, n: int) -> None:
+        names = ["① 録画を選ぶ", "② はじまりと終わり", "③ 名前を付けて解析"]
+        self.steps.setText("　›　".join(f"<b>{s}</b>" if i + 1 == n or (n == 2 and i == 2) else s for i, s in enumerate(names)))
+        self.stack.setCurrentIndex(0 if n == 1 else 1)
+
+    def reset(self):
+        self._close_reader()
+        self.info = None
+        self.path = None
+        self._set_step(1)
+
+    def _close_reader(self):
+        if self.reader:
+            self.reader.close()
+            self.reader = None
+
+    def _back(self):
+        self._close_reader()
+        self.win.show_home()
+
+    def _load(self, path: str):
+        try:
+            info = probe(path)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "録画", f"この録画は読めませんでした。\n{e}")
+            return
+        if (info.width, info.height) not in ((3840, 1080), (7680, 2160)):
+            r = QMessageBox.question(
+                self, "録画",
+                f"この録画は {info.width}×{info.height} です。\n左に見下ろし・右に横が並んだ 2 画面の録画（3840×1080 など）でないと、うまく解析できません。\n続けますか？",
+            )
+            if r != QMessageBox.StandardButton.Yes:
+                return
+        self._close_reader()
+        self.path, self.info = path, info
+        self.start, self.end, self.cur = 0, info.frames - 1, 0
+        self.slider.blockSignals(True)
+        self.slider.setRange(0, info.frames - 1)
+        self.slider.setValue(0)
+        self.slider.blockSignals(False)
+        self.file_label.setText(f"{Path(path).name}　・　{fmt_time(info.frames, info.fps)[:5]}")
+        self.name_edit.setText(Path(path).stem)
+        self.reader = VideoReader(path, info.fps)
+        self.reader.frameReady.connect(self._on_frame)
+        self.reader.playbackStopped.connect(lambda _f: self.play_btn.setText("▶"))
+        self.reader.seek(0)
+        self._update_bounds()
+        self._set_step(2)
+
+    def _on_frame(self, f, img):
+        self.cur = f
+        self.view.set_image(img)
+        self.slider.blockSignals(True)
+        self.slider.setValue(f)
+        self.slider.blockSignals(False)
+        if self.info:
+            self.time_label.setText(f"{fmt_time(f, self.info.fps)[:8]} / {fmt_time(self.info.frames, self.info.fps)[:5]}")
+
+    def _slide(self, v):
+        if self.reader:
+            self.reader.seek(v)
+            self.play_btn.setText("▶")
+
+    def _step(self, d):
+        if self.reader and self.info:
+            self.reader.seek(min(max(0, self.cur + d), self.info.frames - 1))
+            self.play_btn.setText("▶")
+
+    def _toggle(self):
+        if not self.reader:
+            return
+        if self.reader.playing:
+            self.reader.pause()
+            self.play_btn.setText("▶")
+        else:
+            until = self.end if self.cur < self.end else self.info.frames - 1
+            self.reader.play(self.cur + 1, until)
+            self.play_btn.setText("⏸")
+
+    def _set_start(self):
+        if self.info and self.cur < self.end:
+            self.start = self.cur
+            self._update_bounds()
+
+    def _set_end(self):
+        if self.info and self.cur > self.start:
+            self.end = self.cur
+            self._update_bounds()
+
+    def _update_bounds(self):
+        if self.info:
+            fps = self.info.fps
+            self.start_btn.setText(f"ここからはじまる\n{fmt_time(self.start, fps)[:5]}")
+            self.end_btn.setText(f"ここで終わる\n{fmt_time(self.end, fps)[:5]}")
+
+    def _commit(self):
+        if not self.info or not self.path:
+            return
+        name = self.name_edit.text().strip() or Path(self.path).stem
+        m = Match.create(name, self.path, self.start, self.end, self.info.fps, self.info.width, self.info.height)
+        self._close_reader()
+        self.win.queue.enqueue(m)
+        self.win.show_home()
+
+
+# ====================================================================== 本体
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        from .worker import AnalysisQueue
+
+        self.setWindowTitle("VB Studio")
+        self.resize(1500, 960)
+        self.queue = AnalysisQueue()
+        self.stack = QStackedWidget()
+        self.setCentralWidget(self.stack)
+        self.home = HomePage(self)
+        self.import_page = ImportPage(self)
+        self.review_page = ReviewPage(self)
+        for p in (self.home, self.import_page, self.review_page):
+            self.stack.addWidget(p)
+        self.queue.changed.connect(self._on_queue_changed)
+        self._pending: set[str] = set()
+        self._timer = QTimer(self)
+        self._timer.setInterval(700)
+        self._timer.timeout.connect(self._flush)
+        self._timer.start()
+        self.show_home()
+        # 前回終了時に走っていた・待っていた解析は自動で続ける（人が止めたものは除く）
+        for m in sorted(list_matches(), key=lambda m: m.created):
+            if m.analysis.status in ("pending", "detecting", "analyzing"):
+                self.queue.enqueue(m)
+
+    def _on_queue_changed(self, folder: str):
+        self._pending.add(folder)
+
+    def _flush(self):
+        if not self._pending:
+            return
+        folders, self._pending = self._pending, set()
+        cur = self.stack.currentWidget()
+        if cur is self.home:
+            self.home.refresh()
+        elif cur is self.review_page:
+            for f in folders:
+                self.review_page.on_analysis_changed(f)
+
+    def show_home(self):
+        self.home.refresh()
+        self.stack.setCurrentWidget(self.home)
+
+    def show_import(self):
+        self.import_page.reset()
+        self.stack.setCurrentWidget(self.import_page)
+
+    def open_match(self, m: Match):
+        m = Match.load(m.folder)
+        m.last_opened = datetime.now().isoformat(timespec="seconds")
+        m.save()
+        if not Path(m.video).exists():
+            QMessageBox.warning(self, "試合", f"元の録画が見つかりません。移動・削除していないか確かめてください。\n{m.video}")
+            return
+        self.review_page.load(m)
+        self.stack.setCurrentWidget(self.review_page)
+
+    def closeEvent(self, e):
+        self.review_page.close_reader()
+        self.import_page._close_reader()
+        super().closeEvent(e)
+
+
+def main() -> None:
+    app = QApplication(sys.argv)
+    app.setApplicationName("VB Studio")
+    theme.apply(app)
+    w = MainWindow()
+    w.show()
+    sys.exit(app.exec())

@@ -1,0 +1,58 @@
+import numpy as np
+
+from vbstudio import court
+from vbstudio.analyze import contact_candidates, label_plays
+
+L = court.to_pixel(-8, 9)  # 左半面の中ほど
+R = court.to_pixel(8, 9)
+NET_R = court.to_pixel(1, 9)
+
+
+def _c(f, slot, xy):
+    return (f, slot, xy[0], xy[1])
+
+
+def kinds(plays):
+    return [(p["kind"], p["player"]) for p in plays]
+
+
+def test_serve_receive_toss_attack():
+    # blue-1 サーブ → 赤 3 回 → 青 1 回
+    contacts = [_c(0, 0, L), _c(40, 4, R), _c(70, 5, R), _c(90, 6, R), _c(130, 1, L)]
+    assert kinds(label_plays(contacts)) == [
+        ("serve", "blue-1"), ("receive", "red-1"), ("toss", "red-2"), ("attack", "red-3"), ("receive", "blue-2"),
+    ]
+
+
+def test_holding_before_serve_collapses_to_last_touch():
+    contacts = [_c(0, 0, L), _c(10, 0, L), _c(30, 0, L), _c(70, 4, R)]
+    plays = label_plays(contacts)
+    assert kinds(plays) == [("serve", "blue-1"), ("receive", "red-1")]
+    assert plays[0]["frame"] == 30
+
+
+def test_block_right_after_attack_at_net():
+    contacts = [_c(0, 4, R), _c(40, 0, L), _c(60, 1, L), _c(80, 2, L), _c(90, 5, NET_R), _c(120, 6, R)]
+    k = kinds(label_plays(contacts))
+    assert k[3] == ("attack", "blue-3")
+    assert k[4] == ("block", "red-2")
+    assert k[5] == ("receive", "red-3")
+
+
+def test_two_touch_attack_over_net():
+    contacts = [_c(0, 4, R), _c(40, 0, L), _c(60, 1, L), _c(100, 5, R)]
+    assert kinds(label_plays(contacts))[1:3] == [("receive", "blue-1"), ("attack", "blue-2")]
+
+
+def test_straight_flight_with_drag_is_not_a_contact():
+    # 等速で減速するだけの直線 → 接触なし。途中で向きが変わる → 接触
+    t = np.arange(60, dtype=np.float32)
+    speed = 30 * np.exp(-t / 40)
+    x = 100 + np.cumsum(speed)
+    ball = np.stack([x, np.full_like(x, 500)], 1)
+    assert contact_candidates(ball, 0, 60) == []
+    turn = ball.copy()
+    turn[30:, 1] = 500 + (t[30:] - 30) * 12
+    turn[30:, 0] = turn[29, 0]
+    found = [f for f, _ in contact_candidates(turn, 0, 60)]
+    assert any(abs(f - 29) <= 2 for f in found)

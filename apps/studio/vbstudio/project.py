@@ -1,0 +1,200 @@
+"""試合フォルダ（%LOCALAPPDATA%/VBStudio/matches/<試合名>/）の読み書き。
+
+- match.json   : 元映像・試合区間・表示名・解析状態
+- work/        : 検出の途中結果（チャンク）と detections.npz
+- tracks.npz   : フレームごとの選手 8 人とボールの位置（試合開始 = フレーム 0）
+- rallies.json : 提案と直し（ラリー・プレー・結末）
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+
+TEAMS = ("blue", "red")
+TEAM_LABEL = {"blue": "青", "red": "赤"}
+PLAYER_IDS = [f"{t}-{i}" for t in TEAMS for i in range(1, 5)]
+
+PLAY_KINDS = ["serve", "receive", "toss", "attack", "block", "touch"]
+PLAY_LABEL = {
+    "serve": "サーブ",
+    "receive": "レシーブ",
+    "toss": "トス",
+    "attack": "スパイク",
+    "block": "ブロック",
+    "touch": "タッチ",
+}
+OUTCOME_KINDS = ["attack", "block", "serve", "miss", "unknown"]
+OUTCOME_LABEL = {
+    "attack": "スパイク",
+    "block": "ブロック",
+    "serve": "サーブ",
+    "miss": "ミス",
+    "unknown": "不明",
+}
+
+
+def data_root() -> Path:
+    base = os.environ.get("VBSTUDIO_HOME") or os.path.join(
+        os.environ.get("LOCALAPPDATA", str(Path.home())), "VBStudio"
+    )
+    p = Path(base) / "matches"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def safe_folder_name(name: str) -> str:
+    s = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip().rstrip(".")
+    return s or "試合"
+
+
+@dataclass
+class Analysis:
+    status: str = "pending"  # pending | detecting | analyzing | done | stopped | error
+    progress: float = 0.0
+    message: str = ""
+
+
+@dataclass
+class Match:
+    folder: Path
+    name: str
+    video: str
+    start_frame: int
+    end_frame: int
+    fps: float
+    width: int
+    height: int
+    created: str = field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
+    last_opened: str | None = None
+    player_names: dict[str, str] = field(default_factory=lambda: {p: "" for p in PLAYER_IDS})
+    analysis: Analysis = field(default_factory=Analysis)
+
+    # ---------------------------------------------------------------- パス
+    @property
+    def json_path(self) -> Path:
+        return self.folder / "match.json"
+
+    @property
+    def work_dir(self) -> Path:
+        return self.folder / "work"
+
+    @property
+    def tracks_path(self) -> Path:
+        return self.folder / "tracks.npz"
+
+    @property
+    def rallies_path(self) -> Path:
+        return self.folder / "rallies.json"
+
+    @property
+    def frame_count(self) -> int:
+        return self.end_frame - self.start_frame + 1
+
+    # ---------------------------------------------------------------- 保存
+    def save(self) -> None:
+        d = asdict(self)
+        d.pop("folder")
+        d["app"] = "vbstudio"
+        d["version"] = 1
+        tmp = self.json_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(self.json_path)
+
+    def set_analysis(self, status: str | None = None, progress: float | None = None, message: str | None = None) -> None:
+        """解析状態だけを書き換える（画面側の表示名の直しを上書きしない）。"""
+        if status is not None:
+            self.analysis.status = status
+        if progress is not None:
+            self.analysis.progress = progress
+        if message is not None:
+            self.analysis.message = message
+        try:
+            disk = Match.load(self.folder)
+        except FileNotFoundError:
+            return
+        disk.analysis = Analysis(**asdict(self.analysis))
+        disk.save()
+
+    @classmethod
+    def load(cls, folder: Path) -> "Match":
+        d = json.loads((folder / "match.json").read_text(encoding="utf-8"))
+        d.pop("app", None)
+        d.pop("version", None)
+        d["analysis"] = Analysis(**d.get("analysis", {}))
+        names = {p: "" for p in PLAYER_IDS}
+        names.update(d.get("player_names", {}))
+        d["player_names"] = names
+        return cls(folder=folder, **d)
+
+    @classmethod
+    def create(cls, name: str, video: str, start: int, end: int, fps: float, width: int, height: int) -> "Match":
+        root = data_root()
+        base = safe_folder_name(name)
+        folder = root / base
+        i = 2
+        while folder.exists():
+            folder = root / f"{base} ({i})"
+            i += 1
+        folder.mkdir(parents=True)
+        m = cls(folder=folder, name=folder.name, video=video, start_frame=start, end_frame=end,
+                fps=fps, width=width, height=height)
+        m.save()
+        return m
+
+    def rename(self, new_name: str) -> None:
+        target = self.folder.parent / safe_folder_name(new_name)
+        if target != self.folder:
+            if target.exists():
+                raise FileExistsError(f"同じ名前の試合があります: {target.name}")
+            self.folder.rename(target)
+            self.folder = target
+        self.name = self.folder.name
+        self.save()
+
+    def delete(self) -> None:
+        shutil.rmtree(self.folder)
+
+    # ---------------------------------------------------------------- 表示名
+    def player_label(self, pid: str | None) -> str:
+        if not pid:
+            return ""
+        name = self.player_names.get(pid, "")
+        if name:
+            return name
+        team, num = pid.split("-")
+        return f"{TEAM_LABEL[team]}{num}"
+
+    # ---------------------------------------------------------------- 結果
+    def load_tracks(self) -> dict[str, np.ndarray] | None:
+        if not self.tracks_path.exists():
+            return None
+        d = np.load(self.tracks_path)
+        return {k: d[k] for k in d.files}
+
+    def load_rallies(self) -> dict | None:
+        if not self.rallies_path.exists():
+            return None
+        return json.loads(self.rallies_path.read_text(encoding="utf-8"))
+
+    def save_rallies(self, data: dict) -> None:
+        tmp = self.rallies_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(self.rallies_path)
+
+
+def list_matches() -> list[Match]:
+    out = []
+    for p in sorted(data_root().iterdir()):
+        if (p / "match.json").exists():
+            try:
+                out.append(Match.load(p))
+            except Exception:  # 壊れた印は一覧から外さず読めないまま無視
+                continue
+    return out

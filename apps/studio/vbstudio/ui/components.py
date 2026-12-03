@@ -1,0 +1,323 @@
+"""画面で使い回す部品: カード、チップの折り返し並び、選択ボタン列、ラリーのタイムライン、サムネイル。"""
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+
+import cv2
+import numpy as np
+from PySide6.QtCore import QObject, QPoint, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import (
+    QButtonGroup, QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QSizePolicy, QWidget,
+)
+
+from . import theme
+
+
+def label(text: str = "", role: str | None = None, wrap: bool = False) -> QLabel:
+    lb = QLabel(text)
+    if role:
+        lb.setProperty("role", role)
+    lb.setWordWrap(wrap)
+    return lb
+
+
+def button(text: str, kind: str | None = None, slot=None, tip: str | None = None) -> QPushButton:
+    b = QPushButton(text)
+    if kind:
+        b.setProperty("kind", kind)
+    if slot:
+        b.clicked.connect(slot)
+    if tip:
+        b.setToolTip(tip)
+    if kind == "round":
+        b.setFixedSize(52, 52)
+    b.setCursor(Qt.CursorShape.PointingHandCursor)
+    return b
+
+
+def restyle(w: QWidget) -> None:
+    w.style().unpolish(w)
+    w.style().polish(w)
+    w.update()
+
+
+class Card(QFrame):
+    clicked = Signal()
+
+    def __init__(self, clickable: bool = False, parent=None):
+        super().__init__(parent)
+        self.setProperty("role", "card")
+        self.setProperty("clickable", "true" if clickable else "false")
+        if clickable:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def set_selected(self, on: bool) -> None:
+        self.setProperty("selected", "true" if on else "false")
+        restyle(self)
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mouseReleaseEvent(e)
+
+
+class FlowLayout(QLayout):
+    """横に並べ、入らなければ折り返す。"""
+
+    def __init__(self, parent=None, spacing: int = 8):
+        super().__init__(parent)
+        self._items = []
+        self._sp = spacing
+        self.setContentsMargins(0, 0, 0, 0)
+
+    def addItem(self, item):
+        self._items.append(item)
+
+    def count(self):
+        return len(self._items)
+
+    def itemAt(self, i):
+        return self._items[i] if 0 <= i < len(self._items) else None
+
+    def takeAt(self, i):
+        return self._items.pop(i) if 0 <= i < len(self._items) else None
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, w):
+        return self._do(QRect(0, 0, w, 0), True)
+
+    def setGeometry(self, r):
+        super().setGeometry(r)
+        self._do(r, False)
+
+    def sizeHint(self):
+        return self.minimumSize()
+
+    def minimumSize(self):
+        s = QSize()
+        for it in self._items:
+            s = s.expandedTo(it.minimumSize())
+        return s
+
+    def _do(self, r: QRect, test: bool) -> int:
+        x, y, line = r.x(), r.y(), 0
+        for it in self._items:
+            hint = it.sizeHint()
+            nx = x + hint.width() + self._sp
+            if nx - self._sp > r.right() and line > 0:
+                x = r.x()
+                y += line + self._sp
+                nx = x + hint.width() + self._sp
+                line = 0
+            if not test:
+                it.setGeometry(QRect(QPoint(x, y), hint))
+            x = nx
+            line = max(line, hint.height())
+        return y + line - r.y()
+
+    def clear(self):
+        while self._items:
+            it = self._items.pop()
+            w = it.widget()
+            if w:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+
+
+class Choice(QWidget):
+    """排他の選択ボタン列。changed(value) を出す。"""
+
+    changed = Signal(object)
+
+    def __init__(self, options: list[tuple[str, object]], team_of=None, parent=None, wrap: bool = True):
+        super().__init__(parent)
+        self._lay = FlowLayout(self) if wrap else QHBoxLayout(self)
+        if not wrap:
+            self._lay.setContentsMargins(0, 0, 0, 0)
+        self._group = QButtonGroup(self)
+        self._group.setExclusive(True)
+        self._values: list[object] = []
+        self._team_of = team_of
+        self._silent = False
+        self._group.idClicked.connect(self._clicked)
+        self.set_options(options)
+
+    def set_options(self, options: list[tuple[str, object]]) -> None:
+        for b in self._group.buttons():
+            self._group.removeButton(b)
+            b.hide()
+            b.setParent(None)
+            b.deleteLater()
+        while self._lay.count():
+            self._lay.takeAt(0)
+        self._values = []
+        for i, (text, value) in enumerate(options):
+            b = button(text, "toggle")
+            b.setCheckable(True)
+            if self._team_of:
+                t = self._team_of(value)
+                if t:
+                    b.setProperty("team", t)
+            self._group.addButton(b, i)
+            self._lay.addWidget(b)
+            self._values.append(value)
+
+    def set_value(self, value) -> None:
+        self._silent = True
+        found = False
+        for i, v in enumerate(self._values):
+            b = self._group.button(i)
+            if v == value and not found:
+                b.setChecked(True)
+                found = True
+        if not found:
+            self._group.setExclusive(False)
+            for b in self._group.buttons():
+                b.setChecked(False)
+            self._group.setExclusive(True)
+        self._silent = False
+
+    def _clicked(self, i: int):
+        if not self._silent:
+            self.changed.emit(self._values[i])
+
+
+class Timeline(QWidget):
+    """試合全体の帯。ラリーを得点チームの色で塗り、いまの位置を示す。クリックでその位置へ。"""
+
+    seek = Signal(int)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.total = 1
+        self.pos = 0
+        self.segments: list[tuple[int, int, str | None, bool, int]] = []  # start, end, scorer, provisional, number
+        self.selected: int | None = None
+        self.setMinimumHeight(38)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._drag = False
+
+    def _x(self, f: int) -> float:
+        return 8 + (self.width() - 16) * f / max(1, self.total - 1)
+
+    def _f(self, x: float) -> int:
+        return int(round((x - 8) / max(1, self.width() - 16) * (self.total - 1)))
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        h = self.height()
+        bar = QRectF(8, h / 2 - 9, self.width() - 16, 18)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(theme.qcolor(theme.LINE))
+        p.drawRoundedRect(bar, 9, 9)
+        for s, e, scorer, prov, num in self.segments:
+            c = theme.qcolor(theme.TEAM.get(scorer or "", theme.SUB), 150 if prov else 235)
+            if self.selected == num:
+                c = c.darker(120)
+            x0, x1 = self._x(s), max(self._x(e), self._x(s) + 2)
+            p.setBrush(c)
+            p.drawRoundedRect(QRectF(x0, bar.top() + 2, x1 - x0, bar.height() - 4), 3, 3)
+        x = self._x(self.pos)
+        p.setPen(QPen(theme.qcolor(theme.TEXT), 2))
+        p.drawLine(int(x), 2, int(x), h - 2)
+        p.setBrush(theme.qcolor(theme.TEXT))
+        p.drawEllipse(QRectF(x - 5, 0, 10, 10))
+
+    def _rally_at(self, f: int) -> int | None:
+        for s, e, _sc, _p, num in self.segments:
+            if s <= f <= e:
+                return num
+        return None
+
+    def mousePressEvent(self, e):
+        self._drag = True
+        self.seek.emit(max(0, min(self.total - 1, self._f(e.position().x()))))
+
+    def mouseMoveEvent(self, e):
+        f = max(0, min(self.total - 1, self._f(e.position().x())))
+        if self._drag:
+            self.seek.emit(f)
+        n = self._rally_at(f)
+        self.setToolTip(f"ラリー {n}" if n else "")
+
+    def mouseReleaseEvent(self, _e):
+        self._drag = False
+
+
+# ---------------------------------------------------------------- サムネイル
+
+def bgr_to_pixmap(img: np.ndarray) -> QPixmap:
+    rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+    h, w = rgb.shape[:2]
+    return QPixmap.fromImage(QImage(rgb.data, w, h, w * 3, QImage.Format.Format_RGB888).copy())
+
+
+def match_thumbnail(video: str, frame: int, out: Path) -> Path | None:
+    """試合のカード用に、見下ろし（左半分）の 1 コマを保存する。"""
+    if out.exists():
+        return out
+    cap = cv2.VideoCapture(video)
+    cap.set(cv2.CAP_PROP_POS_FRAMES, frame)
+    ok, img = cap.read()
+    cap.release()
+    if not ok:
+        return None
+    h, w = img.shape[:2]
+    ov = img[:, : w // 2]
+    thumb = cv2.resize(ov, (480, int(480 * ov.shape[0] / ov.shape[1])), interpolation=cv2.INTER_AREA)
+    cv2.imwrite(str(out), thumb)
+    return out
+
+
+class Thumbnailer(QObject):
+    """別スレッドでサムネイルを作り、できたら ready(key, path) を出す。"""
+
+    ready = Signal(str, str)
+
+    def request(self, key: str, fn) -> None:
+        def run():
+            try:
+                p = fn()
+            except Exception:  # noqa: BLE001
+                p = None
+            if p:
+                self.ready.emit(key, str(p))
+
+        threading.Thread(target=run, daemon=True).start()
+
+
+def player_crops(video: str, players: np.ndarray, start_frame: int, frames: list[int], scale: float) -> dict[int, np.ndarray]:
+    """プレイヤーごとに、写っているコマからアバターの切り抜きを作る。scale は見下ろし FHD→元映像。"""
+    out: dict[int, np.ndarray] = {}
+    cap = cv2.VideoCapture(video)
+    for f in frames:
+        need = [s for s in range(players.shape[1]) if s not in out and not np.isnan(players[f, s, 0])]
+        if not need:
+            continue
+        cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame + f)
+        ok, img = cap.read()
+        if not ok:
+            continue
+        r = int(70 * scale)
+        pad = cv2.copyMakeBorder(img, r, r, r, r, cv2.BORDER_CONSTANT, value=(240, 240, 240))
+        for s in need:
+            x, y = players[f, s] * scale
+            x, y = int(x) + r, int(y) + r
+            out[s] = cv2.resize(pad[y - r : y + r, x - r : x + r], (128, 128), interpolation=cv2.INTER_AREA)
+        if len(out) == players.shape[1]:
+            break
+    cap.release()
+    return out
+
+
+__all__ = [
+    "Card", "Choice", "FlowLayout", "Timeline", "Thumbnailer", "bgr_to_pixmap", "button", "label",
+    "match_thumbnail", "player_crops", "restyle", "QColor", "QSizePolicy",
+]
