@@ -1,7 +1,7 @@
 import numpy as np
 
 from vbstudio import court
-from vbstudio.tracking import RallySpan, Tracklet, follow_rotation
+from vbstudio.tracking import RallySpan, Tracklet, find_formation, follow_rotation
 
 # 片面の 4 区画（見下ろし画像の向き）。左半面は u<0、右半面は u>0
 LEFT = {"TL": (-13, 4), "TR": (-4, 4), "BR": (-4, 13), "BL": (-13, 13)}
@@ -55,14 +55,15 @@ def test_side_that_wins_serve_rotates_one_step():
     # ラリー 1: 青がサーブ、赤が得点。ラリー 2: 赤がサーブ権を取って時計回りに一つ回る。
     red1 = {0: "TL", 1: "TR", 2: "BR", 3: "BL"}
     red = [_tracklet(1, k, 0, 100, RIGHT[q], k) for k, q in red1.items()]
-    # 回ったあと: 人 k は一つ先の区画へ。BR → BL へ回る人 2 がサーバーになり、BL が空く。
+    # 回ったあと: 人 k は一つ先の区画へ。後衛の右（右半面では TR）に回った人 0 がサーバーになる
     nxt = {k: CLOCKWISE[(CLOCKWISE.index(q) + 1) % 4] for k, q in red1.items()}
-    # 見た目の ID はずれている（人 1 と人 2 が入れ替わった）
+    assert nxt[0] == "TR"
+    # 見た目の ID はずれている（人 0 → 2 → 1 → 0 と入れ替わった）
     red += [
-        _tracklet(1, 0, 101, 200, RIGHT[nxt[0]], 0),
-        _tracklet(1, 3, 101, 200, RIGHT[nxt[1]], 1),
-        _tracklet(1, 1, 101, 200, (20, 13), 2),
-        _tracklet(1, 2, 101, 200, RIGHT[nxt[3]], 3),
+        _tracklet(1, 2, 101, 200, (20, 4), 0),
+        _tracklet(1, 0, 101, 200, RIGHT[nxt[1]], 1),
+        _tracklet(1, 1, 101, 200, RIGHT[nxt[2]], 2),
+        _tracklet(1, 3, 101, 200, RIGHT[nxt[3]], 3),
     ]
     blue = [
         _tracklet(0, 0, 0, 100, (-20, 13), 0),
@@ -80,6 +81,42 @@ def test_side_that_wins_serve_rotates_one_step():
 
     assert _pids_by_person(red, 101) == {0: 0, 1: 1, 2: 2, 3: 3}
     assert _pids_by_person(blue, 101) == {0: 0, 1: 1, 2: 2, 3: 3}
+
+
+def _positions(rows: list[tuple[int, list]]) -> np.ndarray:
+    """(フレーム数, 8 人の (u, v) か None) の列を、区間ごとに並べた (n, 8, 2)。"""
+    out = []
+    for n, row in rows:
+        frame = [court.to_pixel(*uv) if uv is not None else (np.nan, np.nan) for uv in row]
+        out += [frame] * n
+    return np.array(out, np.float32)
+
+
+RECV = [RIGHT[q] for q in CLOCKWISE]
+
+
+def test_formation_is_read_after_the_warp():
+    # ワープ前、ネット際の blue-4 がボールを追ってエンドラインの後ろへ出て、サーブ時配置に見える。
+    # ワープで全員が飛び、blue-1 がサーバー（後衛の右 = BL）の並びになる。
+    before = [LEFT["TL"], LEFT["TR"], LEFT["BR"], (-20, 3)] + RECV
+    after = [(-20, 13), LEFT["TL"], LEFT["TR"], LEFT["BR"]] + [RIGHT[q] for q in ["TR", "BR", "BL", "TL"]]
+    players = _positions([(60, before), (40, after)])
+
+    form = find_formation(players, RallySpan(0, 100, 0, True))
+
+    assert form.frame == 60 and form.server == 0
+    assert form.homes[0] == {0: 3, 1: 0, 2: 1, 3: 2}
+
+
+def test_formation_allows_one_unseen_player():
+    # red-4 の足元円が写っていない。残りの区画を受け持つとして並びを決める。
+    row = [LEFT[q] for q in CLOCKWISE] + [(20, 4), RIGHT["TL"], RIGHT["BL"], None]
+    players = _positions([(40, row)])
+
+    form = find_formation(players, RallySpan(0, 40, 1, True))
+
+    assert form.server == 4
+    assert form.homes[1] == {0: 1, 1: 0, 2: 3, 3: 2}
 
 
 def test_tracklet_across_point_is_split_at_next_rally():

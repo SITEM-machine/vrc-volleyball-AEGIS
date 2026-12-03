@@ -252,6 +252,8 @@ def player_positions(tracklets_by_team: list[list[Tracklet]], n_frames: int) -> 
 FORMATION_HOLD = 20  # サーブ時配置がこのフレーム数続いたらワープ完了とみなす
 # 片面の 4 区画を見下ろし画像の向きで時計回りに並べた (上下, 左右)。0=上 1=下、0=画像の左 1=右
 QUADRANT_CYCLE = [(0, 0), (0, 1), (1, 1), (1, 0)]
+# サーバーが受け持つ区画（チームから見て後衛の右）。左半面は画像の左下、右半面は右上
+SERVER_QUADRANT = {"left": QUADRANT_CYCLE.index((1, 0)), "right": QUADRANT_CYCLE.index((0, 1))}
 
 
 @dataclass
@@ -264,49 +266,136 @@ class RallySpan:
     follows: bool  # 直前のラリーから ID の並びを引き継げるか（同じセットで、補った得点を挟まない）
 
 
-def _team_formation(xy: np.ndarray, n_off: int) -> dict[int, int] | None:
-    """1 チーム 4 人の位置から、ID → 受け持ちの区画（QUADRANT_CYCLE の添字）。サーブ時配置でなければ None。
+def _team_formation(xy: np.ndarray, serving: bool) -> tuple[dict[int, int], int | None] | None:
+    """1 チーム 4 人の位置から、(ID → 受け持ちの区画（QUADRANT_CYCLE の添字）, サーバーの ID)。
+    サーブ時配置でなければ None。
 
-    コート内の人は自分の区画、コート外のちょうど n_off 人（サーバー）は空いている区画を受け持つ。
+    レシーブ側は 4 人とも別々の区画にいる。サーブ側は 3 人が別々の区画にいて、
+    サーバーはちょうど 1 人、エンドラインの後ろにいてチームから見て後衛の右（SERVER_QUADRANT）を受け持つ。
+    サイドラインからはみ出しただけの人はサーバーにしない（ラリー終わりの立ち位置と取り違えるため）。
+    足元円が写っていない人が 1 人までなら、その人は残った区画を受け持つとする。
     """
-    if np.isnan(xy).any():
+    present = [k for k in range(len(xy)) if not np.isnan(xy[k, 0])]
+    if len(present) < len(xy) - 1:
         return None
-    uv = [court.to_court(float(x), float(y)) for x, y in xy]
-    left = float(np.median([u for u, _ in uv])) < 0
+    uv = {k: court.to_court(float(xy[k, 0]), float(xy[k, 1])) for k in present}
+    left = float(np.median([u for u, _ in uv.values()])) < 0
     homes: dict[int, int] = {}
-    off = []
-    for k, (u, v) in enumerate(uv):
-        if (u < 0) != left or not (abs(u) < 18 and 0 <= v < 18):
-            off.append(k)
-            continue
-        col = 0 if u < (-9 if left else 9) else 1
-        homes[k] = QUADRANT_CYCLE.index((0 if v < 9 else 1, col))
-    if len(off) != n_off or len(set(homes.values())) != len(homes):
+    server = None
+    for k, (u, v) in uv.items():
+        if (u < 0) == left and abs(u) < 18 and 0 <= v < 18:
+            col = 0 if u < (-9 if left else 9) else 1
+            homes[k] = QUADRANT_CYCLE.index((0 if v < 9 else 1, col))
+        elif serving and server is None and (u < 0) == left and abs(u) >= 18 and -2 <= v < 20:
+            server = k
+        else:
+            return None
+    if serving:
+        if server is None:
+            return None
+        homes[server] = SERVER_QUADRANT["left" if left else "right"]
+    if len(set(homes.values())) != len(homes):
         return None
-    for k in off:
-        homes[k] = ({0, 1, 2, 3} - set(homes.values())).pop()
-    return homes
+    for k in range(len(xy)):
+        if k not in homes:
+            homes[k] = ({0, 1, 2, 3} - set(homes.values())).pop()
+    return homes, server
 
 
-def find_formation(players: np.ndarray, span: RallySpan) -> tuple[int, list[dict[int, int]]] | None:
-    """ラリーのワープ完了（サーブ時配置が FORMATION_HOLD 続いた最初）のサーブ側と、チームごとの区画。"""
-    candidates = [span.serving] if span.serving is not None else [0, 1]
-    run, run_serving = 0, None
-    for f in range(span.start, span.end):
-        got = None
-        for sv in candidates:
-            homes = [_team_formation(players[f, t * 4 : t * 4 + 4], 1 if t == sv else 0) for t in (0, 1)]
-            if None not in homes:
-                got = (sv, homes)
-                break
-        if got is None:
-            run = 0
+@dataclass
+class Formation:
+    """ラリーのワープ完了時のサーブ時配置。"""
+
+    frame: int  # ワープ完了（サーブ側がこの並びになった最初のフレーム）
+    serving: int  # 0=blue 1=red
+    homes: list[dict[int, int] | None]  # チームごとの ID → 区画。レシーブ側が読めなければ None
+    server: int  # サーバーのスロット（blue-1..4, red-1..4 の 0..7）
+
+
+def _longest_run(keys: list) -> tuple[int, int, object] | None:
+    """同じ値（None 以外）が続くいちばん長い区間の (開始, 長さ, 値)。"""
+    best = None
+    i = 0
+    while i < len(keys):
+        if keys[i] is None:
+            i += 1
             continue
-        run = run + 1 if run and got[0] == run_serving else 1
-        run_serving = got[0]
-        if run >= FORMATION_HOLD:
-            return got
+        j = i
+        while j + 1 < len(keys) and keys[j + 1] == keys[i]:
+            j += 1
+        if best is None or j - i + 1 > best[1]:
+            best = (i, j - i + 1, keys[i])
+        i = j + 1
+    return best
+
+
+WARP_JUMP_MAS = 3.0  # 足元円が直前の位置からこれより大きく飛んだらワープとみなす
+WARP_PLAYERS = 3  # WARP_WINDOW フレームのうちにこれだけの人が飛んだらワープ
+WARP_WINDOW = 10
+
+
+def find_warp(players: np.ndarray, span: RallySpan) -> int | None:
+    """得点のあとのワープ（何人もの足元円が同時に大きく飛ぶ）の最初のフレーム。見つからなければ None。"""
+    last: list[tuple[int, float, float] | None] = [None] * players.shape[1]
+    recent: list[int] = []
+    for f in range(span.start, span.end):
+        for k in range(players.shape[1]):
+            x, y = players[f, k]
+            if np.isnan(x):
+                continue
+            prev = last[k]
+            if prev is not None and f - prev[0] <= 15:
+                if np.hypot(x - prev[1], y - prev[2]) / court.MAS_X > WARP_JUMP_MAS:
+                    recent.append(f)
+            last[k] = (f, float(x), float(y))
+        recent = [g for g in recent if f - g < WARP_WINDOW]
+        if len(recent) >= WARP_PLAYERS:
+            return recent[0]
     return None
+
+
+def _most_common(items: list):
+    vals, counts = [], []
+    for it in items:
+        if it in vals:
+            counts[vals.index(it)] += 1
+        else:
+            vals.append(it)
+            counts.append(1)
+    return vals[int(np.argmax(counts))]
+
+
+def find_formation(players: np.ndarray, span: RallySpan) -> Formation | None:
+    """ラリーのサーブ時配置。
+
+    ワープより後で、サーブ側がサーブ時配置のまま同じサーバーで FORMATION_HOLD 以上続いたうち、
+    いちばん長いものを使う（ワープ前のラリー終わりの立ち位置や、サーブ後の動きと取り違えないため）。
+    区画の境目に立つ人は区画が入れ替わって見えるので、区画はそのあいだで最も多かった並びにする。
+    レシーブ側はワープ後すぐ動き出すことがあるので、サーブ側の並びの時間帯で、いちばん長く続いた並びを読む。
+    """
+    warp = find_warp(players, span)
+    f0 = span.start if warp is None else warp
+    best = None
+    for sv in [span.serving] if span.serving is not None else [0, 1]:
+        got = [_team_formation(players[f, sv * 4 : sv * 4 + 4], True) for f in range(f0, span.end)]
+        run = _longest_run([None if g is None else g[1] for g in got])
+        if run is not None and run[1] >= FORMATION_HOLD and (best is None or run[1] > best[1][1]):
+            best = (sv, run, got)
+    if best is None:
+        return None
+    sv, (i0, length, server), got = best
+    serve_homes = _most_common([tuple(sorted(g[0].items())) for g in got[i0 : i0 + length]])
+    rv = 1 - sv
+    keys = []
+    for f in range(f0 + max(0, i0 - FORMATION_HOLD), f0 + i0 + length):
+        g = _team_formation(players[f, rv * 4 : rv * 4 + 4], False)
+        keys.append(None if g is None else tuple(sorted(g[0].items())))
+    run = _longest_run(keys)
+    recv_homes = dict(run[2]) if run is not None and run[1] >= FORMATION_HOLD // 2 else None
+    homes: list[dict[int, int] | None] = [None, None]
+    homes[sv] = dict(serve_homes)
+    homes[rv] = recv_homes
+    return Formation(f0 + i0, sv, homes, sv * 4 + server)
 
 
 def follow_rotation(by_team: list[list[Tracklet]], spans: list[RallySpan], n_frames: int) -> None:
@@ -326,25 +415,25 @@ def follow_rotation(by_team: list[list[Tracklet]], spans: list[RallySpan], n_fra
                     tracklets.append(tail)
         tracklets.sort(key=lambda t: t.start)
     players = player_positions(by_team, n_frames)
+    formations = [find_formation(players, span) for span in spans]
 
     for team, tracklets in enumerate(by_team):
         ref: dict[int, int] | None = None  # 正しい ID → 区画（直前のラリー）
         ref_serving: int | None = None
         direction: int | None = None  # 回る向き（QUADRANT_CYCLE で +1 か -1）
         protos: list[np.ndarray | None] = [None] * 4
-        for span in spans:
+        for span, found in zip(spans, formations):
             members = [t for t in tracklets if span.start <= t.start <= span.end and t.pid is not None]
-            found = find_formation(players, span)
-            if found is None:
+            if found is None or found.homes[team] is None:
                 rotated = span.serving == team and ref_serving != team
                 if ref is None or not span.follows or span.serving is None or (rotated and direction is None):
                     ref = None
                 elif rotated:
                     ref = {j: (q + direction) % 4 for j, q in ref.items()}
-                ref_serving = span.serving
+                ref_serving = found.serving if found is not None else span.serving
                 continue
-            serving, homes_by_team = found
-            homes = homes_by_team[team]  # 今の ID → 区画
+            serving = found.serving
+            homes = found.homes[team]  # 今の ID → 区画
             feats = {k: _mean_feat([t for t in members if t.pid == k]) for k in range(4)}
             if ref is None or not span.follows:
                 mapping = {k: k for k in range(4)}

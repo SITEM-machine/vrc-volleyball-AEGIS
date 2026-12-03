@@ -1,7 +1,7 @@
 import numpy as np
 
 from vbstudio import court
-from vbstudio.analyze import contact_candidates, label_plays
+from vbstudio.analyze import contact_candidates, find_serve, label_plays
 
 L = court.to_pixel(-8, 9)  # 左半面の中ほど
 R = court.to_pixel(8, 9)
@@ -56,3 +56,25 @@ def test_straight_flight_with_drag_is_not_a_contact():
     turn[30:, 0] = turn[29, 0]
     found = [f for f, _ in contact_candidates(turn, 0, 60)]
     assert any(abs(f - 29) <= 2 for f in found)
+
+
+def _serve_scene(server_u: float):
+    """blue-1 が (server_u, 9) でボールを持ち、20 フレーム目にネットへ打つ。ほかの人は遠く。"""
+    n = 60
+    players = np.full((n, 8, 2), np.nan, np.float32)
+    players[:, 0] = court.to_pixel(server_u, 9)
+    players[:, 4] = court.to_pixel(8, 9)
+    ball = np.full((n, 2), np.nan, np.float32)
+    sx, sy = court.to_pixel(server_u, 9)
+    for f in range(n):
+        ball[f] = (sx + (f % 4) * 0.5, sy) if f <= 20 else (sx + 25.0 * (f - 20), sy)
+    return players, ball
+
+
+def test_serve_from_known_server_who_steps_inside_the_endline():
+    players, ball = _serve_scene(-16.5)
+    assert find_serve(players, ball, 0, 59) is None  # 誰がサーバーか分からないとエンドライン内は拾わない
+    f = find_serve(players, ball, 0, 59, server=0)
+    assert f is not None and 15 <= f <= 25
+    assert find_serve(players, ball, 0, 59, team="blue") == f
+    assert find_serve(players, ball, 0, 59, server=1) is None  # 別の人の手元からは拾わない
