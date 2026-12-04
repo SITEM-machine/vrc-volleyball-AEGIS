@@ -51,6 +51,11 @@ a = Analysis(
     ],
     noarchive=False,
 )
+# PyInstaller 6 は datas の中の exe/dll も依存を辿り、ffmpeg の DLL（avcodec など、約 160 MB）を
+# _internal 直下にも写す。ffmpeg.exe は自分の隣（ffmpeg/）の DLL を使い、Python 側は使わないので、直下の写しは外す。
+_FFMPEG_DLL = re.compile(r"^(avcodec|avdevice|avfilter|avformat|avutil|postproc|swresample|swscale)-\d+\.dll$", re.I)
+a.binaries = [b for b in a.binaries if not _FFMPEG_DLL.match(b[0])]
+
 pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
