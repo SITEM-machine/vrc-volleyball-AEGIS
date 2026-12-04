@@ -81,3 +81,12 @@ def test_ffmpeg_prefers_env_then_bundle_then_path(tmp_path, monkeypatch):
 
     monkeypatch.setenv("AEGIS_FFMPEG", "C:/x/ffmpeg.exe")
     assert detect.ffmpeg_exe() == "C:/x/ffmpeg.exe"
+
+
+def test_flag_is_remembered(home):
+    assert settings.flag("ball_path") is False
+    assert settings.flag("ball_path", True) is True
+    settings.set_flag("ball_path", True)
+    assert settings.flag("ball_path") is True
+    settings.set_flag("ball_path", False)
+    assert settings.flag("ball_path", True) is False

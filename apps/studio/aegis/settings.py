@@ -68,3 +68,18 @@ def forget_match(match_name: str) -> None:
     d = load()
     if _opened(d).pop(match_name, None) is not None:
         save(d)
+
+
+def flag(key: str, default: bool = False) -> bool:
+    """画面の ON/OFF の選択（見直しのボール軌道など）。"""
+    v = load().get("flags", {})
+    return bool(v.get(key, default)) if isinstance(v, dict) else default
+
+
+def set_flag(key: str, on: bool) -> None:
+    d = load()
+    v = d.get("flags")
+    if not isinstance(v, dict):
+        v = d["flags"] = {}
+    v[key] = bool(on)
+    save(d)

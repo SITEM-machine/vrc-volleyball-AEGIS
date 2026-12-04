@@ -105,6 +105,9 @@ class TacticsBoard(QWidget):
         self.ball: tuple[float, float] | None = None
         self.trail: list[tuple[float, float]] = []
         self.play_mark: tuple[float, float, str] | None = None
+        # プレーから次のプレー（または得点）までのボール軌道。
+        # {"paths": [[(x, y), ...], ...], "team": "blue"|"red"|None, "from": str, "to": str}
+        self.segment: dict | None = None
         self.caption = ""
         self.setMinimumSize(320, 180)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -149,6 +152,9 @@ class TacticsBoard(QWidget):
         for u in (-6, 6):
             p.drawLine(QPointF(ox + u * s, oy - 1.5 * s), QPointF(ox + u * s, oy + 19.5 * s))
 
+        if self.segment is not None:
+            self._paint_segment(p, s)
+
         # ボール軌跡
         if len(self.trail) >= 2:
             for i in range(1, len(self.trail)):
@@ -186,6 +192,9 @@ class TacticsBoard(QWidget):
             p.setBrush(QBrush(BALL_COLOR))
             p.drawEllipse(self._pt(*self.ball), r * 0.7, r * 0.7)
 
+        if self.segment is not None:
+            self._paint_segment_label(p)
+
         if self.caption:
             cf = QFont(self.font())
             cf.setPointSizeF(12)
@@ -193,6 +202,57 @@ class TacticsBoard(QWidget):
             p.setFont(cf)
             p.setPen(QColor(20, 40, 50))
             p.drawText(QRectF(12, 8, self.width() - 24, 28), Qt.AlignmentFlag.AlignLeft, self.caption)
+
+    def _paint_segment(self, p: QPainter, s: float) -> None:
+        """プレーから次のプレーまでのボールの通り道。白で縁取り、触ったチームの色で引く。"""
+        seg = self.segment
+        paths = [[self._pt(x, y) for x, y in path] for path in seg["paths"] if path]
+        if not paths:
+            return
+        color = TEAM_COLOR.get(seg.get("team") or "", BALL_COLOR)
+        w = max(2.5, s * 0.35)
+        for pen in (QPen(QColor(255, 255, 255, 230), w + 3), QPen(color, w)):
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            p.setPen(pen)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            for pts in paths:
+                p.drawPolyline(pts)
+        # 見えなかったあいだは点線でつなぐ
+        gap = QPen(color, max(1.5, w * 0.5), Qt.PenStyle.DotLine)
+        p.setPen(gap)
+        for a, b in zip(paths, paths[1:]):
+            p.drawLine(a[-1], b[0])
+        # 始まり（触った位置）は輪、終わりは矢印
+        start, end = paths[0][0], paths[-1][-1]
+        p.setPen(QPen(QColor(255, 255, 255), 2))
+        p.setBrush(QBrush(color))
+        p.drawEllipse(start, w * 1.3, w * 1.3)
+        tail = next((q for q in reversed([q for pts in paths for q in pts]) if math.hypot(q.x() - end.x(), q.y() - end.y()) > w * 2), None)
+        if tail is not None:
+            ang = math.atan2(end.y() - tail.y(), end.x() - tail.x())
+            L = w * 3.2
+            head = [end] + [QPointF(end.x() - L * math.cos(ang + d), end.y() - L * math.sin(ang + d)) for d in (0.45, -0.45)]
+            p.setPen(QPen(QColor(255, 255, 255), 1.5))
+            p.setBrush(QBrush(color))
+            p.drawPolygon(head)
+
+    def _paint_segment_label(self, p: QPainter) -> None:
+        seg = self.segment
+        text = f"ボール軌道　{seg.get('from', '')}  →  {seg.get('to', '')}"
+        f = QFont(self.font())
+        f.setPointSizeF(10.5)
+        f.setBold(True)
+        p.setFont(f)
+        fm = p.fontMetrics()
+        tw = fm.horizontalAdvance(text) + 20
+        rect = QRectF(self.width() - tw - 10, 8, tw, fm.height() + 8)
+        color = TEAM_COLOR.get(seg.get("team") or "", QColor(60, 60, 60))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(QColor(255, 255, 255, 225)))
+        p.drawRoundedRect(rect, 8, 8)
+        p.setPen(color)
+        p.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
 
 
 def nan_to_none(a: np.ndarray) -> tuple[float, float] | None:
