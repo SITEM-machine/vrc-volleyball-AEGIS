@@ -1,4 +1,4 @@
-# 同梱する ffmpeg / ffprobe（LGPL ビルド、ADR 0191）を packaging/ffmpeg に取ってくる。
+﻿# 同梱する ffmpeg / ffprobe（LGPL ビルド、ADR 0191）を packaging/ffmpeg に取ってくる。
 # 取り先は BtbN/FFmpeg-Builds の固定した版。SHA-256 が合わなければ止める。
 # BtbN は古い autobuild を消すので、取れなくなったら新しい autobuild の lgpl（shared でない）zip に
 # URL と SHA-256 を書き換える（gh api repos/BtbN/FFmpeg-Builds/releases の digest で確かめられる）。

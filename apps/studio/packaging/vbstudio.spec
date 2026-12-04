@@ -16,7 +16,7 @@ datas = [(str(STUDIO / "vbstudio" / "slot_templates.json"), "vbstudio")]
 binaries = []
 if (FFMPEG / "ffmpeg.exe").is_file():
     binaries += [(str(FFMPEG / "ffmpeg.exe"), "ffmpeg"), (str(FFMPEG / "ffprobe.exe"), "ffmpeg")]
-    datas += [(str(p), "ffmpeg") for p in FFMPEG.glob("LICENSE*")]
+    datas += [(str(p), "ffmpeg") for p in FFMPEG.glob("*.txt")]  # ライセンス文と取り先・ソースの案内
 else:
     print("警告: packaging/ffmpeg/ffmpeg.exe が無いので ffmpeg を同梱しません（PATH の ffmpeg を使う版になります）")
 licenses = Path(SPECPATH) / "licenses"

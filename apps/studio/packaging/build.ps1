@@ -1,9 +1,10 @@
-# 配布版 VB Studio をビルドする。結果は apps/studio/dist/VBStudio/VBStudio.exe。
+﻿# 配布版 VB Studio をビルドする。結果は apps/studio/dist/VBStudio/VBStudio.exe。
 # 依存は専用の仮想環境（apps/studio/.venv-build）に入れ、開発環境の余計なパッケージを混ぜない。
 param(
     [switch]$Clean  # 仮想環境と前回のビルドを消してから作る
 )
 $ErrorActionPreference = "Stop"
+$env:PYTHONUTF8 = "1"  # 日本語を含む requirements や spec を cp932 で読まないように
 $studio = Split-Path -Parent $PSScriptRoot
 $venv = Join-Path $studio ".venv-build"
 $py = Join-Path $venv "Scripts\python.exe"
