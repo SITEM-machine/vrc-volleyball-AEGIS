@@ -1,6 +1,7 @@
 """試合フォルダ（%LOCALAPPDATA%/VBStudio/matches/<試合名>/）の読み書き。
 
-- match.json   : 元映像・試合区間・表示名・解析状態
+- match.json   : 試合区間・表示名・解析状態（アプリが書いた試合の印）
+- video.mp4    : 取り込み時にコピーした録画（元の録画を動かしても開ける）
 - work/        : 検出の途中結果（チャンク）と detections.npz
 - tracks.npz   : フレームごとの選手 8 人とボールの位置（試合開始 = フレーム 0）
 - rallies.json : 提案と直し（ラリー・プレー・結末）
@@ -38,6 +39,39 @@ OUTCOME_LABEL = {
     "miss": "ミス",
     "unknown": "不明",
 }
+
+
+VIDEO_NAME = "video.mp4"
+COPY_CHUNK = 16 * 1024 * 1024
+FREE_SPACE_MARGIN = 1024 * 1024 * 1024  # コピー後も 1 GB は残す
+
+
+class CopyCancelled(Exception):
+    """取り込み中のコピーを人が取りやめた。"""
+
+
+def copy_video(src: Path, dst: Path, progress=None) -> None:
+    """src を dst へコピーする。progress(0..1) が False を返したら取りやめる。
+
+    途中で終わったときに完全な録画と見分けられるよう、.part に書いてから名前を変える。
+    """
+    total = src.stat().st_size
+    free = shutil.disk_usage(dst.parent).free
+    if total + FREE_SPACE_MARGIN > free:
+        need = (total + FREE_SPACE_MARGIN - free) / 1024**3
+        raise OSError(f"空き容量が足りません。あと {need:.1f} GB 空けてください。")
+    part = dst.with_name(dst.name + ".part")
+    done = 0
+    try:
+        with open(src, "rb") as fi, open(part, "wb") as fo:
+            while chunk := fi.read(COPY_CHUNK):
+                fo.write(chunk)
+                done += len(chunk)
+                if progress is not None and progress(done / total if total else 1.0) is False:
+                    raise CopyCancelled()
+        part.replace(dst)
+    finally:
+        part.unlink(missing_ok=True)
 
 
 def data_root() -> Path:
@@ -101,6 +135,9 @@ class Match:
     def save(self) -> None:
         d = asdict(self)
         d.pop("folder")
+        v = Path(self.video)
+        if v.parent == self.folder:  # 試合フォルダ内の録画はフォルダごと動かせるよう名前だけ書く
+            d["video"] = v.name
         d["app"] = "vbstudio"
         d["version"] = 1
         tmp = self.json_path.with_suffix(".tmp")
@@ -131,10 +168,18 @@ class Match:
         names = {p: "" for p in PLAYER_IDS}
         names.update(d.get("player_names", {}))
         d["player_names"] = names
+        if not Path(d["video"]).is_absolute():
+            d["video"] = str(folder / d["video"])
         return cls(folder=folder, **d)
 
     @classmethod
-    def create(cls, name: str, video: str, start: int, end: int, fps: float, width: int, height: int) -> "Match":
+    def create(cls, name: str, video: str, start: int, end: int, fps: float, width: int, height: int,
+               progress=None) -> "Match":
+        """試合フォルダを作り、録画をコピーしてから印（match.json）を書く。
+
+        コピーが終わるまで印を書かないので、途中で止まったフォルダは試合一覧に出ない。
+        失敗・取りやめのときはフォルダごと消して例外を投げ直す。
+        """
         root = data_root()
         base = safe_folder_name(name)
         folder = root / base
@@ -143,9 +188,15 @@ class Match:
             folder = root / f"{base} ({i})"
             i += 1
         folder.mkdir(parents=True)
-        m = cls(folder=folder, name=folder.name, video=video, start_frame=start, end_frame=end,
-                fps=fps, width=width, height=height)
-        m.save()
+        try:
+            dst = folder / VIDEO_NAME
+            copy_video(Path(video), dst, progress)
+            m = cls(folder=folder, name=folder.name, video=str(dst), start_frame=start, end_frame=end,
+                    fps=fps, width=width, height=height)
+            m.save()
+        except BaseException:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
         return m
 
     def rename(self, new_name: str) -> None:
@@ -154,6 +205,9 @@ class Match:
             if target.exists():
                 raise FileExistsError(f"同じ名前の試合があります: {target.name}")
             self.folder.rename(target)
+            v = Path(self.video)
+            if v.parent == self.folder:
+                self.video = str(target / v.name)
             self.folder = target
         self.name = self.folder.name
         self.save()

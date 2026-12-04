@@ -6,16 +6,16 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtCore import QEvent, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit, QMainWindow,
-    QMenu, QMessageBox, QProgressBar, QScrollArea, QSlider, QStackedWidget, QVBoxLayout, QWidget,
+    QMenu, QMessageBox, QProgressBar, QProgressDialog, QScrollArea, QSlider, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from ..analyze import score_after
 from ..detect import probe
-from ..project import Match, list_matches
+from ..project import CopyCancelled, Match, list_matches
 from . import theme
 from .components import Card, Thumbnailer, button, label, match_thumbnail
 from .review import ReviewPage
@@ -159,7 +159,7 @@ class MatchCard(Card):
         if self.win.queue.current and self.win.queue.current.folder == m.folder:
             QMessageBox.information(self, "削除", "解析中の試合は削除できません。先に解析を止めてください。")
             return
-        if QMessageBox.question(self, "試合を削除", f"「{m.name}」を削除します。\n元の録画ファイルは消えません。") != QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, "試合を削除", f"「{m.name}」を削除します。\n取り込み時にコピーした録画も消えます（元の録画ファイルは消えません）。") != QMessageBox.StandardButton.Yes:
             return
         self.win.queue.stop(m)
         try:
@@ -300,6 +300,30 @@ class DropZone(Card):
 
     def dropEvent(self, e):
         self.on_file(e.mimeData().urls()[0].toLocalFile())
+
+
+class _CopyThread(QThread):
+    """取り込み: 録画を試合フォルダへコピーして試合を作る（数 GB あるので画面を止めない）。"""
+
+    progressed = Signal(int)
+    failed = Signal(str)
+
+    def __init__(self, args: dict):
+        super().__init__()
+        self.args = args
+        self.cancelled = False
+        self.match: Match | None = None
+
+    def run(self):
+        def progress(x: float):
+            self.progressed.emit(int(x * 1000))
+            return not self.cancelled
+        try:
+            self.match = Match.create(**self.args, progress=progress)
+        except CopyCancelled:
+            pass
+        except Exception as e:  # noqa: BLE001
+            self.failed.emit(str(e))
 
 
 class ImportPage(QWidget):
@@ -485,9 +509,31 @@ class ImportPage(QWidget):
         if not self.info or not self.path:
             return
         name = self.name_edit.text().strip() or Path(self.path).stem
-        m = Match.create(name, self.path, self.start, self.end, self.info.fps, self.info.width, self.info.height)
+        if self.reader and self.reader.playing:
+            self.reader.pause()
+            self.play_btn.setText("▶")
+        th = _CopyThread(dict(name=name, video=self.path, start=self.start, end=self.end,
+                              fps=self.info.fps, width=self.info.width, height=self.info.height))
+        dlg = QProgressDialog("録画をアプリのフォルダへコピーしています…", "取りやめる", 0, 1000, self)
+        dlg.setWindowTitle("取り込み")
+        dlg.setWindowModality(Qt.WindowModality.WindowModal)
+        dlg.setMinimumDuration(0)
+        dlg.setAutoClose(False)
+        dlg.setAutoReset(False)
+        dlg.canceled.connect(lambda: setattr(th, "cancelled", True))
+        th.progressed.connect(dlg.setValue)
+        th.failed.connect(lambda msg: QMessageBox.warning(self, "取り込み", f"録画をコピーできませんでした。\n{msg}"))
+        th.finished.connect(lambda: self._copied(th, dlg))
+        self._copy_thread = th  # 終わるまで参照を持つ
+        th.start()
+
+    def _copied(self, th: "_CopyThread", dlg: QProgressDialog):
+        dlg.close()
+        self._copy_thread = None
+        if th.match is None:  # 取りやめ・失敗: 区間と名前はそのまま、やり直せる
+            return
         self._close_reader()
-        self.win.queue.enqueue(m)
+        self.win.queue.enqueue(th.match)
         self.win.show_home()
 
 
@@ -547,7 +593,7 @@ class MainWindow(QMainWindow):
         m.last_opened = datetime.now().isoformat(timespec="seconds")
         m.save()
         if not Path(m.video).exists():
-            QMessageBox.warning(self, "試合", f"元の録画が見つかりません。移動・削除していないか確かめてください。\n{m.video}")
+            QMessageBox.warning(self, "試合", f"録画が見つかりません。試合フォルダの中身を消していないか確かめてください。\n{m.video}")
             return
         self.review_page.load(m)
         self.stack.setCurrentWidget(self.review_page)
