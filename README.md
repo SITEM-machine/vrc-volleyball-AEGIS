@@ -1,0 +1,54 @@
+<p align="center">
+  <img src="docs/logo/out/aegis-lockup-light.png" alt="AEGIS" width="360">
+</p>
+
+# AEGIS
+
+VRC Volleyball の試合録画から、ラリー・スコア・選手とボールの配置・プレー・結末を読み取り、
+一覧と作戦ボードで見直し・直しができる Windows 向けデスクトップアプリ。
+
+- **取り込み**: 見下ろしと横の 2 画面並列録画（3840×1080 / 7680×2160、30 / 60 fps の mp4）を選び、試合の始まりと終わりのコマを決める。
+- **解析**: 足元円・ボール・スコア表示をフレームごとに読み、得点・ラリー・プレー（サーブ/レシーブ/トス/スパイク/ブロック）と結末を提案する。解析は手元の PC だけで行う。
+- **見直し・直し**: 映像と作戦ボードを並べ、ラリーごとに得点側・結末・選手・プレーを直す。スコアは自動で付け直す。
+
+## 入れる
+
+[Releases](https://github.com/SITEM-machine/vrc-volleyball-AEGIS/releases/latest) から `AEGIS-Setup-<版>.exe` を落として実行する。
+ユーザー単位で入り、管理者権限は要らない。新しい版はアプリが知らせ、そのまま入れ替えられる。
+
+## ソースから動かす
+
+必要なもの: Python 3.10 以上、ffmpeg / ffprobe（PATH）。
+
+リポジトリ直下の `run_studio.bat` をダブルクリックするか、次を実行する。
+
+```powershell
+cd apps/studio
+python -m pip install -r requirements.txt
+python run_studio.py
+```
+
+テスト:
+
+```powershell
+cd apps/studio
+python -m pytest -q tests
+```
+
+保存場所、配布版のビルド、リリースの手順、キー操作などの詳しいことは [apps/studio/README.md](apps/studio/README.md) にある。
+
+## リポジトリの中身
+
+| 場所 | 内容 |
+|---|---|
+| [apps/studio/](apps/studio/) | アプリ本体（Python / PySide6 / OpenCV）とテスト、配布用の `packaging/` |
+| [CONTEXT.md](CONTEXT.md) | ラリー・得点・プレーなど、このアプリで使う言葉の定義 |
+| [docs/adr/](docs/adr/) | 設計の判断の記録（ADR） |
+| [docs/logo/](docs/logo/) | ロゴとその生成スクリプト |
+| [.github/workflows/](.github/workflows/) | テスト（`ci`）と配布版のビルド・リリース（`release`） |
+
+## ライセンス
+
+Copyright (c) 2026 SITEM. All rights reserved.
+ソースは閲覧のために公開しており、書面による許可なく複製・改変・再配布はできない。詳しくは [LICENSE](LICENSE) を参照。
+同梱・依存する第三者のソフトウェアは、それぞれのライセンスに従う。
