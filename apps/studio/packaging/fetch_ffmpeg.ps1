@@ -1,9 +1,14 @@
 ﻿# 同梱する ffmpeg / ffprobe（LGPL ビルド、ADR 0191）を packaging/ffmpeg に取ってくる。
-# 取り先は BtbN/FFmpeg-Builds の固定した版。SHA-256 が合わなければ止める。
-# BtbN は古い autobuild を消すので、取れなくなったら新しい autobuild の lgpl（shared でない）zip に
-# URL と SHA-256 を書き換える（gh api repos/BtbN/FFmpeg-Builds/releases の digest で確かめられる）。
+# 取り先は本リポジトリの写し（リリース deps-ffmpeg-n8.1.4）、無ければ元の BtbN/FFmpeg-Builds。
+# どちらも同じ zip で、SHA-256 が合わなければ止める。
+# BtbN は古い autobuild を消すので写しを持つ。版を上げるときは、新しい autobuild の lgpl（shared でない）zip を
+# deps-ffmpeg-<版> のリリース（prerelease、latest にしない）に上げ、URL と SHA-256 を書き換える。
 $ErrorActionPreference = "Stop"
-$url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-03-12-48/ffmpeg-n8.1.4-win64-lgpl-8.1.zip"
+$urls = @(
+    "https://github.com/SITEM-machine/vrc-volleyball-AEGIS/releases/download/deps-ffmpeg-n8.1.4/ffmpeg-n8.1.4-win64-lgpl-8.1.zip",
+    "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-03-12-48/ffmpeg-n8.1.4-win64-lgpl-8.1.zip"
+)
+$url = $urls[-1]  # SOURCE.txt に書く元の取り先
 $sha256 = "d81f1df9a5a09e246d64e8b92e9f674bb05bde97765f7a2e4c138c0c1f6d003b"
 
 $dest = Join-Path $PSScriptRoot "ffmpeg"
@@ -11,8 +16,18 @@ $tmp = Join-Path ([IO.Path]::GetTempPath()) ("vbstudio-ffmpeg-" + [guid]::NewGui
 New-Item -ItemType Directory $tmp | Out-Null
 try {
     $zip = Join-Path $tmp "ffmpeg.zip"
-    Write-Host "ffmpeg（LGPL）を取得しています: $url"
-    Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+    $ProgressPreference = "SilentlyContinue"  # 進み具合の表示で遅くなるのを避ける
+    $got = $false
+    foreach ($u in $urls) {
+        try {
+            Write-Host "ffmpeg（LGPL）を取得しています: $u"
+            Invoke-WebRequest -Uri $u -OutFile $zip -UseBasicParsing
+            $got = $true
+            break
+        }
+        catch { Write-Host "取れませんでした: $($_.Exception.Message)" }
+    }
+    if (-not $got) { throw "ffmpeg をどこからも取れませんでした" }
     $got = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
     if ($got -ne $sha256) { throw "SHA-256 が合いません（期待 $sha256 / 実際 $got）" }
     Expand-Archive $zip -DestinationPath $tmp

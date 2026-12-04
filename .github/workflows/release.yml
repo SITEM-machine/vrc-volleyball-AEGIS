@@ -1,0 +1,90 @@
+# VB Studio の配布版を作って GitHub Releases に出す（ADR 0193）。
+# - タグ v<版> の push: ビルドし、インストーラーと latest.json を載せたリリースを作る（latest にする）。
+#   タグは vbstudio/__init__.py の __version__ と同じでなければ止める。注釈付きタグの 1 行目が更新の案内になる。
+# - 手で実行（workflow_dispatch）: ビルドだけして成果物を Actions に残す（リリースは作らない）。
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Inno Setup を用意する
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: 版とタグを照らし合わせ、案内文を決める
+        id: meta
+        run: |
+          $v = [regex]::Match((Get-Content apps/studio/vbstudio/__init__.py -Raw), '__version__ = "([^"]+)"').Groups[1].Value
+          if (-not $v) { throw "__version__ が読めません" }
+          $notes = ""
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            if ($env:GITHUB_REF_NAME -ne "v$v") { throw "タグ $env:GITHUB_REF_NAME と __version__ $v が合いません" }
+            git fetch --force origin "refs/tags/${env:GITHUB_REF_NAME}:refs/tags/${env:GITHUB_REF_NAME}"
+            $notes = (git for-each-ref "refs/tags/$env:GITHUB_REF_NAME" --format='%(contents:subject)').Trim()
+          }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          [IO.File]::WriteAllText("$env:RUNNER_TEMP\notes.txt", $notes, [Text.UTF8Encoding]::new($false))
+
+      - name: ビルド（テスト・PyInstaller・インストーラー・latest.json）
+        working-directory: apps/studio
+        run: |
+          $notes = Get-Content "$env:RUNNER_TEMP\notes.txt" -Raw -Encoding UTF8
+          ./packaging/build.ps1 -Notes "$notes"
+
+      - name: 成果物を残す
+        uses: actions/upload-artifact@v4
+        with:
+          name: VBStudio-${{ steps.meta.outputs.version }}
+          path: |
+            apps/studio/dist/VBStudio-Setup-*.exe
+            apps/studio/dist/latest.json
+          retention-days: 14
+          compression-level: 0
+
+      - name: リリースを作る
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        working-directory: apps/studio
+        run: |
+          $sha = (Get-Content dist/latest.json -Raw | ConvertFrom-Json).sha256
+          $notes = Get-Content "$env:RUNNER_TEMP\notes.txt" -Raw -Encoding UTF8
+          $body = @"
+          $notes
+
+          ## 入れ方
+          1. ``VBStudio-Setup-$env:VERSION.exe`` をダウンロードして開きます。
+          2. 「Windows によって PC が保護されました」と出たら、「詳細情報」→「実行」を押します（コード署名をしていないため）。
+          3. 入れたあとは、アプリが起動時に新しい版を確かめて知らせます。
+
+          SHA-256（VBStudio-Setup-$env:VERSION.exe）: ``$sha``
+          "@
+          [IO.File]::WriteAllText("$env:RUNNER_TEMP\body.md", $body, [Text.UTF8Encoding]::new($false))
+          gh release create "v$env:VERSION" "dist/VBStudio-Setup-$env:VERSION.exe" dist/latest.json `
+            --verify-tag --latest --title "VB Studio $env:VERSION" --notes-file "$env:RUNNER_TEMP\body.md"

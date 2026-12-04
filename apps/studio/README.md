@@ -82,15 +82,16 @@ ffmpeg / ffprobe は `packaging/fetch_ffmpeg.ps1` が LGPL ビルドを固定 UR
 更新を選ぶとインストーラーを落として SHA-256 を照らし合わせ、解析を区切ってアプリを閉じ、
 インストーラー（`/UPDATE=1`）がアプリの終わりを待って入れ替え、開き直す。中断した解析は次の起動で続く。
 
-リリースの手順:
-1. `vbstudio/__init__.py` の `__version__` を上げる。
-2. `packaginguild.ps1 -Notes "変更の一言"` で `dist\VBStudio-Setup-<版>.exe` と `dist\latest.json` を作る。
-3. タグを付けて GitHub Releases に両方を上げる（`latest.json` の url は `-ReleaseBaseUrl` で決まる。既定は本リポジトリの Releases、ADR 0193）。
+リリースの手順（GitHub Actions の `release` が自動で行う）:
+1. `vbstudio/__init__.py` の `__version__` を上げてコミットし、main に push する。
+2. 版と同じ注釈付きタグを push する。1 行目が更新の案内（latest.json の notes）になる。
    ```powershell
-   git tag -a v<版> -m "VB Studio <版>"; git push origin v<版>
-   gh release create v<版> apps\studio\dist\VBStudio-Setup-<版>.exe apps\studio\dist\latest.json --verify-tag --latest --title "VB Studio <版>" --notes "..."
+   git tag -a v<版> -m "変更の一言"; git push origin v<版>
    ```
-   `latest.json` は必ず最新のリリースに付ける（アプリは `releases/latest/download/latest.json` を読む）。
+3. Actions がテスト → PyInstaller → インストーラー → `latest.json` を作り、`v<版>` のリリース（latest）に載せる。
+   タグと `__version__` が違えば止まる。Actions の画面から手で `release` を実行すると、ビルドだけして成果物を残す（試し用）。
+
+手元でビルドだけするときは `packaginguild.ps1`。ffmpeg は本リポジトリのリリース `deps-ffmpeg-n8.1.4`（写し）から取る。
 
 `VBSTUDIO_UPDATE_URL` で確認先を差し替えられる（開発中はこれを付けたときだけ起動時に確かめる）。
 

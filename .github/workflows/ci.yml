@@ -1,0 +1,32 @@
+# VB Studio のテスト。main への push と PR で、配布版と同じ固定版の依存を入れて走らせる。
+name: ci
+
+on:
+  push:
+    branches: [main]
+    paths: ["apps/studio/**", ".github/workflows/ci.yml"]
+  pull_request:
+    paths: ["apps/studio/**", ".github/workflows/ci.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: apps/studio
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: pip
+          cache-dependency-path: apps/studio/packaging/requirements-lock.txt
+      - run: python -m pip install -q -r packaging/requirements-lock.txt
+      - run: python -m pytest -q tests
