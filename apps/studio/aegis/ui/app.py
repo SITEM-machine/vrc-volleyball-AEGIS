@@ -191,14 +191,21 @@ class HomePage(QWidget):
         head.addStretch()
         head.addWidget(label(f"v{__version__}", "sub"))
         head.addWidget(button("更新を確認", "ghost", lambda: win.check_update(manual=True)))
-        # 録画は OBS で撮る（ADR 0197）。入っていなければ「インストール」だけを出す。
-        self.obs_install = button("OBS をインストール", "ghost", self._obs_download,
-                                  "OBS Studio の入手ページをブラウザで開きます")
-        self.obs_setup = button("OBS に設定を入れる", "ghost", self._obs_setup,
-                                "試合を撮るためのプロファイルとシーンを OBS に入れます")
-        self.obs_open = button("OBS を開く", "ghost", self._obs_open)
-        for b in (self.obs_install, self.obs_setup, self.obs_open):
-            head.addWidget(b)
+        # 録画は OBS で撮る（ADR 0197）。OBS の操作は 1 つのプルダウンにまとめ、
+        # 入っていなければ「インストール」だけを出す。
+        self.obs_menu = QMenu(self)
+        self.obs_menu.setToolTipsVisible(True)
+        self.obs_install = self.obs_menu.addAction("OBS をインストール", self._obs_download)
+        self.obs_install.setToolTip("OBS Studio の入手ページをブラウザで開きます")
+        self.obs_setup = self.obs_menu.addAction("OBS に設定を入れる", self._obs_setup)
+        self.obs_setup.setToolTip("試合を撮るためのプロファイルとシーンを OBS に入れます")
+        self.obs_open = self.obs_menu.addAction("OBS を開く", self._obs_open)
+        # 開くたびに OBS の有無を見直す（ホームに戻らずに OBS を入れた場合にも追いつく）
+        self.obs_menu.aboutToShow.connect(self.refresh_obs)
+        self.obs_button = button("OBS  ▾", "ghost", tip="OBS の入手・設定・起動")
+        self.obs_button.setMenu(self.obs_menu)
+        self.obs_button.setStyleSheet("QPushButton::menu-indicator { width: 0; image: none; }")
+        head.addWidget(self.obs_button)
         head.addWidget(button("＋  試合を取り込む", "primary", win.show_import))
         root.addLayout(head)
         root.addSpacing(16)
@@ -247,7 +254,7 @@ class HomePage(QWidget):
         QMessageBox.information(
             self, "OBS",
             "ブラウザで OBS Studio の入手ページを開きました。\n"
-            "インストールが終わって AEGIS に戻ると、「OBS に設定を入れる」と「OBS を開く」が出ます。")
+            "インストールが終わると、「OBS」のメニューに「OBS に設定を入れる」と「OBS を開く」が出ます。")
 
     def _obs_setup(self) -> None:
         if obs.is_running():
