@@ -7,6 +7,7 @@ from aegis.analyze import (
     find_serve,
     is_serve_miss,
     label_plays,
+    separate_repeats,
     trail_touches,
 )
 
@@ -189,3 +190,97 @@ def test_touch_goes_to_the_trail_team_even_if_a_rival_stands_closer():
     assert any(p == "red-4" for _k, p in kinds(plays))  # トレイルが無いと近い赤の人にしてしまう
     plays, _o, _w = classify_rally(players, ball, 0, 189, "blue", serve=0, server=4, trail=trail)
     assert kinds(plays)[2] == ("toss", "blue-2")
+
+
+def _repeat_scene(spots):
+    """spots: [(フレーム, u, v)] のフレームにボールがそこにある。人はフレームごとに players で置く。"""
+    n = 120
+    players = np.full((n, 8, 2), np.nan, np.float32)
+    ball = np.full((n, 2), np.nan, np.float32)
+    for f, u, v in spots:
+        ball[f] = court.to_pixel(u, v)
+    return players, ball
+
+
+def _slots(contacts):
+    return [c[1] for c in contacts]
+
+
+def test_ambiguous_second_touch_goes_to_the_overlapping_teammate():
+    # blue-1 が一人でレシーブ → blue-1 と blue-2 の足元円が重なるところでトス。
+    # 近さだけだと blue-1 が続けて触ったことになるので、重なっていた blue-2 にする
+    players, ball = _repeat_scene([(0, 17, 9), (30, -8, 9), (70, -2.05, 5)])
+    players[:, 4] = court.to_pixel(17, 9)
+    players[:50, 0] = court.to_pixel(-8, 9)
+    players[50:, 0] = court.to_pixel(-2, 5)
+    players[:, 1] = court.to_pixel(-2.4, 5)
+    hints = [{"fixed": True}, {"team": None, "reach": 95.0}, {"team": None, "reach": 95.0}]
+    cs = [(0, 4, *ball[0]), (30, 0, *ball[30]), (70, 0, *ball[70])]
+    assert _slots(separate_repeats(players, ball, cs, hints)) == [4, 0, 1]
+
+
+def test_ambiguous_first_touch_is_fixed_when_the_second_is_certain():
+    # 重なって見えたのはレシーブのほう。トスは blue-1 が一人で触っている
+    players, ball = _repeat_scene([(0, 17, 9), (30, -8.05, 9), (70, -2, 5)])
+    players[:, 4] = court.to_pixel(17, 9)
+    players[:50, 0] = court.to_pixel(-8, 9)
+    players[50:, 0] = court.to_pixel(-2, 5)
+    players[:, 1] = court.to_pixel(-8.4, 9)
+    hints = [{"fixed": True}, {"team": None, "reach": 95.0}, {"team": None, "reach": 95.0}]
+    cs = [(0, 4, *ball[0]), (30, 0, *ball[30]), (70, 0, *ball[70])]
+    assert _slots(separate_repeats(players, ball, cs, hints)) == [4, 1, 0]
+
+
+def test_repeat_stays_when_no_one_else_is_near():
+    players, ball = _repeat_scene([(0, 17, 9), (30, -8, 9), (70, -2, 5)])
+    players[:, 4] = court.to_pixel(17, 9)
+    players[:50, 0] = court.to_pixel(-8, 9)
+    players[50:, 0] = court.to_pixel(-2, 5)
+    players[:, 1] = court.to_pixel(-12, 15)  # 遠い
+    hints = [{"fixed": True}, {"team": None, "reach": 95.0}, {"team": None, "reach": 95.0}]
+    cs = [(0, 4, *ball[0]), (30, 0, *ball[30]), (70, 0, *ball[70])]
+    assert _slots(separate_repeats(players, ball, cs, hints)) == [4, 0, 0]
+
+
+def test_known_team_limits_the_replacement():
+    # 付け替え先は、触れたと分かっているチームの人だけ
+    players, ball = _repeat_scene([(0, 17, 9), (30, -8, 9), (70, -2.05, 5)])
+    players[:, 4] = court.to_pixel(17, 9)
+    players[:50, 0] = court.to_pixel(-8, 9)
+    players[50:, 0] = court.to_pixel(-2, 5)
+    players[:, 5] = court.to_pixel(-2.4, 5)  # 近いのは赤の人だけ
+    hints = [{"fixed": True}, {"team": "blue", "reach": 95.0}, {"team": "blue", "reach": 95.0}]
+    cs = [(0, 4, *ball[0]), (30, 0, *ball[30]), (70, 0, *ball[70])]
+    assert _slots(separate_repeats(players, ball, cs, hints)) == [4, 0, 0]
+
+
+def test_blocker_may_touch_again_after_the_block():
+    # 赤のスパイク → 青のブロック（ネット際の blue-1）→ blue-1 がもう一度触る。これは直さない
+    players, ball = _repeat_scene([(0, 2, 9), (8, -1, 9), (50, -2, 9.2)])
+    players[:, 4] = court.to_pixel(2, 9)
+    players[:, 0] = court.to_pixel(-1, 9)
+    players[40:, 0] = court.to_pixel(-2, 9)
+    players[:, 1] = court.to_pixel(-2.3, 9.2)
+    hints = [{"team": None, "reach": 95.0}] * 3
+    cs = [(0, 4, *ball[0]), (8, 0, *ball[8]), (50, 0, *ball[50])]
+    assert _slots(separate_repeats(players, ball, cs, hints)) == [4, 0, 0]
+
+
+def test_classify_rally_does_not_give_two_touches_in_a_row_to_one_player():
+    # 赤のサーブ → blue-1 のレシーブ → blue-1 と blue-2 が重なるところでトス → blue-3 のスパイク
+    keys = [(0, 17, 9), (40, -8, 9), (70, -2.05, 5), (100, -1, 12), (130, 10, 10)]
+    n = 140
+    ball = np.full((n, 2), np.nan, np.float32)
+    for (fa, ua, va), (fb, ub, vb) in zip(keys, keys[1:]):
+        a, b = np.array(court.to_pixel(ua, va)), np.array(court.to_pixel(ub, vb))
+        for f in range(fa, fb + 1):
+            ball[f] = a + (b - a) * (f - fa) / (fb - fa)
+    players = np.full((n, 8, 2), np.nan, np.float32)
+    players[:, 4] = court.to_pixel(17, 9)
+    players[:55, 0] = court.to_pixel(-8, 9)
+    players[55:, 0] = court.to_pixel(-2, 5)
+    players[:, 1] = court.to_pixel(-2.4, 5)
+    players[:, 2] = court.to_pixel(-1, 12)
+    players[:, 6] = court.to_pixel(10, 10)
+    plays, _o, _w = classify_rally(players, ball, 0, n - 1, "blue", serve=0, server=4)
+    assert kinds(plays)[:4] == [("serve", "red-1"), ("receive", "blue-1"), ("toss", "blue-2"), ("attack", "blue-3")]
