@@ -13,6 +13,8 @@ NUMS = tuple(int(x) for x in re.findall(r"\d+", VERSION)[:3]) + (0,)
 FFMPEG = Path(SPECPATH) / "ffmpeg"
 
 datas = [(str(STUDIO / "aegis" / "slot_templates.json"), "aegis")]
+# ウィンドウとタスクバーのアイコン（docs/logo/build_logo.py で作る）
+datas += [(str(p), "aegis/assets") for p in sorted((STUDIO / "aegis" / "assets").glob("icon_*.png"))]
 binaries = []
 if (FFMPEG / "ffmpeg.exe").is_file():
     # shared 版: exe と同じフォルダの DLL（avcodec など）を使うので、まとめて ffmpeg/ に置く。
@@ -66,5 +68,6 @@ exe = EXE(
     console=False,
     upx=False,
     version=version_info,
+    icon=str(Path(SPECPATH) / "aegis.ico"),
 )
 coll = COLLECT(exe, a.binaries, a.datas, name="AEGIS", upx=False)

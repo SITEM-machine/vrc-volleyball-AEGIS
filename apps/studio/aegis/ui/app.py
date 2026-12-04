@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit, QMainWindow,
     QMenu, QMessageBox, QProgressBar, QProgressDialog, QScrollArea, QSlider, QStackedWidget, QVBoxLayout, QWidget,
@@ -737,6 +737,14 @@ class _CrashNotifier(QObject):
         self.message.connect(lambda text: QMessageBox.critical(None, "AEGIS", text))
 
 
+def _app_icon() -> QIcon:
+    """ウィンドウとタスクバーのアイコン。サイズごとに描き分けた PNG を束ねる（docs/logo/build_logo.py）。"""
+    icon = QIcon()
+    for p in sorted((Path(__file__).resolve().parent.parent / "assets").glob("icon_*.png")):
+        icon.addFile(str(p))
+    return icon
+
+
 def main() -> None:
     migrated = migrate_legacy_home()  # 旧名 VB Studio のデータを引き継ぐ（ログを開く前に移す）
     setup_logging()
@@ -746,6 +754,7 @@ def main() -> None:
     app = QApplication(sys.argv)
     app.setApplicationName("AEGIS")
     app.setApplicationVersion(__version__)
+    app.setWindowIcon(_app_icon())
     notifier = _CrashNotifier()
     install_excepthook(notifier.message.emit)
     theme.apply(app)

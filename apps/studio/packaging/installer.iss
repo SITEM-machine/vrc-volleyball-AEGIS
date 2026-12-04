@@ -20,6 +20,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\AEGIS.exe
+SetupIconFile=aegis.ico
 UninstallDisplayName=AEGIS
 OutputDir=..\dist
 OutputBaseFilename=AEGIS-Setup-{#AppVersion}
