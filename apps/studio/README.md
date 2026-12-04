@@ -75,6 +75,20 @@ ffmpeg / ffprobe は `packaging/fetch_ffmpeg.ps1` が LGPL ビルドを固定 UR
 アンインストールは試合フォルダを「すべて消す / すべて残す（既定）」から一度だけ選ぶ。設定とログはいつも消す。
 サイレント（`/VERYSILENT`）では残す。`/DELETEMATCHES=1` を付けたときだけ聞かずに消す。
 
+## 自動更新
+
+アプリは起動 3 秒後に裏で `latest.json`（`vbstudio/update.py` の `MANIFEST_URL`）を読み、新しい版があれば知らせる。
+ホームの「更新を確認」でも確かめられる。ネットが無ければ起動時は黙って飛ばす。
+更新を選ぶとインストーラーを落として SHA-256 を照らし合わせ、解析を区切ってアプリを閉じ、
+インストーラー（`/UPDATE=1`）がアプリの終わりを待って入れ替え、開き直す。中断した解析は次の起動で続く。
+
+リリースの手順:
+1. `vbstudio/__init__.py` の `__version__` を上げる。
+2. `packaginguild.ps1 -Notes "変更の一言"` で `dist\VBStudio-Setup-<版>.exe` と `dist\latest.json` を作る。
+3. 配布場所の `v<版>` リリースに両方を上げる（`latest.json` の url は `-ReleaseBaseUrl` で決まる）。
+
+`VBSTUDIO_UPDATE_URL` で確認先を差し替えられる（開発中はこれを付けたときだけ起動時に確かめる）。
+
 ## テスト
 
 ```powershell

@@ -1,7 +1,10 @@
 ﻿# 配布版 VB Studio をビルドする。結果は apps/studio/dist/VBStudio/VBStudio.exe。
 # 依存は専用の仮想環境（apps/studio/.venv-build）に入れ、開発環境の余計なパッケージを混ぜない。
 param(
-    [switch]$Clean  # 仮想環境と前回のビルドを消してから作る
+    [switch]$Clean,  # 仮想環境と前回のビルドを消してから作る
+    # インストーラーを置く場所（latest.json の url の親）。{version} は版に置き換わる
+    [string]$ReleaseBaseUrl = "https://github.com/SITEM-machine/vbstudio-releases/releases/download/v{version}",
+    [string]$Notes = ""  # 更新の案内に出す一言
 )
 $ErrorActionPreference = "Stop"
 $env:PYTHONUTF8 = "1"  # 日本語を含む requirements や spec を cp932 で読まないように
@@ -54,6 +57,19 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "インストーラーを作れませんでした" }
     $setup = Join-Path $studio "dist\VBStudio-Setup-$version.exe"
     Write-Host ("インストーラー: {0}（{1:N0} MB）" -f $setup, ((Get-Item $setup).Length / 1MB))
+
+    # 自動更新が読む latest.json（vbstudio/update.py）。インストーラーと一緒に配布場所へ置く
+    $base = $ReleaseBaseUrl.Replace("{version}", $version).TrimEnd("/")
+    $manifest = [ordered]@{
+        version = $version
+        url     = "$base/VBStudio-Setup-$version.exe"
+        sha256  = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+        size    = (Get-Item $setup).Length
+        notes   = $Notes
+    }
+    $json = Join-Path $studio "dist\latest.json"
+    [IO.File]::WriteAllText($json, ($manifest | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
+    Write-Host "更新の情報: $json"
 }
 finally {
     Pop-Location

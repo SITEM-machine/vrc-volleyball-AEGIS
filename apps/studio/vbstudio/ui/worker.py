@@ -23,6 +23,7 @@ class AnalysisQueue(QObject):
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
+        self._closing = False
 
     @property
     def current(self) -> Match | None:
@@ -52,7 +53,24 @@ class AnalysisQueue(QObject):
             if self._current and self._current.folder == m.folder:
                 self._stop.set()
 
+    def shutdown(self, timeout: float = 120.0) -> bool:
+        """アプリを閉じる前に解析を止め、検出の子プロセスまで終わるのを待つ（更新で入れ替えるため）。
+
+        人が止めたのではないので状態は書き換えず、次に起動したとき続きから進む（ADR 0097）。
+        """
+        with self._lock:
+            self._closing = True
+            self._queue.clear()
+            self._stop.set()
+        t = self._thread
+        if t and t.is_alive():
+            t.join(timeout)
+            return not t.is_alive()
+        return True
+
     def _kick(self) -> None:
+        if self._closing:
+            return
         if self._thread and self._thread.is_alive():
             return
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -70,7 +88,10 @@ class AnalysisQueue(QObject):
             try:
                 self._process(m)
             except InterruptedError:
-                m.set_analysis("stopped", message="止めました（再開すると続きから進みます）")
+                if self._closing:  # アプリを閉じるための中断。状態はそのままにして次の起動で続ける
+                    log.info("アプリを閉じるため解析を中断: %s", m.folder)
+                else:
+                    m.set_analysis("stopped", message="止めました（再開すると続きから進みます）")
             except Exception as e:  # noqa: BLE001
                 m.set_analysis("error", message=f"{type(e).__name__}: {e}")
                 log.exception("解析に失敗: %s", m.folder)

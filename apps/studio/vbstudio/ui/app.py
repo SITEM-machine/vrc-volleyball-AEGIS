@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
+from .. import update
 from ..analyze import score_after
 from ..applog import install_excepthook, setup_logging
 from ..detect import probe
@@ -186,6 +187,8 @@ class HomePage(QWidget):
         col.addWidget(label("録画を取り込むと、ラリー・得点・選手の動きを自動でまとめます。", "sub"))
         head.addLayout(col)
         head.addStretch()
+        head.addWidget(label(f"v{__version__}", "sub"))
+        head.addWidget(button("更新を確認", "ghost", lambda: win.check_update(manual=True)))
         head.addWidget(button("＋  試合を取り込む", "primary", win.show_import))
         root.addLayout(head)
         root.addSpacing(16)
@@ -540,6 +543,47 @@ class ImportPage(QWidget):
         self.win.show_home()
 
 
+# ====================================================================== 更新
+
+class _UpdateCheckThread(QThread):
+    found = Signal(object)  # update.Release
+    latest = Signal()
+    failed = Signal(str)
+
+    def run(self):
+        try:
+            r = update.check()
+        except update.UpdateError as e:
+            self.failed.emit(str(e))
+            return
+        if r is None:
+            self.latest.emit()
+        else:
+            self.found.emit(r)
+
+
+class _UpdateDownloadThread(QThread):
+    progressed = Signal(int)
+    failed = Signal(str)
+
+    def __init__(self, release):
+        super().__init__()
+        self.release = release
+        self.cancelled = False
+        self.path: Path | None = None
+
+    def run(self):
+        def progress(x: float):
+            self.progressed.emit(int(x * 1000))
+            return not self.cancelled
+        try:
+            self.path = update.download(self.release, progress)
+        except InterruptedError:
+            pass
+        except update.UpdateError as e:
+            self.failed.emit(str(e))
+
+
 # ====================================================================== 本体
 
 class MainWindow(QMainWindow):
@@ -564,6 +608,9 @@ class MainWindow(QMainWindow):
         self._timer.timeout.connect(self._flush)
         self._timer.start()
         self.show_home()
+        self._update_thread: QThread | None = None
+        if update.auto_check_enabled():  # 起動を止めないよう、画面が出てから裏で確かめる（ADR 0045）
+            QTimer.singleShot(3000, lambda: self.check_update(manual=False))
         # 前回終了時に走っていた・待っていた解析は自動で続ける（人が止めたものは除く）
         for m in sorted(list_matches(), key=lambda m: m.created):
             if m.analysis.status in ("pending", "detecting", "analyzing"):
@@ -599,6 +646,64 @@ class MainWindow(QMainWindow):
             return
         self.review_page.load(m)
         self.stack.setCurrentWidget(self.review_page)
+
+    # ------------------------------------------------------------------ 更新
+    def check_update(self, manual: bool) -> None:
+        if self._update_thread is not None:
+            return
+        th = _UpdateCheckThread()
+        th.found.connect(self._offer_update)
+        if manual:
+            th.latest.connect(lambda: QMessageBox.information(self, "更新", f"最新の版です（{__version__}）。"))
+            th.failed.connect(lambda msg: QMessageBox.warning(self, "更新", msg))
+        else:  # 起動時の確認で失敗しても知らせない（オフラインでもそのまま使える）
+            th.failed.connect(lambda msg: logging.getLogger(__name__).info("起動時の更新確認: %s", msg))
+        th.finished.connect(lambda: setattr(self, "_update_thread", None))
+        self._update_thread = th
+        th.start()
+
+    def _offer_update(self, r) -> None:
+        notes = f"\n\n{r.notes}" if r.notes else ""
+        busy = "\n解析中の試合は、次に起動したとき続きから進みます。" if self.queue.current else ""
+        if QMessageBox.question(
+            self, "更新",
+            f"新しい版 {r.version} があります（今は {__version__}）。{notes}\n\n"
+            f"今すぐ更新しますか？ 更新のあいだ VB Studio は閉じ、終わると開き直します。{busy}",
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        th = _UpdateDownloadThread(r)
+        dlg = QProgressDialog(f"版 {r.version} を落としています…", "取りやめる", 0, 1000, self)
+        dlg.setWindowTitle("更新")
+        dlg.setWindowModality(Qt.WindowModality.WindowModal)
+        dlg.setMinimumDuration(0)
+        dlg.setAutoClose(False)
+        dlg.setAutoReset(False)
+        dlg.canceled.connect(lambda: setattr(th, "cancelled", True))
+        th.progressed.connect(dlg.setValue)
+        th.failed.connect(lambda msg: QMessageBox.warning(self, "更新", msg))
+        th.finished.connect(lambda: self._install_update(th, dlg))
+        self._download_thread = th  # 終わるまで参照を持つ
+        th.start()
+
+    def _install_update(self, th: "_UpdateDownloadThread", dlg: QProgressDialog) -> None:
+        self._download_thread = None
+        if th.path is None:
+            dlg.close()
+            return
+        dlg.setLabelText("解析を区切っています…")
+        dlg.setCancelButton(None)
+        QApplication.processEvents()
+        if not self.queue.shutdown():
+            logging.getLogger(__name__).warning("解析の終わりを待ちきれないまま更新に進みます")
+        try:
+            update.launch_installer(th.path)
+        except OSError as e:
+            dlg.close()
+            QMessageBox.warning(self, "更新", f"インストーラーを起動できませんでした。\n{e}\n\n場所: {th.path}")
+            return
+        dlg.close()
+        self.close()
+        QApplication.quit()
 
     def closeEvent(self, e):
         self.review_page.close_reader()

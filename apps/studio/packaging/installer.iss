@@ -19,8 +19,6 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-; 起動中の VB Studio（vbstudio/ui/app.py の APP_MUTEX）があれば閉じるよう求める
-AppMutex=VBStudioAppMutex
 UninstallDisplayIcon={app}\VBStudio.exe
 UninstallDisplayName=VB Studio
 OutputDir=..\dist
@@ -49,10 +47,60 @@ Name: "{autodesktop}\VB Studio"; Filename: "{app}\VBStudio.exe"; Tasks: desktopi
 
 [Run]
 Filename: "{app}\VBStudio.exe"; Description: "VB Studio を起動する"; Flags: nowait postinstall skipifsilent
+; アプリからの自動更新（/UPDATE=1）では、終わったら黙って開き直す
+Filename: "{app}\VBStudio.exe"; Flags: nowait; Check: IsUpdate
 
 [Code]
+const
+  { 起動中の VB Studio が持つ名前付きミューテックス（vbstudio/ui/app.py の APP_MUTEX） }
+  AppMutexName = 'VBStudioAppMutex';
+
 var
   DeleteMatches: Boolean;
+
+function IsUpdate(): Boolean;
+begin
+  Result := ExpandConstant('{param:UPDATE|0}') = '1';
+end;
+
+{ VB Studio が閉じるまで待つ。Wait 秒たっても閉じなければ、人に閉じてもらう（サイレントなら諦める） }
+function WaitAppClosed(WaitSeconds: Integer; Silent: Boolean): Boolean;
+var
+  i: Integer;
+begin
+  for i := 1 to WaitSeconds * 2 do
+  begin
+    if not CheckForMutexes(AppMutexName) then
+    begin
+      Result := True;
+      Exit;
+    end;
+    Sleep(500);
+  end;
+  while CheckForMutexes(AppMutexName) do
+  begin
+    if Silent then
+    begin
+      Result := False;
+      Exit;
+    end;
+    if MsgBox('VB Studio が起動しています。閉じてから「再試行」を押してください。', mbError, MB_RETRYCANCEL) = IDCANCEL then
+    begin
+      Result := False;
+      Exit;
+    end;
+  end;
+  Result := True;
+end;
+
+function InitializeSetup(): Boolean;
+begin
+  { 自動更新ではアプリが閉じかけているので少し待つ。手で入れるときは待たずに聞く }
+  if IsUpdate() then
+    Result := WaitAppClosed(150, WizardSilent())
+  else
+    Result := WaitAppClosed(0, WizardSilent());
+end;
 
 function DataDir(): String;
 begin
@@ -85,7 +133,9 @@ var
   i: Integer;
   S: String;
 begin
-  Result := True;
+  Result := WaitAppClosed(0, UninstallSilent());
+  if not Result then
+    Exit;
   { 黙って消すことはしない。サイレント時は残す。/DELETEMATCHES=1 を付けたときだけ聞かずに消す }
   DeleteMatches := ExpandConstant('{param:DELETEMATCHES|0}') = '1';
   L := TStringList.Create;
