@@ -21,6 +21,7 @@ from ..detect import probe
 from ..paths import migrate_legacy_home
 from ..project import CopyCancelled, Match, list_matches
 from . import theme
+from .instance import ActivationServer, acquire_app_mutex, ask_running_to_activate, bring_to_front, release_app_mutex
 from .components import Card, RangeSlider, Thumbnailer, button, label, match_thumbnail
 from .review import ReviewPage
 from .video import VideoReader
@@ -712,21 +713,6 @@ class MainWindow(QMainWindow):
         super().closeEvent(e)
 
 
-APP_MUTEX = "AEGISAppMutex"  # インストーラー（packaging/installer.iss の AppMutex）と同じ名前
-
-
-def _hold_app_mutex():
-    """起動中であることをインストーラー・アンインストーラーに知らせる名前付きミューテックス。
-
-    閉じるまで持ち続ける（プロセスが終われば Windows が離す）。
-    """
-    if sys.platform != "win32":
-        return None
-    import ctypes
-
-    return ctypes.windll.kernel32.CreateMutexW(None, False, APP_MUTEX)
-
-
 class _CrashNotifier(QObject):
     """どのスレッドで起きた例外も、画面のスレッドでダイアログに出す。"""
 
@@ -746,11 +732,19 @@ def _app_icon() -> QIcon:
 
 
 def main() -> None:
+    # 二重起動を止める判定は、データの移行やログより前に置く（2 つ目のプロセスに何も触らせない）。
+    mutex, already_running = acquire_app_mutex()  # noqa: F841 閉じるまで参照を持つ
+    if already_running:
+        from PySide6.QtCore import QCoreApplication
+
+        QCoreApplication(sys.argv)
+        ask_running_to_activate()
+        release_app_mutex(mutex)
+        sys.exit(0)
     migrated = migrate_legacy_home()  # 旧名 VB Studio のデータを引き継ぐ（ログを開く前に移す）
     setup_logging()
     if migrated is not None:
         logging.getLogger(__name__).info("旧名 VB Studio のデータを %s に移しました", migrated)
-    mutex = _hold_app_mutex()  # noqa: F841 閉じるまで参照を持つ
     app = QApplication(sys.argv)
     app.setApplicationName("AEGIS")
     app.setApplicationVersion(__version__)
@@ -759,6 +753,8 @@ def main() -> None:
     install_excepthook(notifier.message.emit)
     theme.apply(app)
     w = MainWindow()
+    activation = ActivationServer(parent=app)
+    activation.activate.connect(lambda: bring_to_front(w))
     # 起動の演出は本体の上に重ねて流し、最後にマークの中心から開いて試合一覧を見せる。
     # 画面に出してから時計を動かすので、最初の描画の重さで演出が途中で止まらない。
     from .splash import BootOverlay
