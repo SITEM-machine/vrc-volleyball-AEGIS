@@ -57,7 +57,7 @@ Filename: "{app}\AEGIS.exe"; Flags: nowait; Check: IsUpdate
 
 [Code]
 const
-  { 起動中の AEGIS が持つ名前付きミューテックス（aegis/ui/app.py の APP_MUTEX）。
+  { 起動中の AEGIS が持つ名前付きミューテックス（aegis/ui/instance.py の APP_MUTEX）。
     旧名 VB Studio の版から自動更新するときは旧名のほうを持っているので、両方見る }
   AppMutexName = 'AEGISAppMutex,VBStudioAppMutex';
 
