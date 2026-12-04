@@ -85,7 +85,12 @@ ffmpeg / ffprobe は `packaging/fetch_ffmpeg.ps1` が LGPL ビルドを固定 UR
 リリースの手順:
 1. `vbstudio/__init__.py` の `__version__` を上げる。
 2. `packaginguild.ps1 -Notes "変更の一言"` で `dist\VBStudio-Setup-<版>.exe` と `dist\latest.json` を作る。
-3. 配布場所の `v<版>` リリースに両方を上げる（`latest.json` の url は `-ReleaseBaseUrl` で決まる）。
+3. タグを付けて GitHub Releases に両方を上げる（`latest.json` の url は `-ReleaseBaseUrl` で決まる。既定は本リポジトリの Releases、ADR 0193）。
+   ```powershell
+   git tag -a v<版> -m "VB Studio <版>"; git push origin v<版>
+   gh release create v<版> apps\studio\dist\VBStudio-Setup-<版>.exe apps\studio\dist\latest.json --verify-tag --latest --title "VB Studio <版>" --notes "..."
+   ```
+   `latest.json` は必ず最新のリリースに付ける（アプリは `releases/latest/download/latest.json` を読む）。
 
 `VBSTUDIO_UPDATE_URL` で確認先を差し替えられる（開発中はこれを付けたときだけ起動時に確かめる）。
 
