@@ -26,7 +26,7 @@ from . import __version__
 log = logging.getLogger(__name__)
 
 # 配布場所の latest.json。VBSTUDIO_UPDATE_URL で差し替えられる（検証用）
-MANIFEST_URL = "https://github.com/SITEM-machine/vbstudio-releases/releases/latest/download/latest.json"
+MANIFEST_URL = "https://github.com/SITEM-machine/vrc-volleyball-AEGIS/releases/latest/download/latest.json"
 TIMEOUT = 8  # 秒。ネットが無いときに長く待たせない
 CHUNK = 1024 * 1024
 

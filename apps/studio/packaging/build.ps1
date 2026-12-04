@@ -3,7 +3,7 @@
 param(
     [switch]$Clean,  # 仮想環境と前回のビルドを消してから作る
     # インストーラーを置く場所（latest.json の url の親）。{version} は版に置き換わる
-    [string]$ReleaseBaseUrl = "https://github.com/SITEM-machine/vbstudio-releases/releases/download/v{version}",
+    [string]$ReleaseBaseUrl = "https://github.com/SITEM-machine/vrc-volleyball-AEGIS/releases/download/v{version}",
     [string]$Notes = ""  # 更新の案内に出す一言
 )
 $ErrorActionPreference = "Stop"
