@@ -15,6 +15,10 @@ FFMPEG = Path(SPECPATH) / "ffmpeg"
 datas = [(str(STUDIO / "aegis" / "slot_templates.json"), "aegis")]
 # ウィンドウとタスクバーのアイコン（docs/logo/build_logo.py で作る）
 datas += [(str(p), "aegis/assets") for p in sorted((STUDIO / "aegis" / "assets").glob("icon_*.png"))]
+# OBS に入れる録画の設定（リポジトリ直下の obs/、ADR 0197）
+OBS = STUDIO.parent.parent / "obs"
+datas += [(str(p), str(Path("obs") / p.parent.relative_to(OBS))) for p in sorted(OBS.rglob("*"))
+          if p.is_file() and p.suffix in (".ini", ".json")]
 binaries = []
 if (FFMPEG / "ffmpeg.exe").is_file():
     # shared 版: exe と同じフォルダの DLL（avcodec など）を使うので、まとめて ffmpeg/ に置く。

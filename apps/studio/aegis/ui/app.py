@@ -6,15 +6,15 @@ import shutil
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit, QMainWindow,
     QMenu, QMessageBox, QProgressBar, QProgressDialog, QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from .. import __version__
-from .. import update
+from .. import obs, update
 from ..analyze import score_after
 from ..applog import install_excepthook, setup_logging
 from ..detect import probe
@@ -191,6 +191,14 @@ class HomePage(QWidget):
         head.addStretch()
         head.addWidget(label(f"v{__version__}", "sub"))
         head.addWidget(button("更新を確認", "ghost", lambda: win.check_update(manual=True)))
+        # 録画は OBS で撮る（ADR 0197）。入っていなければ「インストール」だけを出す。
+        self.obs_install = button("OBS をインストール", "ghost", self._obs_download,
+                                  "OBS Studio の入手ページをブラウザで開きます")
+        self.obs_setup = button("OBS に設定を入れる", "ghost", self._obs_setup,
+                                "試合を撮るためのプロファイルとシーンを OBS に入れます")
+        self.obs_open = button("OBS を開く", "ghost", self._obs_open)
+        for b in (self.obs_install, self.obs_setup, self.obs_open):
+            head.addWidget(b)
         head.addWidget(button("＋  試合を取り込む", "primary", win.show_import))
         root.addLayout(head)
         root.addSpacing(16)
@@ -224,7 +232,69 @@ class HomePage(QWidget):
         root.addWidget(self.empty)
         root.addStretch()
 
+    # ------------------------------------------------------------------ OBS
+    def refresh_obs(self) -> None:
+        exe = obs.find_obs()
+        installed = obs.is_installed()
+        self.obs_install.setVisible(exe is None)
+        self.obs_setup.setVisible(exe is not None)
+        self.obs_open.setVisible(exe is not None)
+        self.obs_setup.setText("OBS の設定を入れ直す" if installed else "OBS に設定を入れる")
+        self.obs_open.setToolTip("AEGIS 用のプロファイルとシーンで OBS を開きます" if installed else "OBS を開きます")
+
+    def _obs_download(self) -> None:
+        QDesktopServices.openUrl(QUrl(obs.DOWNLOAD_URL))
+        QMessageBox.information(
+            self, "OBS",
+            "ブラウザで OBS Studio の入手ページを開きました。\n"
+            "インストールが終わって AEGIS に戻ると、「OBS に設定を入れる」と「OBS を開く」が出ます。")
+
+    def _obs_setup(self) -> None:
+        if obs.is_running():
+            QMessageBox.information(self, "OBS", "OBS が開いています。\nOBS を閉じてから、もう一度押してください。")
+            return
+        if obs.existing() and QMessageBox.question(
+            self, "OBS",
+            "AEGIS 用の設定はもう OBS に入っています。入れ直しますか？\n"
+            "今の設定は名前に日時を付けて残し、録画の保存先は引き継ぎます。",
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            obs.install()
+        except obs.ObsError as e:
+            QMessageBox.warning(self, "OBS", str(e))
+            return
+        logging.getLogger(__name__).info("OBS に AEGIS の設定を入れました")
+        self.refresh_obs()
+        exe = obs.find_obs()
+        spout = "" if exe and obs.has_spout_plugin(exe) else (
+            "<p><b>Spout2 プラグインが見つかりません。</b> 無いと映像が映りません。"
+            f'<a href="{obs.SPOUT_PLUGIN_URL}">入手ページ</a>から入れてください。</p>')
+        box = QMessageBox(self)
+        box.setWindowTitle("OBS")
+        box.setTextFormat(Qt.TextFormat.RichText)
+        box.setText(
+            f"<p>OBS にプロファイル「{obs.PROFILE}」とシーンコレクション「{obs.COLLECTION}」を入れました。</p>"
+            f"{spout}<p>OBS を開きますか？</p>")
+        box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        if box.exec() == QMessageBox.StandardButton.Yes:
+            self._obs_open()
+
+    def _obs_open(self) -> None:
+        exe = obs.find_obs()
+        if exe is None:
+            self.refresh_obs()
+            return
+        if obs.is_running():
+            QMessageBox.information(self, "OBS", "OBS はもう開いています。")
+            return
+        try:
+            obs.launch(exe)
+        except obs.ObsError as e:
+            QMessageBox.warning(self, "OBS", str(e))
+
     def refresh(self) -> None:
+        self.refresh_obs()
         matches = sorted(list_matches(), key=lambda m: m.created, reverse=True)
         while self.grid.count():
             w = self.grid.takeAt(0).widget()
@@ -706,6 +776,12 @@ class MainWindow(QMainWindow):
         dlg.close()
         self.close()
         QApplication.quit()
+
+    def changeEvent(self, e):
+        # OBS を入れて戻ってきたときに、「インストール」から「開く」へ切り替える
+        if e.type() == QEvent.Type.ActivationChange and self.isActiveWindow() and self.stack.currentWidget() is self.home:
+            self.home.refresh_obs()
+        super().changeEvent(e)
 
     def closeEvent(self, e):
         self.review_page.close_reader()
