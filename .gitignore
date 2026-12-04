@@ -6,3 +6,9 @@ tests/sample_videos/
 # VB Studio
 __pycache__/
 .pytest_cache/
+
+# 配布版のビルド
+apps/studio/.venv-build/
+apps/studio/build/
+apps/studio/dist/
+apps/studio/packaging/ffmpeg/

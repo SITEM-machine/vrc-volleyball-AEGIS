@@ -1,0 +1,35 @@
+# 同梱する ffmpeg / ffprobe（LGPL ビルド、ADR 0191）を packaging/ffmpeg に取ってくる。
+# 取り先は BtbN/FFmpeg-Builds の固定した版。SHA-256 が合わなければ止める。
+# BtbN は古い autobuild を消すので、取れなくなったら新しい autobuild の lgpl（shared でない）zip に
+# URL と SHA-256 を書き換える（gh api repos/BtbN/FFmpeg-Builds/releases の digest で確かめられる）。
+$ErrorActionPreference = "Stop"
+$url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-03-12-48/ffmpeg-n8.1.4-win64-lgpl-8.1.zip"
+$sha256 = "d81f1df9a5a09e246d64e8b92e9f674bb05bde97765f7a2e4c138c0c1f6d003b"
+
+$dest = Join-Path $PSScriptRoot "ffmpeg"
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("vbstudio-ffmpeg-" + [guid]::NewGuid())
+New-Item -ItemType Directory $tmp | Out-Null
+try {
+    $zip = Join-Path $tmp "ffmpeg.zip"
+    Write-Host "ffmpeg（LGPL）を取得しています: $url"
+    Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+    $got = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+    if ($got -ne $sha256) { throw "SHA-256 が合いません（期待 $sha256 / 実際 $got）" }
+    Expand-Archive $zip -DestinationPath $tmp
+    $top = Get-ChildItem $tmp -Directory | Select-Object -First 1
+    $cfg = & (Join-Path $top.FullName "bin\ffmpeg.exe") -hide_banner -buildconf 2>&1 | Out-String
+    if ($cfg -match "--enable-gpl|--enable-nonfree") { throw "GPL / nonfree のビルドなので同梱できません" }
+    if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
+    New-Item -ItemType Directory $dest | Out-Null
+    Copy-Item (Join-Path $top.FullName "bin\ffmpeg.exe"), (Join-Path $top.FullName "bin\ffprobe.exe") $dest
+    Copy-Item (Join-Path $top.FullName "LICENSE.txt") (Join-Path $dest "LICENSE-ffmpeg.txt")
+    Set-Content (Join-Path $dest "SOURCE.txt") -Encoding UTF8 -Value @(
+        "FFmpeg (LGPL build) from $url",
+        "SHA-256: $sha256",
+        "Source code: https://github.com/FFmpeg/FFmpeg (tag n8.1.4) / build scripts: https://github.com/BtbN/FFmpeg-Builds"
+    )
+    Write-Host "できました: $dest"
+}
+finally {
+    Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+}

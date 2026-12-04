@@ -58,6 +58,17 @@ python run_studio.py
 | `tracks.npz` | フレームごとの選手 8 人（blue-1..4, red-1..4）とボールの位置（FHD 見下ろしピクセル） |
 | `rallies.json` | ラリー・プレー・結末（提案と直し） |
 
+## 配布版のビルド
+
+```powershell
+cd apps/studio
+powershell -ExecutionPolicy Bypass -File packaginguild.ps1
+```
+
+`dist\VBStudio\VBStudio.exe`（onedir）ができる。専用の仮想環境 `.venv-build` に
+`packaging/requirements-lock.txt` の版を入れ、テストを通してから PyInstaller（`packaging/vbstudio.spec`）で固める。
+ffmpeg / ffprobe は `packaging/fetch_ffmpeg.ps1` が LGPL ビルドを固定 URL と SHA-256 で取って同梱する（ADR 0191）。
+
 ## テスト
 
 ```powershell
