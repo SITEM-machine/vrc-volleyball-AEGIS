@@ -1,19 +1,21 @@
 """VB Studio — VRC Volleyball の試合を記録・解析するデスクトップアプリ。"""
 from __future__ import annotations
 
+import logging
 import shutil
 import sys
-from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit, QMainWindow,
     QMenu, QMessageBox, QProgressBar, QProgressDialog, QScrollArea, QSlider, QStackedWidget, QVBoxLayout, QWidget,
 )
 
+from .. import __version__
 from ..analyze import score_after
+from ..applog import install_excepthook, setup_logging
 from ..detect import probe
 from ..project import CopyCancelled, Match, list_matches
 from . import theme
@@ -323,6 +325,7 @@ class _CopyThread(QThread):
         except CopyCancelled:
             pass
         except Exception as e:  # noqa: BLE001
+            logging.getLogger(__name__).exception("録画のコピーに失敗: %s", self.args.get("video"))
             self.failed.emit(str(e))
 
 
@@ -590,8 +593,7 @@ class MainWindow(QMainWindow):
 
     def open_match(self, m: Match):
         m = Match.load(m.folder)
-        m.last_opened = datetime.now().isoformat(timespec="seconds")
-        m.save()
+        m.mark_opened()
         if not Path(m.video).exists():
             QMessageBox.warning(self, "試合", f"録画が見つかりません。試合フォルダの中身を消していないか確かめてください。\n{m.video}")
             return
@@ -604,9 +606,23 @@ class MainWindow(QMainWindow):
         super().closeEvent(e)
 
 
+class _CrashNotifier(QObject):
+    """どのスレッドで起きた例外も、画面のスレッドでダイアログに出す。"""
+
+    message = Signal(str)
+
+    def __init__(self):
+        super().__init__()
+        self.message.connect(lambda text: QMessageBox.critical(None, "VB Studio", text))
+
+
 def main() -> None:
+    setup_logging()
     app = QApplication(sys.argv)
     app.setApplicationName("VB Studio")
+    app.setApplicationVersion(__version__)
+    notifier = _CrashNotifier()
+    install_excepthook(notifier.message.emit)
     theme.apply(app)
     w = MainWindow()
     w.show()

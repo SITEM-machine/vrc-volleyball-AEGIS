@@ -16,6 +16,7 @@ from typing import Callable
 import cv2
 import numpy as np
 
+from .paths import bundle_dir
 from .scoreboard import SCOREBOARD_CROP, read_score
 
 OV_W, OV_H = 1920, 1080  # 見下ろしの処理解像度
@@ -34,12 +35,24 @@ _LOGO = (1400, 960, 1920, 1080)
 TEAMS = ("blue", "red")
 
 
+def _tool(name: str, env: str) -> str:
+    """ffmpeg / ffprobe の場所。環境変数 → 配布版の同梱物 → PATH の順に探す。"""
+    if os.environ.get(env):
+        return os.environ[env]
+    bundle = bundle_dir()
+    if bundle is not None:
+        for p in (bundle / "ffmpeg" / f"{name}.exe", bundle / f"{name}.exe"):
+            if p.is_file():
+                return str(p)
+    return name
+
+
 def ffmpeg_exe() -> str:
-    return os.environ.get("VBSTUDIO_FFMPEG", "ffmpeg")
+    return _tool("ffmpeg", "VBSTUDIO_FFMPEG")
 
 
 def ffprobe_exe() -> str:
-    return os.environ.get("VBSTUDIO_FFPROBE", "ffprobe")
+    return _tool("ffprobe", "VBSTUDIO_FFPROBE")
 
 
 @dataclass

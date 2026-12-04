@@ -8,6 +8,8 @@ VRC Volleyball の 2 画面並列録画（左=見下ろし・右=横、3840×108
 
 リポジトリ直下の `run_studio.bat` をダブルクリック（初回は依存ライブラリを入れる）。
 必要なもの: Python 3.10+、ffmpeg / ffprobe（PATH）。
+ffmpeg は環境変数 `VBSTUDIO_FFMPEG` / `VBSTUDIO_FFPROBE` → 配布版の同梱物（`ffmpeg/ffmpeg.exe`）→ PATH の順に探す。
+版は `vbstudio/__init__.py` の `__version__`。
 
 ```powershell
 cd apps/studio
@@ -38,7 +40,15 @@ python run_studio.py
 
 ## 保存場所
 
-`%LOCALAPPDATA%\VBStudio\matches\<試合名>\`
+`%LOCALAPPDATA%\VBStudio\`（`VBSTUDIO_HOME` で差し替え可）
+
+| 場所 | 内容 |
+|---|---|
+| `matches\<試合名>\` | 試合フォルダ（下表）。アンインストールで残すこともできる |
+| `settings.json` | アプリの設定（「最後に開いた」など）。試合フォルダとは分け、アンインストールで消す |
+| `logs\vbstudio.log` | 動作の記録と、拾えなかった例外（2 MB × 4 世代） |
+
+試合フォルダの中身:
 
 | ファイル | 内容 |
 |---|---|

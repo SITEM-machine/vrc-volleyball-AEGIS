@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import shutil
 from dataclasses import asdict, dataclass, field
@@ -17,6 +16,9 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
+
+from . import settings
+from .paths import app_home
 
 TEAMS = ("blue", "red")
 TEAM_LABEL = {"blue": "青", "red": "赤"}
@@ -75,10 +77,7 @@ def copy_video(src: Path, dst: Path, progress=None) -> None:
 
 
 def data_root() -> Path:
-    base = os.environ.get("VBSTUDIO_HOME") or os.path.join(
-        os.environ.get("LOCALAPPDATA", str(Path.home())), "VBStudio"
-    )
-    p = Path(base) / "matches"
+    p = app_home() / "matches"
     p.mkdir(parents=True, exist_ok=True)
     return p
 
@@ -106,7 +105,6 @@ class Match:
     width: int
     height: int
     created: str = field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
-    last_opened: str | None = None
     player_names: dict[str, str] = field(default_factory=lambda: {p: "" for p in PLAYER_IDS})
     analysis: Analysis = field(default_factory=Analysis)
 
@@ -164,6 +162,9 @@ class Match:
         d = json.loads((folder / "match.json").read_text(encoding="utf-8"))
         d.pop("app", None)
         d.pop("version", None)
+        old_opened = d.pop("last_opened", None)  # 以前は試合フォルダに書いていた。設定へ移す
+        if old_opened and settings.last_opened(folder.name) is None:
+            settings.record_opened(folder.name, old_opened)
         d["analysis"] = Analysis(**d.get("analysis", {}))
         names = {p: "" for p in PLAYER_IDS}
         names.update(d.get("player_names", {}))
@@ -205,6 +206,7 @@ class Match:
             if target.exists():
                 raise FileExistsError(f"同じ名前の試合があります: {target.name}")
             self.folder.rename(target)
+            settings.rename_match(self.folder.name, target.name)
             v = Path(self.video)
             if v.parent == self.folder:
                 self.video = str(target / v.name)
@@ -212,8 +214,16 @@ class Match:
         self.name = self.folder.name
         self.save()
 
+    @property
+    def last_opened(self) -> str | None:
+        return settings.last_opened(self.folder.name)
+
+    def mark_opened(self) -> None:
+        settings.record_opened(self.folder.name)
+
     def delete(self) -> None:
         shutil.rmtree(self.folder)
+        settings.forget_match(self.folder.name)
 
     # ---------------------------------------------------------------- 表示名
     def player_label(self, pid: str | None) -> str:

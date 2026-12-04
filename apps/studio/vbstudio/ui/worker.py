@@ -1,14 +1,16 @@
 """解析の待ち行列。1 試合ずつ、別スレッドで検出 → 提案まで進める。"""
 from __future__ import annotations
 
+import logging
 import threading
-import traceback
 
 from PySide6.QtCore import QObject, Signal
 
 from ..analyze import analyze
 from ..detect import run_detection
 from ..project import Match
+
+log = logging.getLogger(__name__)
 
 
 class AnalysisQueue(QObject):
@@ -71,7 +73,7 @@ class AnalysisQueue(QObject):
                 m.set_analysis("stopped", message="止めました（再開すると続きから進みます）")
             except Exception as e:  # noqa: BLE001
                 m.set_analysis("error", message=f"{type(e).__name__}: {e}")
-                traceback.print_exc()
+                log.exception("解析に失敗: %s", m.folder)
             self.changed.emit(str(m.folder))
 
     def _process(self, m: Match) -> None:
