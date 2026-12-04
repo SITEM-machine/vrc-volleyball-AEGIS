@@ -280,6 +280,7 @@ class ReviewPage(QWidget):
         ctl.addWidget(button("‹  前のラリー", "nav", self._prev_rally, "前のラリー（↑）"))
         self.play_btn = button("▶", "round", self._toggle_play, "再生 / 停止（スペース）")
         ctl.addWidget(self.play_btn)
+        ctl.addWidget(button("↺", "round", self._replay, "このラリーをはじめから再生（R）"))
         ctl.addWidget(button("次のラリー  ›", "nav", self._next_rally, "次のラリー（↓）"))
         self.speed_btn = button("1×", "nav", self._cycle_speed, "再生の速さ")
         ctl.addWidget(self.speed_btn)
@@ -360,6 +361,7 @@ class ReviewPage(QWidget):
         QShortcut(QKeySequence(Qt.Key.Key_Up), self, self._prev_rally)
         QShortcut(QKeySequence(Qt.Key.Key_Down), self, self._next_rally)
         QShortcut(QKeySequence(Qt.Key.Key_Return), self, self._toggle_done)
+        QShortcut(QKeySequence(Qt.Key.Key_R), self, self._replay)
 
     # ================================================================ 読み込み
     def load(self, m: Match) -> None:
@@ -448,6 +450,16 @@ class ReviewPage(QWidget):
         self.reader.play(self.m.start_frame + start, self.m.start_frame + until, SPEEDS[self.speed_i])
         self.play_btn.setText("⏸")
 
+    def _replay(self):
+        """開いているラリーを開始フレームから終了フレームまで再生し直す。"""
+        if not self.reader or not self.m:
+            return
+        r = self._rally()
+        if not r or r.get("start") is None:
+            return
+        self.reader.play(self.m.start_frame + r["start"], self.m.start_frame + r["end"], SPEEDS[self.speed_i])
+        self.play_btn.setText("⏸")
+
     def _cycle_speed(self):
         self.speed_i = (self.speed_i + 1) % len(SPEEDS)
         s = SPEEDS[self.speed_i]
@@ -470,7 +482,7 @@ class ReviewPage(QWidget):
         a.setChecked(self.view.show_overlay)
         a.toggled.connect(lambda on: (setattr(self.view, "show_overlay", on), self.view.update()))
         menu.addSeparator()
-        menu.addAction("キー操作: スペース=再生、←→=1コマ、Shift+←→=1秒、↑↓=前後のラリー、Enter=確認OK").setEnabled(False)
+        menu.addAction("キー操作: スペース=再生、R=ラリーをはじめから、←→=1コマ、Shift+←→=1秒、↑↓=前後のラリー、Enter=確認OK").setEnabled(False)
         menu.exec(self.cursor().pos())
 
     def _render(self) -> None:
