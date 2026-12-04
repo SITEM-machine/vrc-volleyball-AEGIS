@@ -1,4 +1,4 @@
-"""画面で使い回す部品: カード、チップの折り返し並び、選択ボタン列、ラリーのタイムライン、サムネイル。"""
+"""画面で使い回す部品: カード、チップの折り返し並び、選択ボタン列、ラリーのタイムライン、範囲付きスライダー、サムネイル。"""
 from __future__ import annotations
 
 import threading
@@ -9,7 +9,8 @@ import numpy as np
 from PySide6.QtCore import QObject, QPoint, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QButtonGroup, QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QSizePolicy, QWidget,
+    QButtonGroup, QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QSizePolicy, QSlider, QStyle,
+    QStyleOptionSlider, QWidget,
 )
 
 from . import theme
@@ -249,6 +250,54 @@ class Timeline(QWidget):
 
     def mouseReleaseEvent(self, _e):
         self._drag = False
+
+
+class RangeSlider(QSlider):
+    """横スライダー。はじまり〜終わりの範囲を溝の上に色で塗る。
+
+    スタイルシートのスライダーはつまみだけを描き直せない（溝ごと塗り直す）ので、
+    溝・範囲・つまみをここで全部描く。つまみの位置と大きさはスタイルから受け取る。
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(Qt.Orientation.Horizontal, parent)
+        self._lo = 0
+        self._hi = 0
+
+    def set_range_marks(self, lo: int, hi: int) -> None:
+        self._lo, self._hi = lo, hi
+        self.update()
+
+    def paintEvent(self, _e):
+        opt = QStyleOptionSlider()
+        self.initStyleOption(opt)
+        style = self.style()
+        groove = style.subControlRect(QStyle.ComplexControl.CC_Slider, opt, QStyle.SubControl.SC_SliderGroove, self)
+        handle = style.subControlRect(QStyle.ComplexControl.CC_Slider, opt, QStyle.SubControl.SC_SliderHandle, self)
+        # つまみの中心が動ける幅に合わせて位置を出す（溝の両端はつまみの半分ずつ余る）
+        left = groove.left() + handle.width() / 2
+        span = max(1.0, groove.width() - handle.width())
+        rng = max(1, self.maximum() - self.minimum())
+
+        def x(v: int) -> float:
+            return left + span * (v - self.minimum()) / rng
+
+        cy = handle.center().y() + 0.5
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(theme.qcolor(theme.LINE))
+        p.drawRoundedRect(QRectF(groove.left(), cy - 3, groove.width(), 6), 3, 3)
+        if self._hi > self._lo:
+            x0, x1 = x(self._lo), max(x(self._hi), x(self._lo) + 2)
+            p.setBrush(theme.qcolor(theme.ACCENT, 120))
+            p.drawRoundedRect(QRectF(x0, cy - 3, x1 - x0, 6), 3, 3)
+            p.setBrush(theme.qcolor(theme.ACCENT_DARK))  # 両端の目印
+            for xx in (x0, x1):
+                p.drawRoundedRect(QRectF(xx - 1.5, cy - 7, 3, 14), 1.5, 1.5)
+        p.setBrush(theme.qcolor(theme.ACCENT))
+        r = min(handle.width(), handle.height()) / 2
+        p.drawEllipse(QRectF(handle.center().x() + 0.5 - r, cy - r, 2 * r, 2 * r))
 
 
 # ---------------------------------------------------------------- サムネイル

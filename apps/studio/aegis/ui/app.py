@@ -10,7 +10,7 @@ from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit, QMainWindow,
-    QMenu, QMessageBox, QProgressBar, QProgressDialog, QScrollArea, QSlider, QStackedWidget, QVBoxLayout, QWidget,
+    QMenu, QMessageBox, QProgressBar, QProgressDialog, QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from .. import __version__
@@ -21,7 +21,7 @@ from ..detect import probe
 from ..paths import migrate_legacy_home
 from ..project import CopyCancelled, Match, list_matches
 from . import theme
-from .components import Card, Thumbnailer, button, label, match_thumbnail
+from .components import Card, RangeSlider, Thumbnailer, button, label, match_thumbnail
 from .review import ReviewPage
 from .video import VideoReader
 from .widgets import VideoView, fmt_time
@@ -373,7 +373,7 @@ class ImportPage(QWidget):
         self.view.show_overlay = False
         self.view.clicked.connect(self._toggle)
         pl.addWidget(self.view, 1)
-        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider = RangeSlider()
         self.slider.valueChanged.connect(self._slide)
         pl.addWidget(self.slider)
 
