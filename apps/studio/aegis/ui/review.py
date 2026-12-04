@@ -11,17 +11,18 @@ from PySide6.QtWidgets import (
     QScrollArea, QVBoxLayout, QWidget,
 )
 
-from .. import court
-from ..analyze import score_after
+from .. import court, settings
+from ..analyze import ball_path, play_segment, score_after
 from ..project import OUTCOME_LABEL, PLAY_KINDS, PLAY_LABEL, PLAYER_IDS, Match
 from . import theme
 from .components import (
-    Card, Choice, FlowLayout, Thumbnailer, Timeline, bgr_to_pixmap, button, label, player_crops,
+    Card, Choice, FlowLayout, Thumbnailer, Timeline, bgr_to_pixmap, button, label, player_crops, restyle,
 )
 from .video import VideoReader
 from .widgets import TacticsBoard, VideoView, fmt_time, nan_to_none
 
 TRAIL_SEC = 0.5
+PATH_FLAG = "review_ball_path"  # プレーごとのボール軌道を出すか（設定に残す）
 SPEEDS = [1.0, 0.5, 0.25]
 OUTCOME_CHOICES = [("スパイク", "attack"), ("ブロック", "block"), ("サーブ", "serve"), ("ミス", "miss"), ("わからない", "unknown")]
 
@@ -284,6 +285,11 @@ class ReviewPage(QWidget):
         ctl.addWidget(button("次のラリー  ›", "nav", self._next_rally, "次のラリー（↓）"))
         self.speed_btn = button("1×", "nav", self._cycle_speed, "再生の速さ")
         ctl.addWidget(self.speed_btn)
+        self.show_path = settings.flag(PATH_FLAG)
+        self.path_btn = button("", "nav", self._toggle_path,
+                               "作戦ボードに、いまのプレーから次のプレー（最後は得点）までのボールの通り道を出す（T）")
+        self._style_path_btn()
+        ctl.addWidget(self.path_btn)
         self.time_label = label("", "sub")
         self.time_label.setMinimumWidth(110)
         ctl.addWidget(self.time_label)
@@ -362,6 +368,7 @@ class ReviewPage(QWidget):
         QShortcut(QKeySequence(Qt.Key.Key_Down), self, self._next_rally)
         QShortcut(QKeySequence(Qt.Key.Key_Return), self, self._toggle_done)
         QShortcut(QKeySequence(Qt.Key.Key_R), self, self._replay)
+        QShortcut(QKeySequence(Qt.Key.Key_T), self, self._toggle_path)
 
     # ================================================================ 読み込み
     def load(self, m: Match) -> None:
@@ -468,6 +475,34 @@ class ReviewPage(QWidget):
             self.reader.pause()
             self._toggle_play()
 
+    def _toggle_path(self):
+        self.show_path = not self.show_path
+        settings.set_flag(PATH_FLAG, self.show_path)
+        self._style_path_btn()
+        if self.m:
+            self._render()
+
+    def _style_path_btn(self):
+        self.path_btn.setText("ボール軌道  ON" if self.show_path else "ボール軌道  OFF")
+        self.path_btn.setProperty("kind", "primary" if self.show_path else "nav")
+        restyle(self.path_btn)
+
+    def _segment(self, r: dict, f: int) -> dict | None:
+        """いまのフレームが入っている、プレーから次のプレー（または得点）までの軌道。"""
+        if self.ball is None:
+            return None
+        seg = play_segment(r, f)
+        if seg is None:
+            return None
+        f0, f1, a, b = seg
+        m = self.m
+        return {
+            "paths": ball_path(self.ball, f0, f1),
+            "team": a.get("team") or team_of(a.get("player")),
+            "from": f"{PLAY_LABEL.get(a['kind'], '')} {m.player_label(a.get('player'))}".strip(),
+            "to": f"{PLAY_LABEL.get(b['kind'], '')} {m.player_label(b.get('player'))}".strip() if b else "得点",
+        }
+
     def _on_frame(self, src_frame: int, img):
         if not self.m:
             return
@@ -482,7 +517,7 @@ class ReviewPage(QWidget):
         a.setChecked(self.view.show_overlay)
         a.toggled.connect(lambda on: (setattr(self.view, "show_overlay", on), self.view.update()))
         menu.addSeparator()
-        menu.addAction("キー操作: スペース=再生、R=ラリーをはじめから、←→=1コマ、Shift+←→=1秒、↑↓=前後のラリー、Enter=確認OK").setEnabled(False)
+        menu.addAction("キー操作: スペース=再生、R=ラリーをはじめから、T=ボール軌道の表示、←→=1コマ、Shift+←→=1秒、↑↓=前後のラリー、Enter=確認OK").setEnabled(False)
         menu.exec(self.cursor().pos())
 
     def _render(self) -> None:
@@ -509,6 +544,7 @@ class ReviewPage(QWidget):
         self.board.ball = ball
         self.board.trail = trail
         self.board.play_mark = None
+        self.board.segment = None
         caption = ""
         if self.data:
             rallies = self.data["rallies"]
@@ -520,6 +556,8 @@ class ReviewPage(QWidget):
                     for p in r.get("plays", []):
                         if abs(p["frame"] - f) <= 3 and p.get("x") is not None:
                             self.board.play_mark = (p["x"], p["y"], f"{PLAY_LABEL[p['kind']]}  {m.player_label(p['player'])}")
+                    if self.show_path:
+                        self.board.segment = self._segment(r, f)
                     break
         self.board.caption = caption
         self.board.update()

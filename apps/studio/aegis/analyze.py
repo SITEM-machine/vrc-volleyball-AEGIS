@@ -693,3 +693,43 @@ def score_after(rallies: list[dict]) -> list[tuple[int, int]]:
             r += 1
         out.append((b, r))
     return out
+
+
+# ---------------------------------------------------------------- プレーごとのボール軌道（見直し用）
+
+def play_segment(rally: dict, f: int) -> tuple[int, int, dict, dict | None] | None:
+    """フレーム f が入っている「プレーから次のプレーまで」の区間。
+
+    (始まりのフレーム, 終わりのフレーム, 始まりのプレー, 次のプレー) を返す。
+    最後のプレーのあとはラリーの終わり（得点）までで、次のプレーは None。
+    映像の場面がないラリー、ラリーの外、最初のプレーより前は None。
+    """
+    start, end = rally.get("start"), rally.get("end")
+    if start is None or end is None or not (start <= f <= end):
+        return None
+    plays = sorted((p for p in rally.get("plays", []) if start <= p["frame"] <= end), key=lambda p: p["frame"])
+    k = None
+    for i, p in enumerate(plays):
+        if p["frame"] <= f:
+            k = i
+    if k is None:
+        return None
+    nxt = plays[k + 1] if k + 1 < len(plays) else None
+    return plays[k]["frame"], (nxt["frame"] if nxt else end), plays[k], nxt
+
+
+def ball_path(ball: np.ndarray, f0: int, f1: int) -> list[list[tuple[float, float]]]:
+    """f0〜f1（両端を含む）のボールの点。見えないフレームで線を切り、ひと続きごとに返す。"""
+    out: list[list[tuple[float, float]]] = []
+    cur: list[tuple[float, float]] = []
+    for g in range(max(0, f0), min(len(ball) - 1, f1) + 1):
+        xy = ball[g]
+        if np.isnan(xy).any():
+            if cur:
+                out.append(cur)
+            cur = []
+            continue
+        cur.append((float(xy[0]), float(xy[1])))
+    if cur:
+        out.append(cur)
+    return out
