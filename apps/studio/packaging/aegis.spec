@@ -15,7 +15,10 @@ FFMPEG = Path(SPECPATH) / "ffmpeg"
 datas = [(str(STUDIO / "aegis" / "slot_templates.json"), "aegis")]
 binaries = []
 if (FFMPEG / "ffmpeg.exe").is_file():
-    binaries += [(str(FFMPEG / "ffmpeg.exe"), "ffmpeg"), (str(FFMPEG / "ffprobe.exe"), "ffmpeg")]
+    # shared 版: exe と同じフォルダの DLL（avcodec など）を使うので、まとめて ffmpeg/ に置く。
+    # binaries に入れると PyInstaller が exe の依存を辿って同じ DLL を _internal 直下にも写す（約 160 MB 増える）ため、
+    # 依存を辿らない datas として置く。
+    datas += [(str(p), "ffmpeg") for p in sorted(FFMPEG.glob("*.exe")) + sorted(FFMPEG.glob("*.dll"))]
     datas += [(str(p), "ffmpeg") for p in FFMPEG.glob("*.txt")]  # ライセンス文と取り先・ソースの案内
 else:
     print("警告: packaging/ffmpeg/ffmpeg.exe が無いので ffmpeg を同梱しません（PATH の ffmpeg を使う版になります）")
