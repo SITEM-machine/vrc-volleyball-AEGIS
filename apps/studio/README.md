@@ -64,7 +64,7 @@ python run_studio.py
 
 ```powershell
 cd apps/studio
-powershell -ExecutionPolicy Bypass -File packaginguild.ps1
+powershell -ExecutionPolicy Bypass -File packaging\build.ps1
 ```
 
 `dist\AEGIS\AEGIS.exe`（onedir）ができる。専用の仮想環境 `.venv-build` に
@@ -93,7 +93,7 @@ ffmpeg / ffprobe は `packaging/fetch_ffmpeg.ps1` が LGPL ビルドを固定 UR
 3. Actions がテスト → PyInstaller → インストーラー → `latest.json` を作り、`v<版>` のリリース（latest）に載せる。
    タグと `__version__` が違えば止まる。Actions の画面から手で `release` を実行すると、ビルドだけして成果物を残す（試し用）。
 
-手元でビルドだけするときは `packaginguild.ps1`。ffmpeg は本リポジトリのリリース `deps-ffmpeg-n8.1.4`（写し）から取る。
+手元でビルドだけするときは `packaging\build.ps1`。ffmpeg は本リポジトリのリリース `deps-ffmpeg-n8.1.4`（写し）から取る。
 
 `AEGIS_UPDATE_URL` で確認先を差し替えられる（開発中はこれを付けたときだけ起動時に確かめる）。
 

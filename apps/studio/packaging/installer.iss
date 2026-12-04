@@ -127,7 +127,7 @@ begin
   if DirExists(OldDir) and not DirExists(DataDir()) then
   begin
     if RenameFile(OldDir, DataDir()) then
-      RenameFile(DataDir() + '\logsbstudio.log', DataDir() + '\logsegis.log')
+      RenameFile(DataDir() + '\logs\vbstudio.log', DataDir() + '\logs\aegis.log')
     else
       Log('旧名のデータを移せませんでした: ' + OldDir);
   end;
