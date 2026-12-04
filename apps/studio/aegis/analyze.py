@@ -240,6 +240,16 @@ def nearest_player(
     return best, bd
 
 
+def player_distances(players: np.ndarray, ball_xy: np.ndarray, f: int, fps: float = BASE_FPS) -> np.ndarray:
+    """f の前後 2 フレーム（30fps で）で、8 人それぞれの足元円からボールまでの最短距離。写っていない人は inf。"""
+    near = frames(2, fps)
+    pl = players[max(0, f - near) : min(len(players), f + near + 1)]
+    if len(pl) == 0:
+        return np.full(players.shape[1], np.inf)
+    d = np.hypot(pl[..., 0] - ball_xy[0], pl[..., 1] - ball_xy[1])
+    return np.where(np.isnan(d), np.inf, d).min(axis=0)
+
+
 def _net_player(players: np.ndarray, ball_xy: np.ndarray, f: int, team: str, reach: float) -> int | None:
     """f で、team のうち足元円がネットから BLOCK_NET_U マス以内に立ち、ボールまで reach 以内の一番近い人。"""
     off = 0 if team == "blue" else 4
@@ -375,6 +385,71 @@ def _possession_kinds(n: int, crossed: bool) -> list[str]:
     return kinds
 
 
+def _foot_u(players: np.ndarray, f: int, slot: int) -> float | None:
+    """f での slot の人の足元円の u（ネットからのマス）。写っていなければ None。"""
+    x, y = players[f, slot]
+    return None if np.isnan(x) else court.to_court(float(x), float(y))[0]
+
+
+def separate_repeats(
+    players: np.ndarray, ball: np.ndarray, contacts: list[tuple], hints: list[dict], fps: float = BASE_FPS
+) -> list[tuple]:
+    """同じ人が続けて触ったことになっている 2 つの接触のうち、確かでないほうを近くにいた別の人に付け替える。
+
+    同じ人は続けて触れない（ブロックのあとを除く）。2 人の足元円が重なるところで触れると、
+    少しでも近いほうの人に寄ってしまうので、そうなった接触を直す。
+    contacts は (フレーム, スロット|None, x, y) をフレーム順に並べたもの。hints はそれぞれの
+    team（触れたと分かっているチーム、無ければ None）・reach（人に結びつける距離の上限）・
+    fixed（サーブなど、付け替えないもの）。
+    確かさは、付け替えられる別の人が、結びついた人よりどれだけ遠かったか（距離の差）で測る。
+    差の小さいほうを、その別の人に付け替える。どちらにも付け替え先が無ければそのまま残す。
+    """
+    out = list(contacts)
+    idx = [i for i, c in enumerate(out) if c[1] is not None]
+    block_gap = frames(20, fps)
+
+    def alternative(k: int) -> tuple[int | None, float]:
+        """idx[k] の接触を付け替えられる人と、確かさ（距離の差）。付け替え先が無ければ (None, inf)。"""
+        i = idx[k]
+        h = hints[i]
+        if h.get("fixed"):
+            return None, np.inf
+        f, own = out[i][0], out[i][1]
+        dist = player_distances(players, ball[f], f, fps)
+        ban = {own}  # 前後と同じ人にしたら、また続けて触ったことになる
+        if k > 0:
+            ban.add(out[idx[k - 1]][1])
+        if k + 1 < len(idx):
+            ban.add(out[idx[k + 1]][1])
+        best, bd = None, float(h["reach"])
+        for slot, d in enumerate(dist):
+            if slot in ban or (h.get("team") and _team(slot) != h["team"]):
+                continue
+            if d <= bd:
+                best, bd = slot, float(d)
+        if best is None:
+            return None, np.inf
+        return best, bd - float(dist[own])
+
+    for k in range(1, len(idx)):
+        prev, cur = out[idx[k - 1]], out[idx[k]]
+        if prev[1] != cur[1]:
+            continue
+        # ブロックのあとは、ブロックした人がもう一度触れる
+        if k >= 2:
+            before = out[idx[k - 2]]
+            fu = _foot_u(players, prev[0], prev[1])
+            at_net = abs(court.to_court(prev[2], prev[3])[0]) < BLOCK_NET_U or (fu is not None and abs(fu) < BLOCK_NET_U)
+            if _team(before[1]) != _team(prev[1]) and prev[0] - before[0] < block_gap and at_net:
+                continue
+        (sp, mp), (sc, mc) = alternative(k - 1), alternative(k)
+        if mp == np.inf and mc == np.inf:
+            continue
+        j, slot = (idx[k - 1], sp) if mp < mc else (idx[k], sc)
+        out[j] = (out[j][0], slot, *out[j][2:])
+    return out
+
+
 def label_plays(contacts: list[tuple], fps: float = BASE_FPS) -> list[dict]:
     """人に結びついた接触の列に、サーブ/レシーブ/トス/スパイク/ブロックの名前を付ける。
 
@@ -463,8 +538,10 @@ def classify_rally(
 
     touches = [(f, t) for f, t in trail_touches(trail, start, end, fps) if after_serve(f)]
     contacts = []  # (frame, slot|None, x, y)
+    hints = []  # contacts と同じ並び。separate_repeats に渡す
     if serve is not None and server is not None:
         contacts.append((serve, server, float(ball[serve, 0]), float(ball[serve, 1])))
+        hints.append({"fixed": True})
     for f, _dv in contact_candidates(ball, start, end, fps, [f for f, _t in touches]):
         if not after_serve(f):
             continue
@@ -475,6 +552,7 @@ def classify_rally(
             slot, d = nearest_player(players, ball[f], f, after, fps)
         bx, by = float(ball[f, 0]), float(ball[f, 1])
         contacts.append((f, slot if (slot is not None and d <= REACH_PX) else None, bx, by))
+        hints.append({"team": after, "reach": REACH_PX})
     block_gap = frames(20, fps)
     for f, team in touches:
         # 色が変わったのは確かなので、手がネット越しに伸びる分だけ遠くまで見る
@@ -489,9 +567,10 @@ def classify_rally(
             if at_net is not None:
                 slot = at_net
         contacts.append((f, slot, float(ball[f, 0]), float(ball[f, 1])))
-    contacts.sort(key=lambda c: c[0])
-    contacts = [(*c, court.to_court(*players[c[0], c[1]])[0] if c[1] is not None and not np.isnan(players[c[0], c[1], 0]) else None)
-                for c in contacts]
+        hints.append({"team": team, "reach": 2 * REACH_PX})
+    order = sorted(range(len(contacts)), key=lambda i: contacts[i][0])
+    contacts = separate_repeats(players, ball, [contacts[i] for i in order], [hints[i] for i in order], fps)
+    contacts = [(*c, _foot_u(players, c[0], c[1]) if c[1] is not None else None) for c in contacts]
 
     plays = label_plays([c for c in contacts if c[1] is not None], fps)
 
