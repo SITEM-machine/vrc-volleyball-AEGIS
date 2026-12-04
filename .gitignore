@@ -12,3 +12,4 @@ apps/studio/.venv-build/
 apps/studio/build/
 apps/studio/dist/
 apps/studio/packaging/ffmpeg/
+apps/studio/packaging/licenses/

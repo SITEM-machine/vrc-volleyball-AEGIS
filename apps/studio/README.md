@@ -68,6 +68,12 @@ powershell -ExecutionPolicy Bypass -File packaginguild.ps1
 `dist\VBStudio\VBStudio.exe`（onedir）ができる。専用の仮想環境 `.venv-build` に
 `packaging/requirements-lock.txt` の版を入れ、テストを通してから PyInstaller（`packaging/vbstudio.spec`）で固める。
 ffmpeg / ffprobe は `packaging/fetch_ffmpeg.ps1` が LGPL ビルドを固定 URL と SHA-256 で取って同梱する（ADR 0191）。
+続けて第三者ライセンスを `licenses\` に集め、Inno Setup 6（`winget install JRSoftware.InnoSetup`）で
+`dist\VBStudio-Setup-<版>.exe` を作る（`packaging/installer.iss`）。
+
+インストーラーはユーザー単位で `%LOCALAPPDATA%\Programs\VB Studio` に入れ、「アプリの追加と削除」に載る。
+アンインストールは試合フォルダを「すべて消す / すべて残す（既定）」から一度だけ選ぶ。設定とログはいつも消す。
+サイレント（`/VERYSILENT`）では残す。`/DELETEMATCHES=1` を付けたときだけ聞かずに消す。
 
 ## テスト
 

@@ -33,9 +33,27 @@ try {
     & $py -m PyInstaller --noconfirm --clean --distpath dist --workpath build packaging\vbstudio.spec
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller が失敗しました" }
 
+    # 第三者ライセンス（ADR 0191）を exe の隣の licenses に置く
+    & $py packaging\collect_licenses.py | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "ライセンス文を集められませんでした" }
+    Copy-Item -Recurse packaging\licenses dist\VBStudio\licenses
+
     $exe = Join-Path $studio "dist\VBStudio\VBStudio.exe"
     $size = (Get-ChildItem (Split-Path $exe) -Recurse | Measure-Object Length -Sum).Sum / 1MB
     Write-Host ("できました: {0}（{1:N0} MB）" -f $exe, $size)
+
+    # インストーラー（Inno Setup 6 の ISCC.exe）
+    $version = [regex]::Match((Get-Content vbstudio\__init__.py -Raw), '__version__ = "([^"]+)"').Groups[1].Value
+    $iscc = @(
+        (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"),
+        (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"),
+        (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe")
+    ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $iscc) { throw "Inno Setup 6 が見つかりません（winget install JRSoftware.InnoSetup）" }
+    & $iscc /Q "/DAppVersion=$version" packaging\installer.iss
+    if ($LASTEXITCODE -ne 0) { throw "インストーラーを作れませんでした" }
+    $setup = Join-Path $studio "dist\VBStudio-Setup-$version.exe"
+    Write-Host ("インストーラー: {0}（{1:N0} MB）" -f $setup, ((Get-Item $setup).Length / 1MB))
 }
 finally {
     Pop-Location

@@ -19,9 +19,6 @@ if (FFMPEG / "ffmpeg.exe").is_file():
     datas += [(str(p), "ffmpeg") for p in FFMPEG.glob("*.txt")]  # ライセンス文と取り先・ソースの案内
 else:
     print("警告: packaging/ffmpeg/ffmpeg.exe が無いので ffmpeg を同梱しません（PATH の ffmpeg を使う版になります）")
-licenses = Path(SPECPATH) / "licenses"
-if licenses.is_dir():
-    datas.append((str(licenses), "licenses"))
 
 version_info = VSVersionInfo(
     ffi=FixedFileInfo(filevers=NUMS, prodvers=NUMS),

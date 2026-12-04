@@ -606,6 +606,21 @@ class MainWindow(QMainWindow):
         super().closeEvent(e)
 
 
+APP_MUTEX = "VBStudioAppMutex"  # インストーラー（packaging/installer.iss の AppMutex）と同じ名前
+
+
+def _hold_app_mutex():
+    """起動中であることをインストーラー・アンインストーラーに知らせる名前付きミューテックス。
+
+    閉じるまで持ち続ける（プロセスが終われば Windows が離す）。
+    """
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    return ctypes.windll.kernel32.CreateMutexW(None, False, APP_MUTEX)
+
+
 class _CrashNotifier(QObject):
     """どのスレッドで起きた例外も、画面のスレッドでダイアログに出す。"""
 
@@ -618,6 +633,7 @@ class _CrashNotifier(QObject):
 
 def main() -> None:
     setup_logging()
+    mutex = _hold_app_mutex()  # noqa: F841 閉じるまで参照を持つ
     app = QApplication(sys.argv)
     app.setApplicationName("VB Studio")
     app.setApplicationVersion(__version__)
