@@ -1,7 +1,14 @@
 import numpy as np
 
 from aegis import court
-from aegis.analyze import classify_rally, contact_candidates, find_serve, is_serve_miss, label_plays
+from aegis.analyze import (
+    classify_rally,
+    contact_candidates,
+    find_serve,
+    is_serve_miss,
+    label_plays,
+    trail_touches,
+)
 
 L = court.to_pixel(-8, 9)  # 左半面の中ほど
 R = court.to_pixel(8, 9)
@@ -105,3 +112,80 @@ def test_serve_from_known_server_who_steps_inside_the_endline():
     assert f is not None and 15 <= f <= 25
     assert find_serve(players, ball, 0, 59, team="blue") == f
     assert find_serve(players, ball, 0, 59, server=1) is None  # 別の人の手元からは拾わない
+
+
+def test_trail_color_change_is_a_touch_by_the_new_team():
+    trail = np.zeros(80, np.int8)
+    trail[5:30] = 1
+    trail[30:60] = 2
+    trail[45] = 0  # 読めないフレームは飛ばす
+    assert trail_touches(trail, 0, 79) == [(29, "red")]
+    # 2 フレームだけの読み違いは触れたことにしない
+    flicker = np.ones(80, np.int8)
+    flicker[40:42] = 2
+    assert trail_touches(flicker, 0, 79) == []
+    assert trail_touches(None, 0, 79) == []
+
+
+def _block_scene(hard: bool):
+    """赤のサーブ → 青 3 回（最後はネット際のスパイク）→ 赤のブロック → 赤のレシーブ。
+
+    ブロックは 105 フレーム目、ボールはネットから 3.5 マス（ブロッカーの足元円は 1.2 マス）。
+    hard でないときは向きがほとんど変わらないワンタッチ、hard のときは大きく跳ね返る。
+    """
+    keys = [  # (フレーム, u, v)
+        (0, 17, 9), (40, -8, 9), (70, -2, 5), (100, -1, 12), (105, 3.5, 12),
+        (140, 12, 10) if not hard else (125, 3, 2), (175, 8, 4),
+    ]
+    n = 190
+    ball = np.full((n, 2), np.nan, np.float32)
+    for (fa, ua, va), (fb, ub, vb) in zip(keys, keys[1:]):
+        a, b = np.array(court.to_pixel(ua, va)), np.array(court.to_pixel(ub, vb))
+        for f in range(fa, fb + 1):
+            ball[f] = a + (b - a) * (f - fa) / (fb - fa)
+    last = keys[-1]
+    for f in range(last[0] + 1, n):
+        ball[f] = ball[last[0]] + (ball[last[0]] - ball[last[0] - 1]) * (f - last[0])
+    players = np.full((n, 8, 2), np.nan, np.float32)
+    players[:, 4] = court.to_pixel(17, 9)  # red-1 サーバー
+    players[:, 0] = court.to_pixel(-8, 9)  # blue-1
+    players[:, 1] = court.to_pixel(-2, 5)  # blue-2
+    players[:, 2] = court.to_pixel(-1, 12)  # blue-3 アタッカー
+    players[:, 5] = court.to_pixel(1.2, 12)  # red-2 ブロッカー
+    players[:, 6] = court.to_pixel(12, 10) if not hard else court.to_pixel(3, 2)  # red-3
+    trail = np.full(n, 2, np.int8)
+    trail[41:106] = 1  # 青が触っているあいだは青。ブロックで赤に変わる
+    return players, ball, trail
+
+
+def test_one_touch_block_found_from_trail_color():
+    players, ball, trail = _block_scene(hard=False)
+    plays, _o, _w = classify_rally(players, ball, 0, 189, "blue", serve=0, server=4, trail=trail)
+    assert kinds(plays) == [
+        ("serve", "red-1"), ("receive", "blue-1"), ("toss", "blue-2"), ("attack", "blue-3"),
+        ("block", "red-2"), ("receive", "red-3"),
+    ]
+    assert plays[4]["frame"] == 105
+    # トレイルの色が無いと、向きのほとんど変わらないワンタッチは見えない
+    plays, _o, _w = classify_rally(players, ball, 0, 189, "blue", serve=0, server=4)
+    assert ("block", "red-2") not in kinds(plays)
+
+
+def test_attack_just_before_a_block_is_not_swallowed():
+    # スパイクの 5 フレーム後に大きく跳ね返るブロック。速度の窓がまたがってもスパイクは残る
+    players, ball, trail = _block_scene(hard=True)
+    plays, _o, _w = classify_rally(players, ball, 0, 189, "blue", serve=0, server=4, trail=trail)
+    k = kinds(plays)
+    assert ("attack", "blue-3") in k
+    assert k[k.index(("attack", "blue-3")) + 1] == ("block", "red-2")
+
+
+def test_touch_goes_to_the_trail_team_even_if_a_rival_stands_closer():
+    # トスの場所で赤の人の足元円のほうがボールに近くても、そのあとトレイルが青のままなら青の人が触れた
+    players, ball, trail = _block_scene(hard=False)
+    players[:, 1] = court.to_pixel(-2.6, 5)  # blue-2 は少し離れる
+    players[:, 7] = court.to_pixel(-2, 5.2)  # red-4 がすぐそば
+    plays, _o, _w = classify_rally(players, ball, 0, 189, "blue", serve=0, server=4)
+    assert any(p == "red-4" for _k, p in kinds(plays))  # トレイルが無いと近い赤の人にしてしまう
+    plays, _o, _w = classify_rally(players, ball, 0, 189, "blue", serve=0, server=4, trail=trail)
+    assert kinds(plays)[2] == ("toss", "blue-2")

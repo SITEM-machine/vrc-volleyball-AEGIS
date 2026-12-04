@@ -33,6 +33,8 @@ CHUNK_FRAMES = 600  # 仕事の分け方だけなので fps によらない（30
 _LOGO = (1400, 960, 1920, 1080)
 
 TEAMS = ("blue", "red")
+# ボールの検出 1 行: フレーム, x, y, 面積, 青のトレイル画素数, 赤のトレイル画素数
+BALL_COLS = 6
 
 
 def _tool(name: str, env: str) -> str:
@@ -255,6 +257,40 @@ def _ball_candidates(hsv: np.ndarray) -> list[tuple[float, float, float]]:
     return cands[:3]
 
 
+# ボールのトレイルは、最後に触れたチームの色で半透明に描かれる。触れるとトレイル全体がその色に変わる。
+# 半透明なので、下がコート（橙）か床（水色）かで見え方が違う。HSV（OpenCV）での範囲:
+#   青: コート上は紫（色相 128〜165・彩度 50〜150）、床上は明るい水色（色相 100〜120・彩度 90〜155・明度 235〜）
+#   赤: コート上は赤みの強い橙（色相 〜13・彩度 165〜・明度 238〜。コートは色相 16・明度 〜235）、
+#       床上は灰色がかった薄紫（色相 105〜145・彩度 12〜60・明度 190〜232。床は色相 93・彩度 168）
+TRAIL_R = (10, 44)  # ボールの中心から数える輪（px）
+TRAIL_CIRCLE_CLEAR = 42  # 足元円の中心からこの距離の内側は数えない（円そのものとアバター）
+
+
+def _trail_counts(hsv: np.ndarray, x: float, y: float, circles: list[tuple[float, float]]) -> tuple[int, int]:
+    """ボールのまわりの輪で、青のトレイルらしい画素と赤のトレイルらしい画素の数。"""
+    r0, r1 = TRAIL_R
+    xi, yi = int(round(x)), int(round(y))
+    y0, y1 = max(0, yi - r1), min(hsv.shape[0], yi + r1 + 1)
+    x0, x1 = max(0, xi - r1), min(hsv.shape[1], xi + r1 + 1)
+    p = hsv[y0:y1, x0:x1].astype(np.int16)
+    if p.size == 0:
+        return 0, 0
+    yy, xx = np.mgrid[y0:y1, x0:x1]
+    d = np.hypot(xx - x, yy - y)
+    ok = (d >= r0) & (d <= r1)
+    for cx, cy in circles:
+        if abs(cx - x) < r1 + TRAIL_CIRCLE_CLEAR and abs(cy - y) < r1 + TRAIL_CIRCLE_CLEAR:
+            ok &= np.hypot(xx - cx, yy - cy) > TRAIL_CIRCLE_CLEAR
+    h, s, v = p[..., 0], p[..., 1], p[..., 2]
+    blue = ((h >= 128) & (h <= 165) & (s >= 50) & (s <= 150) & (v >= 170)) | (
+        (h >= 100) & (h <= 120) & (s >= 90) & (s <= 155) & (v >= 235)
+    )
+    red = (((h <= 13) | (h >= 172)) & (s >= 165) & (v >= 238)) | (
+        (h >= 105) & (h <= 145) & (s >= 12) & (s <= 60) & (v >= 190) & (v <= 232)
+    )
+    return int((blue & ok).sum()), int((red & ok).sum())
+
+
 # ---------------------------------------------------------------- 1 フレーム
 
 def detect_frame(ov: np.ndarray, sb: np.ndarray):
@@ -276,7 +312,8 @@ def detect_frame(ov: np.ndarray, sb: np.ndarray):
     for ti, score in enumerate(_ring_scores(*ms)):
         for x, y, s in _ring_peaks(score):
             circles.append((ti, x, y, s, _appearance(ov, x, y)))
-    balls = _ball_candidates(hsv)
+    centers = [(x, y) for _ti, x, y, _s, _f in circles]
+    balls = [(x, y, a, *_trail_counts(hsv, x, y, centers)) for x, y, a in _ball_candidates(hsv)]
     score = read_score(sb)
     return circles, balls, score
 
@@ -296,8 +333,8 @@ def _detect_chunk(args):
         for ti, x, y, s, feat in circles:
             circ_rows.append((f, ti, x, y, s))
             feats.append(feat)
-        for x, y, a in balls:
-            ball_rows.append((f, x, y, a))
+        for x, y, a, tb, tr in balls:
+            ball_rows.append((f, x, y, a, tb, tr))
         scores[i] = [-1 if v is None else v for v in score]
         done = i + 1
         if done % 30 == 0:
@@ -306,7 +343,7 @@ def _detect_chunk(args):
         out_path,
         circles=np.array(circ_rows, np.float32).reshape(-1, 5),
         feats=np.array(feats, np.float32).reshape(-1, FEAT_DIM),
-        balls=np.array(ball_rows, np.float32).reshape(-1, 4),
+        balls=np.array(ball_rows, np.float32).reshape(-1, BALL_COLS),
         scores=scores[:done],
         start=np.int64(start),
         count=np.int64(done),
@@ -382,6 +419,13 @@ def run_detection(
     return merge_chunks([Path(j[4]) for j in jobs], out_dir / "detections.npz", start, total)
 
 
+def _pad_ball_rows(b: np.ndarray) -> np.ndarray:
+    """トレイルの列が無い古いチャンク（4 列）は、トレイル 0 で埋めて列をそろえる。"""
+    if b.shape[1] >= BALL_COLS:
+        return b
+    return np.hstack([b, np.zeros((len(b), BALL_COLS - b.shape[1]), b.dtype)])
+
+
 def merge_chunks(paths: list[Path], out: Path, start: int, total: int) -> Path:
     circles, feats, balls = [], [], []
     scores = np.full((total, 2), -1, np.int16)
@@ -389,7 +433,7 @@ def merge_chunks(paths: list[Path], out: Path, start: int, total: int) -> Path:
         d = np.load(p)
         circles.append(d["circles"])
         feats.append(d["feats"])
-        balls.append(d["balls"])
+        balls.append(_pad_ball_rows(d["balls"]))
         s = int(d["start"]) - start
         scores[s : s + int(d["count"])] = d["scores"]
     c = np.concatenate(circles)
