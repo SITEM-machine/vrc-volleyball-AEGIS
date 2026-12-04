@@ -75,7 +75,11 @@ def _allowed(url: str) -> bool:
 def _open(url: str):
     if not _allowed(url):
         raise UpdateError(f"更新の取得先が安全ではありません: {url}")
-    req = urllib.request.Request(url, headers={"User-Agent": f"AEGIS/{__version__}"})
+    # GitHub は releases/latest/download の転送先を User-Agent ごとにしばらく覚えていて、新しい版を
+    # 出した直後も古い版の latest.json へ送ることがある。キャッシュを使わず、今の latest を聞く
+    req = urllib.request.Request(url, headers={
+        "User-Agent": f"AEGIS/{__version__}", "Cache-Control": "no-cache", "Pragma": "no-cache",
+    })
     return urllib.request.urlopen(req, timeout=TIMEOUT)
 
 

@@ -97,3 +97,16 @@ def test_download_can_be_cancelled(server, tmp_path, monkeypatch):
 def test_offline_is_update_error():
     with pytest.raises(UpdateError, match="確かめられません"):
         update.check("http://127.0.0.1:9/latest.json")
+
+
+def test_check_asks_not_to_use_cached_answer(server, monkeypatch):
+    # GitHub は releases/latest/download の転送先を User-Agent ごとにしばらく覚えていて、
+    # 新しい版を出した直後も古い版の latest.json へ送ることがある。キャッシュを使わないよう頼む
+    root, base = server
+    monkeypatch.setattr(update, "__version__", "0.1.0")
+    sent = []
+    real = update.urllib.request.urlopen
+    monkeypatch.setattr(update.urllib.request, "urlopen", lambda req, timeout: sent.append(req) or real(req, timeout=timeout))
+    update.check(_publish(root, base))
+    assert sent[0].get_header("Cache-control") == "no-cache"
+    assert sent[0].get_header("Pragma") == "no-cache"
