@@ -1,5 +1,5 @@
-# PyInstaller の設定。配布版 VB Studio を onedir（フォルダ）で作る。
-# 使い方: packaging\build.ps1 から呼ぶ（直接なら apps/studio で `pyinstaller packaging/vbstudio.spec`）。
+# PyInstaller の設定。配布版 AEGIS を onedir（フォルダ）で作る。
+# 使い方: packaging\build.ps1 から呼ぶ（直接なら apps/studio で `pyinstaller packaging/aegis.spec`）。
 import re
 from pathlib import Path
 
@@ -8,11 +8,11 @@ from PyInstaller.utils.win32.versioninfo import (
 )
 
 STUDIO = Path(SPECPATH).parent
-VERSION = re.search(r'__version__ = "([^"]+)"', (STUDIO / "vbstudio" / "__init__.py").read_text(encoding="utf-8")).group(1)
+VERSION = re.search(r'__version__ = "([^"]+)"', (STUDIO / "aegis" / "__init__.py").read_text(encoding="utf-8")).group(1)
 NUMS = tuple(int(x) for x in re.findall(r"\d+", VERSION)[:3]) + (0,)
 FFMPEG = Path(SPECPATH) / "ffmpeg"
 
-datas = [(str(STUDIO / "vbstudio" / "slot_templates.json"), "vbstudio")]
+datas = [(str(STUDIO / "aegis" / "slot_templates.json"), "aegis")]
 binaries = []
 if (FFMPEG / "ffmpeg.exe").is_file():
     binaries += [(str(FFMPEG / "ffmpeg.exe"), "ffmpeg"), (str(FFMPEG / "ffprobe.exe"), "ffmpeg")]
@@ -25,11 +25,11 @@ version_info = VSVersionInfo(
     kids=[
         StringFileInfo([StringTable("041104B0", [
             StringStruct("CompanyName", "SITEM"),
-            StringStruct("FileDescription", "VB Studio"),
+            StringStruct("FileDescription", "AEGIS"),
             StringStruct("FileVersion", VERSION),
-            StringStruct("ProductName", "VB Studio"),
+            StringStruct("ProductName", "AEGIS"),
             StringStruct("ProductVersion", VERSION),
-            StringStruct("OriginalFilename", "VBStudio.exe"),
+            StringStruct("OriginalFilename", "AEGIS.exe"),
         ])]),
         VarFileInfo([VarStruct("Translation", [0x0411, 0x04B0])]),
     ],
@@ -54,9 +54,9 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="VBStudio",
+    name="AEGIS",
     console=False,
     upx=False,
     version=version_info,
 )
-coll = COLLECT(exe, a.binaries, a.datas, name="VBStudio", upx=False)
+coll = COLLECT(exe, a.binaries, a.datas, name="AEGIS", upx=False)

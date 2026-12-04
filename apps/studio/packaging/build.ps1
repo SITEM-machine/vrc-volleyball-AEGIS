@@ -1,4 +1,4 @@
-﻿# 配布版 VB Studio をビルドする。結果は apps/studio/dist/VBStudio/VBStudio.exe。
+﻿# 配布版 AEGIS をビルドする。結果は apps/studio/dist/AEGIS/AEGIS.exe。
 # 依存は専用の仮想環境（apps/studio/.venv-build）に入れ、開発環境の余計なパッケージを混ぜない。
 param(
     [switch]$Clean,  # 仮想環境と前回のビルドを消してから作る
@@ -33,20 +33,20 @@ try {
     & $py -m pytest -q tests
     if ($LASTEXITCODE -ne 0) { throw "テストが通りません" }
 
-    & $py -m PyInstaller --noconfirm --clean --distpath dist --workpath build packaging\vbstudio.spec
+    & $py -m PyInstaller --noconfirm --clean --distpath dist --workpath build packaging\aegis.spec
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller が失敗しました" }
 
     # 第三者ライセンス（ADR 0191）を exe の隣の licenses に置く
     & $py packaging\collect_licenses.py | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "ライセンス文を集められませんでした" }
-    Copy-Item -Recurse packaging\licenses dist\VBStudio\licenses
+    Copy-Item -Recurse packaging\licenses dist\AEGIS\licenses
 
-    $exe = Join-Path $studio "dist\VBStudio\VBStudio.exe"
+    $exe = Join-Path $studio "dist\AEGIS\AEGIS.exe"
     $size = (Get-ChildItem (Split-Path $exe) -Recurse | Measure-Object Length -Sum).Sum / 1MB
     Write-Host ("できました: {0}（{1:N0} MB）" -f $exe, $size)
 
     # インストーラー（Inno Setup 6 の ISCC.exe）
-    $version = [regex]::Match((Get-Content vbstudio\__init__.py -Raw), '__version__ = "([^"]+)"').Groups[1].Value
+    $version = [regex]::Match((Get-Content aegis\__init__.py -Raw), '__version__ = "([^"]+)"').Groups[1].Value
     $iscc = @(
         (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"),
         (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"),
@@ -55,14 +55,14 @@ try {
     if (-not $iscc) { throw "Inno Setup 6 が見つかりません（winget install JRSoftware.InnoSetup）" }
     & $iscc /Q "/DAppVersion=$version" packaging\installer.iss
     if ($LASTEXITCODE -ne 0) { throw "インストーラーを作れませんでした" }
-    $setup = Join-Path $studio "dist\VBStudio-Setup-$version.exe"
+    $setup = Join-Path $studio "dist\AEGIS-Setup-$version.exe"
     Write-Host ("インストーラー: {0}（{1:N0} MB）" -f $setup, ((Get-Item $setup).Length / 1MB))
 
-    # 自動更新が読む latest.json（vbstudio/update.py）。インストーラーと一緒に配布場所へ置く
+    # 自動更新が読む latest.json（aegis/update.py）。インストーラーと一緒に配布場所へ置く
     $base = $ReleaseBaseUrl.Replace("{version}", $version).TrimEnd("/")
     $manifest = [ordered]@{
         version = $version
-        url     = "$base/VBStudio-Setup-$version.exe"
+        url     = "$base/AEGIS-Setup-$version.exe"
         sha256  = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
         size    = (Get-Item $setup).Length
         notes   = $Notes

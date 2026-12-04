@@ -1,4 +1,4 @@
-# VB Studio のテスト。main への push と PR で、配布版と同じ固定版の依存を入れて走らせる。
+# AEGIS のテスト。main への push と PR で、配布版と同じ固定版の依存を入れて走らせる。
 name: ci
 
 on:

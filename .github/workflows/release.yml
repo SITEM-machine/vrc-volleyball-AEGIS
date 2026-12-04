@@ -1,6 +1,6 @@
-# VB Studio の配布版を作って GitHub Releases に出す（ADR 0193）。
+# AEGIS の配布版を作って GitHub Releases に出す（ADR 0193）。
 # - タグ v<版> の push: ビルドし、インストーラーと latest.json を載せたリリースを作る（latest にする）。
-#   タグは vbstudio/__init__.py の __version__ と同じでなければ止める。注釈付きタグの 1 行目が更新の案内になる。
+#   タグは aegis/__init__.py の __version__ と同じでなければ止める。注釈付きタグの 1 行目が更新の案内になる。
 # - 手で実行（workflow_dispatch）: ビルドだけして成果物を Actions に残す（リリースは作らない）。
 name: release
 
@@ -39,7 +39,7 @@ jobs:
       - name: 版とタグを照らし合わせ、案内文を決める
         id: meta
         run: |
-          $v = [regex]::Match((Get-Content apps/studio/vbstudio/__init__.py -Raw), '__version__ = "([^"]+)"').Groups[1].Value
+          $v = [regex]::Match((Get-Content apps/studio/aegis/__init__.py -Raw), '__version__ = "([^"]+)"').Groups[1].Value
           if (-not $v) { throw "__version__ が読めません" }
           $notes = ""
           if ($env:GITHUB_REF_TYPE -eq "tag") {
@@ -59,9 +59,9 @@ jobs:
       - name: 成果物を残す
         uses: actions/upload-artifact@v4
         with:
-          name: VBStudio-${{ steps.meta.outputs.version }}
+          name: AEGIS-${{ steps.meta.outputs.version }}
           path: |
-            apps/studio/dist/VBStudio-Setup-*.exe
+            apps/studio/dist/AEGIS-Setup-*.exe
             apps/studio/dist/latest.json
           retention-days: 14
           compression-level: 0
@@ -79,12 +79,12 @@ jobs:
           $notes
 
           ## 入れ方
-          1. ``VBStudio-Setup-$env:VERSION.exe`` をダウンロードして開きます。
+          1. ``AEGIS-Setup-$env:VERSION.exe`` をダウンロードして開きます。
           2. 「Windows によって PC が保護されました」と出たら、「詳細情報」→「実行」を押します（コード署名をしていないため）。
           3. 入れたあとは、アプリが起動時に新しい版を確かめて知らせます。
 
-          SHA-256（VBStudio-Setup-$env:VERSION.exe）: ``$sha``
+          SHA-256（AEGIS-Setup-$env:VERSION.exe）: ``$sha``
           "@
           [IO.File]::WriteAllText("$env:RUNNER_TEMP\body.md", $body, [Text.UTF8Encoding]::new($false))
-          gh release create "v$env:VERSION" "dist/VBStudio-Setup-$env:VERSION.exe" dist/latest.json `
-            --verify-tag --latest --title "VB Studio $env:VERSION" --notes-file "$env:RUNNER_TEMP\body.md"
+          gh release create "v$env:VERSION" "dist/AEGIS-Setup-$env:VERSION.exe" dist/latest.json `
+            --verify-tag --latest --title "AEGIS $env:VERSION" --notes-file "$env:RUNNER_TEMP\body.md"

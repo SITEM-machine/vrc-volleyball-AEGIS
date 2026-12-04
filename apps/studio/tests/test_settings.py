@@ -4,13 +4,13 @@ import sys
 
 import pytest
 
-from vbstudio import detect, project, settings
-from vbstudio.project import Match
+from aegis import detect, project, settings
+from aegis.project import Match
 
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
-    monkeypatch.setenv("VBSTUDIO_HOME", str(tmp_path / "app"))
+    monkeypatch.setenv("AEGIS_HOME", str(tmp_path / "app"))
     monkeypatch.setattr(project, "FREE_SPACE_MARGIN", 0)
     src = tmp_path / "rec.mp4"
     src.write_bytes(b"x" * 100)
@@ -68,7 +68,7 @@ def test_broken_settings_file_starts_fresh(home):
 
 
 def test_ffmpeg_prefers_env_then_bundle_then_path(tmp_path, monkeypatch):
-    monkeypatch.delenv("VBSTUDIO_FFMPEG", raising=False)
+    monkeypatch.delenv("AEGIS_FFMPEG", raising=False)
     monkeypatch.delattr(sys, "frozen", raising=False)
     assert detect.ffmpeg_exe() == "ffmpeg"
 
@@ -79,5 +79,5 @@ def test_ffmpeg_prefers_env_then_bundle_then_path(tmp_path, monkeypatch):
     assert detect.ffmpeg_exe() == str(tmp_path / "ffmpeg" / "ffmpeg.exe")
     assert detect.ffprobe_exe() == "ffprobe"  # 同梱が無ければ PATH
 
-    monkeypatch.setenv("VBSTUDIO_FFMPEG", "C:/x/ffmpeg.exe")
+    monkeypatch.setenv("AEGIS_FFMPEG", "C:/x/ffmpeg.exe")
     assert detect.ffmpeg_exe() == "C:/x/ffmpeg.exe"

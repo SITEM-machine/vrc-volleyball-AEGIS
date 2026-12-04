@@ -1,4 +1,4 @@
-# VB Studio
+# AEGIS
 
 VRC Volleyball の 2 画面並列録画（左=見下ろし・右=横、3840×1080 / 7680×2160）を取り込み、
 ラリー・スコア・選手とボールの配置・プレー・結末を解析して、見直し・直しができるデスクトップアプリ。
@@ -8,8 +8,8 @@ VRC Volleyball の 2 画面並列録画（左=見下ろし・右=横、3840×108
 
 リポジトリ直下の `run_studio.bat` をダブルクリック（初回は依存ライブラリを入れる）。
 必要なもの: Python 3.10+、ffmpeg / ffprobe（PATH）。
-ffmpeg は環境変数 `VBSTUDIO_FFMPEG` / `VBSTUDIO_FFPROBE` → 配布版の同梱物（`ffmpeg/ffmpeg.exe`）→ PATH の順に探す。
-版は `vbstudio/__init__.py` の `__version__`。
+ffmpeg は環境変数 `AEGIS_FFMPEG` / `AEGIS_FFPROBE` → 配布版の同梱物（`ffmpeg/ffmpeg.exe`）→ PATH の順に探す。
+版は `aegis/__init__.py` の `__version__`。
 
 ```powershell
 cd apps/studio
@@ -40,13 +40,15 @@ python run_studio.py
 
 ## 保存場所
 
-`%LOCALAPPDATA%\VBStudio\`（`VBSTUDIO_HOME` で差し替え可）
+`%LOCALAPPDATA%\AEGIS\`（`AEGIS_HOME` で差し替え可）
+
+旧名 VB Studio の `%LOCALAPPDATA%\VBStudio\` があり、`AEGIS\` がまだ無ければ、インストール時と起動時にフォルダごと移す（`aegis/paths.py` の `migrate_legacy_home`）。
 
 | 場所 | 内容 |
 |---|---|
 | `matches\<試合名>\` | 試合フォルダ（下表）。アンインストールで残すこともできる |
 | `settings.json` | アプリの設定（「最後に開いた」など）。試合フォルダとは分け、アンインストールで消す |
-| `logs\vbstudio.log` | 動作の記録と、拾えなかった例外（2 MB × 4 世代） |
+| `logs\aegis.log` | 動作の記録と、拾えなかった例外（2 MB × 4 世代） |
 
 試合フォルダの中身:
 
@@ -65,25 +67,25 @@ cd apps/studio
 powershell -ExecutionPolicy Bypass -File packaginguild.ps1
 ```
 
-`dist\VBStudio\VBStudio.exe`（onedir）ができる。専用の仮想環境 `.venv-build` に
-`packaging/requirements-lock.txt` の版を入れ、テストを通してから PyInstaller（`packaging/vbstudio.spec`）で固める。
+`dist\AEGIS\AEGIS.exe`（onedir）ができる。専用の仮想環境 `.venv-build` に
+`packaging/requirements-lock.txt` の版を入れ、テストを通してから PyInstaller（`packaging/aegis.spec`）で固める。
 ffmpeg / ffprobe は `packaging/fetch_ffmpeg.ps1` が LGPL ビルドを固定 URL と SHA-256 で取って同梱する（ADR 0191）。
 続けて第三者ライセンスを `licenses\` に集め、Inno Setup 6（`winget install JRSoftware.InnoSetup`）で
-`dist\VBStudio-Setup-<版>.exe` を作る（`packaging/installer.iss`）。
+`dist\AEGIS-Setup-<版>.exe` を作る（`packaging/installer.iss`）。
 
-インストーラーはユーザー単位で `%LOCALAPPDATA%\Programs\VB Studio` に入れ、「アプリの追加と削除」に載る。
+インストーラーはユーザー単位で `%LOCALAPPDATA%\Programs\AEGIS` に入れ、「アプリの追加と削除」に載る。
 アンインストールは試合フォルダを「すべて消す / すべて残す（既定）」から一度だけ選ぶ。設定とログはいつも消す。
 サイレント（`/VERYSILENT`）では残す。`/DELETEMATCHES=1` を付けたときだけ聞かずに消す。
 
 ## 自動更新
 
-アプリは起動 3 秒後に裏で `latest.json`（`vbstudio/update.py` の `MANIFEST_URL`）を読み、新しい版があれば知らせる。
+アプリは起動 3 秒後に裏で `latest.json`（`aegis/update.py` の `MANIFEST_URL`）を読み、新しい版があれば知らせる。
 ホームの「更新を確認」でも確かめられる。ネットが無ければ起動時は黙って飛ばす。
 更新を選ぶとインストーラーを落として SHA-256 を照らし合わせ、解析を区切ってアプリを閉じ、
 インストーラー（`/UPDATE=1`）がアプリの終わりを待って入れ替え、開き直す。中断した解析は次の起動で続く。
 
 リリースの手順（GitHub Actions の `release` が自動で行う）:
-1. `vbstudio/__init__.py` の `__version__` を上げてコミットし、main に push する。
+1. `aegis/__init__.py` の `__version__` を上げてコミットし、main に push する。
 2. 版と同じ注釈付きタグを push する。1 行目が更新の案内（latest.json の notes）になる。
    ```powershell
    git tag -a v<版> -m "変更の一言"; git push origin v<版>
@@ -93,7 +95,7 @@ ffmpeg / ffprobe は `packaging/fetch_ffmpeg.ps1` が LGPL ビルドを固定 UR
 
 手元でビルドだけするときは `packaginguild.ps1`。ffmpeg は本リポジトリのリリース `deps-ffmpeg-n8.1.4`（写し）から取る。
 
-`VBSTUDIO_UPDATE_URL` で確認先を差し替えられる（開発中はこれを付けたときだけ起動時に確かめる）。
+`AEGIS_UPDATE_URL` で確認先を差し替えられる（開発中はこれを付けたときだけ起動時に確かめる）。
 
 ## テスト
 

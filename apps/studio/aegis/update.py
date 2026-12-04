@@ -25,7 +25,7 @@ from . import __version__
 
 log = logging.getLogger(__name__)
 
-# 配布場所の latest.json。VBSTUDIO_UPDATE_URL で差し替えられる（検証用）
+# 配布場所の latest.json。AEGIS_UPDATE_URL で差し替えられる（検証用）
 MANIFEST_URL = "https://github.com/SITEM-machine/vrc-volleyball-AEGIS/releases/latest/download/latest.json"
 TIMEOUT = 8  # 秒。ネットが無いときに長く待たせない
 CHUNK = 1024 * 1024
@@ -45,12 +45,12 @@ class Release:
 
 
 def manifest_url() -> str:
-    return os.environ.get("VBSTUDIO_UPDATE_URL") or MANIFEST_URL
+    return os.environ.get("AEGIS_UPDATE_URL") or MANIFEST_URL
 
 
 def auto_check_enabled() -> bool:
-    """起動時の確認は配布版だけ（開発中は VBSTUDIO_UPDATE_URL を付けたときだけ）。"""
-    return bool(getattr(sys, "frozen", False) or os.environ.get("VBSTUDIO_UPDATE_URL"))
+    """起動時の確認は配布版だけ（開発中は AEGIS_UPDATE_URL を付けたときだけ）。"""
+    return bool(getattr(sys, "frozen", False) or os.environ.get("AEGIS_UPDATE_URL"))
 
 
 def parse_version(v: str) -> tuple[int, ...]:
@@ -75,7 +75,7 @@ def _allowed(url: str) -> bool:
 def _open(url: str):
     if not _allowed(url):
         raise UpdateError(f"更新の取得先が安全ではありません: {url}")
-    req = urllib.request.Request(url, headers={"User-Agent": f"VBStudio/{__version__}"})
+    req = urllib.request.Request(url, headers={"User-Agent": f"AEGIS/{__version__}"})
     return urllib.request.urlopen(req, timeout=TIMEOUT)
 
 
@@ -112,19 +112,19 @@ def check(url: str | None = None) -> Release | None:
 def download_dir() -> Path:
     import tempfile
 
-    return Path(tempfile.gettempdir()) / "VBStudio-update"
+    return Path(tempfile.gettempdir()) / "AEGIS-update"
 
 
 def download(r: Release, progress: Callable[[float], bool] | None = None, dest: Path | None = None) -> Path:
     """インストーラーを落とし、SHA-256 が合えばその場所を返す。progress が False を返したら取りやめる。"""
     dest = dest or download_dir()
     dest.mkdir(parents=True, exist_ok=True)
-    for old in dest.glob("VBStudio-Setup-*"):  # 前回の残り
+    for old in dest.glob("AEGIS-Setup-*"):  # 前回の残り
         try:
             old.unlink()
         except OSError:
             pass
-    out = dest / f"VBStudio-Setup-{r.version}.exe"
+    out = dest / f"AEGIS-Setup-{r.version}.exe"
     part = out.with_name(out.name + ".part")
     h = hashlib.sha256()
     done = 0

@@ -1,7 +1,7 @@
 import numpy as np
 
-from vbstudio import court
-from vbstudio.analyze import classify_rally, contact_candidates, find_serve, is_serve_miss, label_plays
+from aegis import court
+from aegis.analyze import classify_rally, contact_candidates, find_serve, is_serve_miss, label_plays
 
 L = court.to_pixel(-8, 9)  # 左半面の中ほど
 R = court.to_pixel(8, 9)

@@ -12,7 +12,7 @@ $url = $urls[-1]  # SOURCE.txt に書く元の取り先
 $sha256 = "d81f1df9a5a09e246d64e8b92e9f674bb05bde97765f7a2e4c138c0c1f6d003b"
 
 $dest = Join-Path $PSScriptRoot "ffmpeg"
-$tmp = Join-Path ([IO.Path]::GetTempPath()) ("vbstudio-ffmpeg-" + [guid]::NewGuid())
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("aegis-ffmpeg-" + [guid]::NewGuid())
 New-Item -ItemType Directory $tmp | Out-Null
 try {
     $zip = Join-Path $tmp "ffmpeg.zip"

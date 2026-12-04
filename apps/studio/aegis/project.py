@@ -1,4 +1,4 @@
-"""試合フォルダ（%LOCALAPPDATA%/VBStudio/matches/<試合名>/）の読み書き。
+"""試合フォルダ（%LOCALAPPDATA%/AEGIS/matches/<試合名>/）の読み書き。
 
 - match.json   : 試合区間・表示名・解析状態（アプリが書いた試合の印）
 - video.mp4    : 取り込み時にコピーした録画（元の録画を動かしても開ける）
@@ -136,7 +136,7 @@ class Match:
         v = Path(self.video)
         if v.parent == self.folder:  # 試合フォルダ内の録画はフォルダごと動かせるよう名前だけ書く
             d["video"] = v.name
-        d["app"] = "vbstudio"
+        d["app"] = "aegis"
         d["version"] = 1
         tmp = self.json_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")

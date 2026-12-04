@@ -7,8 +7,8 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from vbstudio import update
-from vbstudio.update import Release, UpdateError
+from aegis import update
+from aegis.update import Release, UpdateError
 
 
 @pytest.mark.parametrize("cand,cur,newer", [
@@ -20,14 +20,14 @@ def test_is_newer(cand, cur, newer):
 
 
 def _manifest(**kw):
-    d = dict(version="0.2.0", url="https://example.com/VBStudio-Setup-0.2.0.exe", sha256="a" * 64, size=10)
+    d = dict(version="0.2.0", url="https://example.com/AEGIS-Setup-0.2.0.exe", sha256="a" * 64, size=10)
     d.update(kw)
     return json.dumps(d).encode()
 
 
 def test_parse_manifest_ok():
     r = update.parse_manifest(_manifest(sha256="A" * 64))
-    assert r == Release("0.2.0", "https://example.com/VBStudio-Setup-0.2.0.exe", "a" * 64, 10)
+    assert r == Release("0.2.0", "https://example.com/AEGIS-Setup-0.2.0.exe", "a" * 64, 10)
 
 
 @pytest.mark.parametrize("bad", [
@@ -51,9 +51,9 @@ def server(tmp_path):
 
 
 def _publish(root, base, version="0.2.0", body=b"installer-bytes" * 1000, sha=None):
-    (root / f"VBStudio-Setup-{version}.exe").write_bytes(body)
+    (root / f"AEGIS-Setup-{version}.exe").write_bytes(body)
     (root / "latest.json").write_text(json.dumps(dict(
-        version=version, url=f"{base}/VBStudio-Setup-{version}.exe",
+        version=version, url=f"{base}/AEGIS-Setup-{version}.exe",
         sha256=sha or hashlib.sha256(body).hexdigest(), size=len(body))), encoding="utf-8")
     return f"{base}/latest.json"
 
@@ -65,7 +65,7 @@ def test_check_and_download(server, tmp_path, monkeypatch):
     assert r and r.version == "0.2.0"
     seen = []
     out = update.download(r, progress=lambda x: seen.append(x) or True, dest=tmp_path / "dl")
-    assert out.read_bytes() == (root / "VBStudio-Setup-0.2.0.exe").read_bytes()
+    assert out.read_bytes() == (root / "AEGIS-Setup-0.2.0.exe").read_bytes()
     assert seen[-1] == pytest.approx(1.0)
 
 

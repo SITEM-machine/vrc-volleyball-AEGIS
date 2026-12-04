@@ -1,4 +1,4 @@
-"""VB Studio — VRC Volleyball の試合を記録・解析するデスクトップアプリ。"""
+"""AEGIS — VRC Volleyball の試合を記録・解析するデスクトップアプリ。"""
 from __future__ import annotations
 
 import logging
@@ -18,6 +18,7 @@ from .. import update
 from ..analyze import score_after
 from ..applog import install_excepthook, setup_logging
 from ..detect import probe
+from ..paths import migrate_legacy_home
 from ..project import CopyCancelled, Match, list_matches
 from . import theme
 from .components import Card, Thumbnailer, button, label, match_thumbnail
@@ -591,7 +592,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         from .worker import AnalysisQueue
 
-        self.setWindowTitle("VB Studio")
+        self.setWindowTitle("AEGIS")
         self.resize(1500, 960)
         self.queue = AnalysisQueue()
         self.stack = QStackedWidget()
@@ -668,7 +669,7 @@ class MainWindow(QMainWindow):
         if QMessageBox.question(
             self, "更新",
             f"新しい版 {r.version} があります（今は {__version__}）。{notes}\n\n"
-            f"今すぐ更新しますか？ 更新のあいだ VB Studio は閉じ、終わると開き直します。{busy}",
+            f"今すぐ更新しますか？ 更新のあいだ AEGIS は閉じ、終わると開き直します。{busy}",
         ) != QMessageBox.StandardButton.Yes:
             return
         th = _UpdateDownloadThread(r)
@@ -711,7 +712,7 @@ class MainWindow(QMainWindow):
         super().closeEvent(e)
 
 
-APP_MUTEX = "VBStudioAppMutex"  # インストーラー（packaging/installer.iss の AppMutex）と同じ名前
+APP_MUTEX = "AEGISAppMutex"  # インストーラー（packaging/installer.iss の AppMutex）と同じ名前
 
 
 def _hold_app_mutex():
@@ -733,14 +734,17 @@ class _CrashNotifier(QObject):
 
     def __init__(self):
         super().__init__()
-        self.message.connect(lambda text: QMessageBox.critical(None, "VB Studio", text))
+        self.message.connect(lambda text: QMessageBox.critical(None, "AEGIS", text))
 
 
 def main() -> None:
+    migrated = migrate_legacy_home()  # 旧名 VB Studio のデータを引き継ぐ（ログを開く前に移す）
     setup_logging()
+    if migrated is not None:
+        logging.getLogger(__name__).info("旧名 VB Studio のデータを %s に移しました", migrated)
     mutex = _hold_app_mutex()  # noqa: F841 閉じるまで参照を持つ
     app = QApplication(sys.argv)
-    app.setApplicationName("VB Studio")
+    app.setApplicationName("AEGIS")
     app.setApplicationVersion(__version__)
     notifier = _CrashNotifier()
     install_excepthook(notifier.message.emit)

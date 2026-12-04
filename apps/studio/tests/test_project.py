@@ -3,13 +3,13 @@ import json
 
 import pytest
 
-from vbstudio import project
-from vbstudio.project import VIDEO_NAME, CopyCancelled, Match, list_matches
+from aegis import project
+from aegis.project import VIDEO_NAME, CopyCancelled, Match, list_matches
 
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
-    monkeypatch.setenv("VBSTUDIO_HOME", str(tmp_path / "app"))
+    monkeypatch.setenv("AEGIS_HOME", str(tmp_path / "app"))
     src = tmp_path / "rec.mp4"
     src.write_bytes(b"x" * (3 * 1024 + 5))
     monkeypatch.setattr(project, "COPY_CHUNK", 1024)

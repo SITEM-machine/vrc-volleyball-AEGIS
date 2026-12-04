@@ -1,7 +1,7 @@
 import numpy as np
 
-from vbstudio import court
-from vbstudio.tracking import RallySpan, Tracklet, find_formation, follow_rotation
+from aegis import court
+from aegis.tracking import RallySpan, Tracklet, find_formation, follow_rotation
 
 # 片面の 4 区画（見下ろし画像の向き）。左半面は u<0、右半面は u>0
 LEFT = {"TL": (-13, 4), "TR": (-4, 4), "BR": (-4, 13), "BL": (-13, 13)}

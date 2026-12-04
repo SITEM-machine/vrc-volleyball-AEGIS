@@ -1,10 +1,10 @@
 """60fps の映像でも、30fps と同じ時間の場面から同じ解析結果になる。"""
 import numpy as np
 
-from vbstudio import court
-from vbstudio.analyze import classify_rally, contact_candidates, find_serve
-from vbstudio.points import extract_points
-from vbstudio.timebase import frames, per_frame
+from aegis import court
+from aegis.analyze import classify_rally, contact_candidates, find_serve
+from aegis.points import extract_points
+from aegis.timebase import frames, per_frame
 
 
 def _to_60(a: np.ndarray) -> np.ndarray:
@@ -88,7 +88,7 @@ def test_serve_miss_at_60fps():
 
 def test_player_tracking_at_60fps():
     # 1 人が 60fps で 2 秒歩き、途中 10 コマ（30fps の 5 コマぶん）見えない → 1 本の軌跡のまま
-    from vbstudio.tracking import track_players
+    from aegis.tracking import track_players
 
     rows, feats = [], []
     for f in range(120):

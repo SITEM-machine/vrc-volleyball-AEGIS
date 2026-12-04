@@ -3,7 +3,7 @@
 .tmp-ref-frame/
 tests/sample_videos/
 
-# VB Studio
+# AEGIS
 __pycache__/
 .pytest_cache/
 

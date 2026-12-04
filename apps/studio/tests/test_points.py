@@ -1,8 +1,8 @@
 import numpy as np
 
-from vbstudio.analyze import score_after
-from vbstudio.court import mas, mas_label, to_pixel
-from vbstudio.points import extract_points
+from aegis.analyze import score_after
+from aegis.court import mas, mas_label, to_pixel
+from aegis.points import extract_points
 
 
 def _timeline(*segments):

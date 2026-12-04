@@ -1,4 +1,4 @@
-"""アプリの設定（%LOCALAPPDATA%/VBStudio/settings.json）。
+"""アプリの設定（%LOCALAPPDATA%/AEGIS/settings.json）。
 
 試合フォルダには書かない。アンインストールで試合を残しても設定は消す（ADR 0080・0081）ため、
 「最後に開いた」日時や並びの選択はここに持つ。試合は試合フォルダの名前で引く。

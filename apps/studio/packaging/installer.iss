@@ -1,4 +1,4 @@
-﻿; VB Studio のインストーラー（Inno Setup 6）。packaging\build.ps1 から AppVersion を渡して作る。
+﻿; AEGIS のインストーラー（Inno Setup 6）。packaging\build.ps1 から AppVersion を渡して作る。
 ; - ユーザー単位で入れ（管理者権限なし）、「アプリの追加と削除」に登録する（ADR 0046）
 ; - アンインストールでは試合フォルダをすべて残すか、すべて消すかを一度だけ選ぶ（ADR 0047〜0051・0075）
 ; - アプリ設定とログはいつも消す（ADR 0080・0081）
@@ -9,20 +9,20 @@
 [Setup]
 ; AppId は変えない（変えると別のアプリとして入り、更新・アンインストールが分かれる）
 AppId={{F363DD30-4407-4685-8136-F9F78C3F16E1}
-AppName=VB Studio
+AppName=AEGIS
 AppVersion={#AppVersion}
-AppVerName=VB Studio {#AppVersion}
+AppVerName=AEGIS {#AppVersion}
 AppPublisher=SITEM
 VersionInfoVersion={#AppVersion}
-DefaultDirName={autopf}\VB Studio
+DefaultDirName={autopf}\AEGIS
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-UninstallDisplayIcon={app}\VBStudio.exe
-UninstallDisplayName=VB Studio
+UninstallDisplayIcon={app}\AEGIS.exe
+UninstallDisplayName=AEGIS
 OutputDir=..\dist
-OutputBaseFilename=VBStudio-Setup-{#AppVersion}
+OutputBaseFilename=AEGIS-Setup-{#AppVersion}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -37,23 +37,28 @@ Name: "desktopicon"; Description: "デスクトップにアイコンを作る"; 
 [InstallDelete]
 ; 版を上げたときに古い版の部品が残らないよう、入れ直す前に消す
 Type: filesandordirs; Name: "{app}\_internal"
+; 旧名 VB Studio の exe とショートカット（入れ先と AppId は引き継ぐ）
+Type: files; Name: "{app}\VBStudio.exe"
+Type: files; Name: "{autoprograms}\VB Studio.lnk"
+Type: files; Name: "{autodesktop}\VB Studio.lnk"
 
 [Files]
-Source: "..\dist\VBStudio\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\AEGIS\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\VB Studio"; Filename: "{app}\VBStudio.exe"
-Name: "{autodesktop}\VB Studio"; Filename: "{app}\VBStudio.exe"; Tasks: desktopicon
+Name: "{autoprograms}\AEGIS"; Filename: "{app}\AEGIS.exe"
+Name: "{autodesktop}\AEGIS"; Filename: "{app}\AEGIS.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\VBStudio.exe"; Description: "VB Studio を起動する"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\AEGIS.exe"; Description: "AEGIS を起動する"; Flags: nowait postinstall skipifsilent
 ; アプリからの自動更新（/UPDATE=1）では、終わったら黙って開き直す
-Filename: "{app}\VBStudio.exe"; Flags: nowait; Check: IsUpdate
+Filename: "{app}\AEGIS.exe"; Flags: nowait; Check: IsUpdate
 
 [Code]
 const
-  { 起動中の VB Studio が持つ名前付きミューテックス（vbstudio/ui/app.py の APP_MUTEX） }
-  AppMutexName = 'VBStudioAppMutex';
+  { 起動中の AEGIS が持つ名前付きミューテックス（aegis/ui/app.py の APP_MUTEX）。
+    旧名 VB Studio の版から自動更新するときは旧名のほうを持っているので、両方見る }
+  AppMutexName = 'AEGISAppMutex,VBStudioAppMutex';
 
 var
   DeleteMatches: Boolean;
@@ -63,7 +68,7 @@ begin
   Result := ExpandConstant('{param:UPDATE|0}') = '1';
 end;
 
-{ VB Studio が閉じるまで待つ。Wait 秒たっても閉じなければ、人に閉じてもらう（サイレントなら諦める） }
+{ AEGIS が閉じるまで待つ。Wait 秒たっても閉じなければ、人に閉じてもらう（サイレントなら諦める） }
 function WaitAppClosed(WaitSeconds: Integer; Silent: Boolean): Boolean;
 var
   i: Integer;
@@ -84,7 +89,7 @@ begin
       Result := False;
       Exit;
     end;
-    if MsgBox('VB Studio が起動しています。閉じてから「再試行」を押してください。', mbError, MB_RETRYCANCEL) = IDCANCEL then
+    if MsgBox('AEGIS が起動しています。閉じてから「再試行」を押してください。', mbError, MB_RETRYCANCEL) = IDCANCEL then
     begin
       Result := False;
       Exit;
@@ -104,8 +109,28 @@ end;
 
 function DataDir(): String;
 begin
-  { アプリの app_home() と同じ場所（vbstudio/paths.py）。/VBSTUDIODATA= は検証用に別の場所を指すときだけ使う }
-  Result := ExpandConstant('{param:VBSTUDIODATA|{localappdata}\VBStudio}');
+  { アプリの app_home() と同じ場所（aegis/paths.py）。/AEGISDATA= は検証用に別の場所を指すときだけ使う }
+  Result := ExpandConstant('{param:AEGISDATA|{localappdata}\AEGIS}');
+end;
+
+{ 旧名 VB Studio のデータ（%LOCALAPPDATA%\VBStudio）を、新しい場所がまだ無ければ移す。
+  アプリも起動時に同じことをする（aegis/paths.py の migrate_legacy_home）。起動前にアンインストールされても残らないよう、ここでも移す }
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  OldDir: String;
+begin
+  if CurStep <> ssPostInstall then
+    Exit;
+  if ExpandConstant('{param:AEGISDATA|}') <> '' then
+    Exit;
+  OldDir := ExpandConstant('{localappdata}\VBStudio');
+  if DirExists(OldDir) and not DirExists(DataDir()) then
+  begin
+    if RenameFile(OldDir, DataDir()) then
+      RenameFile(DataDir() + '\logsbstudio.log', DataDir() + '\logsegis.log')
+    else
+      Log('旧名のデータを移せませんでした: ' + OldDir);
+  end;
 end;
 
 { アプリが書いた印（match.json）がある試合フォルダだけを集める（ADR 0048・0078） }
@@ -194,7 +219,7 @@ begin
     { 消せなかったフォルダは残し、アンインストールは終える（ADR 0051） }
     if (Failed <> '') and not UninstallSilent() then
       MsgBox('次の試合フォルダは消せませんでした（使用中か、権限がありません）。' + #13#10 +
-        'VB Studio のアンインストールは終わっています。必要なら手で消してください。' + #13#10#13#10 + Failed,
+        'AEGIS のアンインストールは終わっています。必要なら手で消してください。' + #13#10#13#10 + Failed,
         mbInformation, MB_OK);
   end;
   RemoveDir(DataDir());

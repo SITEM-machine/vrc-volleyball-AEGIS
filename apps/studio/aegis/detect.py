@@ -48,11 +48,11 @@ def _tool(name: str, env: str) -> str:
 
 
 def ffmpeg_exe() -> str:
-    return _tool("ffmpeg", "VBSTUDIO_FFMPEG")
+    return _tool("ffmpeg", "AEGIS_FFMPEG")
 
 
 def ffprobe_exe() -> str:
-    return _tool("ffprobe", "VBSTUDIO_FFPROBE")
+    return _tool("ffprobe", "AEGIS_FFPROBE")
 
 
 @dataclass
