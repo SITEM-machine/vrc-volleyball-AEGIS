@@ -611,7 +611,7 @@ class MainWindow(QMainWindow):
         self.show_home()
         self._update_thread: QThread | None = None
         if update.auto_check_enabled():  # 起動を止めないよう、画面が出てから裏で確かめる（ADR 0045）
-            QTimer.singleShot(3000, lambda: self.check_update(manual=False))
+            QTimer.singleShot(4500, lambda: self.check_update(manual=False))  # 起動の演出（約 3.3 秒）が終わってから
         # 前回終了時に走っていた・待っていた解析は自動で続ける（人が止めたものは除く）
         for m in sorted(list_matches(), key=lambda m: m.created):
             if m.analysis.status in ("pending", "detecting", "analyzing"):
@@ -759,5 +759,13 @@ def main() -> None:
     install_excepthook(notifier.message.emit)
     theme.apply(app)
     w = MainWindow()
+    # 起動の演出は本体の上に重ねて流し、最後にマークの中心から開いて試合一覧を見せる。
+    # 画面に出してから時計を動かすので、最初の描画の重さで演出が途中で止まらない。
+    from .splash import BootOverlay
+
+    boot = BootOverlay(w, __version__)
+    boot.set_match_count(len(list_matches()))
     w.show()
+    app.processEvents()
+    boot.start()
     sys.exit(app.exec())
