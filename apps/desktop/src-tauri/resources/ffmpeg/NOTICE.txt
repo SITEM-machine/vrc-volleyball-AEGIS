@@ -1,3 +1,0 @@
-ffmpeg と ffprobe は FFmpeg essentials build 9.0.2（GPL）です。
-このアプリとは別の実行ファイルとして同梱し、計測と書き出しのときだけ起動します。
-ソース: https://github.com/GyanD/codexffmpeg/releases/tag/9.0.2
