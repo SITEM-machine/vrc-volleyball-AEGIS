@@ -70,3 +70,63 @@ def test_find_obs_and_spout(tmp_path):
     assert not obs.has_spout_plugin(exe, pd)
     (pd / "obs-studio" / "plugins" / "win-spout").mkdir(parents=True)
     assert obs.has_spout_plugin(exe, pd)
+
+
+@pytest.mark.parametrize("names, vendor, encoder", [
+    (["NVIDIA GeForce RTX 4070"], "nvidia", "nvenc"),
+    (["AMD Radeon RX 7800 XT"], "amd", "amd"),
+    (["Intel(R) UHD Graphics 770"], "intel", "qsv"),
+    (["Intel(R) UHD Graphics 770", "NVIDIA GeForce RTX 3060"], "nvidia", "nvenc"),  # 内蔵より外付けを選ぶ
+    (["Microsoft Basic Display Adapter"], None, "x264"),
+    ([], None, "x264"),
+])
+def test_encoder_follows_gpu(names, vendor, encoder):
+    assert obs.gpu_vendor(names) == vendor
+    assert obs.encoder_for(vendor)[0] == encoder
+
+
+def test_install_writes_encoder_for_this_pc(src, tmp_path):
+    cfg = tmp_path / "obs-studio"
+    obs.install(src, cfg, encoder="x264")
+    assert obs.record_encoder(cfg) == "x264"
+    assert obs.encoder_label(obs.record_encoder(cfg)) == "ソフトウェア (x264)"
+    ini = (cfg / "basic" / "profiles" / obs.PROFILE / "basic.ini").read_text(encoding="utf-8-sig")
+    assert "BaseCX=3840" in ini            # ほかの設定はそのまま
+
+
+def test_record_dir_default_and_change(src, tmp_path, monkeypatch):
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    cfg = tmp_path / "obs-studio"
+    assert obs.record_dir(cfg) is None      # 設定が入っていない
+    with pytest.raises(obs.ObsError):
+        obs.set_record_dir(tmp_path / "rec", cfg)
+    obs.install(src, cfg)
+    assert obs.record_dir(cfg) == tmp_path / "home" / "Videos"
+    obs.set_record_dir(tmp_path / "録画", cfg)
+    assert obs.record_dir(cfg) == tmp_path / "録画"
+    assert (tmp_path / "録画").is_dir()
+    obs.install(src, cfg)                    # 入れ直しても保存先は残る
+    assert obs.record_dir(cfg) == tmp_path / "録画"
+
+
+def test_latest_recording(tmp_path):
+    import os
+    assert obs.latest_recording(None) is None
+    assert obs.latest_recording(tmp_path / "none") is None
+    old, new = tmp_path / "a.mp4", tmp_path / "b.MP4"
+    for i, p in enumerate((old, new, tmp_path / "c.mkv")):
+        p.write_bytes(b"")
+        os.utime(p, (1000 + i, 1000 + i))
+    assert obs.latest_recording(tmp_path) == new
+
+
+def test_readiness_counts_missing_steps(src, tmp_path, monkeypatch):
+    monkeypatch.setattr(obs, "find_obs", lambda: None)
+    r = obs.readiness(tmp_path / "obs-studio")
+    assert r.remaining == 3
+    exe = tmp_path / "obs64.exe"
+    monkeypatch.setattr(obs, "find_obs", lambda: exe)
+    monkeypatch.setattr(obs, "has_spout_plugin", lambda e: True)
+    cfg = tmp_path / "obs-studio"
+    obs.install(src, cfg)
+    assert obs.readiness(cfg).remaining == 0

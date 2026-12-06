@@ -6,24 +6,27 @@ import shutil
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QIcon, QPixmap
+from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit, QMainWindow,
     QMenu, QMessageBox, QProgressBar, QProgressDialog, QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from .. import __version__
-from .. import obs, update
+from .. import obs, recording_check, settings, tutorial, update
 from ..analyze import score_after
 from ..applog import install_excepthook, setup_logging
 from ..detect import probe
+from ..messages import explain
 from ..paths import migrate_legacy_home
 from ..project import CopyCancelled, Match, list_matches
 from . import theme
 from .instance import acquire_app_mutex, release_app_mutex
 from .components import Card, RangeSlider, Thumbnailer, button, label, match_thumbnail
 from .review import ReviewPage
+from .setup import SetupPage
+from .tutorial import TutorialPage
 from .video import VideoReader
 from .widgets import VideoView, fmt_time
 
@@ -191,21 +194,10 @@ class HomePage(QWidget):
         head.addStretch()
         head.addWidget(label(f"v{__version__}", "sub"))
         head.addWidget(button("更新を確認", "ghost", lambda: win.check_update(manual=True)))
-        # 録画は OBS で撮る（ADR 0197）。OBS の操作は 1 つのプルダウンにまとめ、
-        # 入っていなければ「インストール」だけを出す。
-        self.obs_menu = QMenu(self)
-        self.obs_menu.setToolTipsVisible(True)
-        self.obs_install = self.obs_menu.addAction("OBS をインストール", self._obs_download)
-        self.obs_install.setToolTip("OBS Studio の入手ページをブラウザで開きます")
-        self.obs_setup = self.obs_menu.addAction("OBS に設定を入れる", self._obs_setup)
-        self.obs_setup.setToolTip("試合を撮るためのプロファイルとシーンを OBS に入れます")
-        self.obs_open = self.obs_menu.addAction("OBS を開く", self._obs_open)
-        # 開くたびに OBS の有無を見直す（ホームに戻らずに OBS を入れた場合にも追いつく）
-        self.obs_menu.aboutToShow.connect(self.refresh_obs)
-        self.obs_button = button("OBS  ▾", "ghost", tip="OBS の入手・設定・起動")
-        self.obs_button.setMenu(self.obs_menu)
-        self.obs_button.setStyleSheet("QPushButton::menu-indicator { width: 0; image: none; }")
-        head.addWidget(self.obs_button)
+        # 使い方の紹介と撮影の準備（OBS・Spout2・録画設定）はそれぞれの画面にまとめる（ADR 0199）
+        head.addWidget(button("チュートリアル", "ghost", win.show_tutorial, tip="使い方を最初から紹介します"))
+        self.setup_button = button("撮影の準備", "ghost", win.show_setup, tip="OBS と録画の設定を確かめます")
+        head.addWidget(self.setup_button)
         head.addWidget(button("＋  試合を取り込む", "primary", win.show_import))
         root.addLayout(head)
         root.addSpacing(16)
@@ -241,64 +233,11 @@ class HomePage(QWidget):
 
     # ------------------------------------------------------------------ OBS
     def refresh_obs(self) -> None:
-        exe = obs.find_obs()
-        installed = obs.is_installed()
-        self.obs_install.setVisible(exe is None)
-        self.obs_setup.setVisible(exe is not None)
-        self.obs_open.setVisible(exe is not None)
-        self.obs_setup.setText("OBS の設定を入れ直す" if installed else "OBS に設定を入れる")
-        self.obs_open.setToolTip("AEGIS 用のプロファイルとシーンで OBS を開きます" if installed else "OBS を開きます")
-
-    def _obs_download(self) -> None:
-        QDesktopServices.openUrl(QUrl(obs.DOWNLOAD_URL))
-        QMessageBox.information(
-            self, "OBS",
-            "ブラウザで OBS Studio の入手ページを開きました。\n"
-            "インストールが終わると、「OBS」のメニューに「OBS に設定を入れる」と「OBS を開く」が出ます。")
-
-    def _obs_setup(self) -> None:
-        if obs.is_running():
-            QMessageBox.information(self, "OBS", "OBS が開いています。\nOBS を閉じてから、もう一度押してください。")
-            return
-        if obs.existing() and QMessageBox.question(
-            self, "OBS",
-            "AEGIS 用の設定はもう OBS に入っています。入れ直しますか？\n"
-            "今の設定は名前に日時を付けて残し、録画の保存先は引き継ぎます。",
-        ) != QMessageBox.StandardButton.Yes:
-            return
-        try:
-            obs.install()
-        except obs.ObsError as e:
-            QMessageBox.warning(self, "OBS", str(e))
-            return
-        logging.getLogger(__name__).info("OBS に AEGIS の設定を入れました")
-        self.refresh_obs()
-        exe = obs.find_obs()
-        spout = "" if exe and obs.has_spout_plugin(exe) else (
-            "<p><b>Spout2 プラグインが見つかりません。</b> 無いと映像が映りません。"
-            f'<a href="{obs.SPOUT_PLUGIN_URL}">入手ページ</a>から入れてください。</p>')
-        box = QMessageBox(self)
-        box.setWindowTitle("OBS")
-        box.setTextFormat(Qt.TextFormat.RichText)
-        box.setText(
-            f"<p>OBS にプロファイル「{obs.PROFILE}」とシーンコレクション「{obs.COLLECTION}」を入れました。</p>"
-            f"{spout}<p>OBS を開きますか？</p>")
-        box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
-        if box.exec() == QMessageBox.StandardButton.Yes:
-            self._obs_open()
-
-    def _obs_open(self) -> None:
-        exe = obs.find_obs()
-        if exe is None:
-            self.refresh_obs()
-            return
-        if obs.is_running():
-            QMessageBox.information(self, "OBS", "OBS はもう開いています。")
-            return
-        try:
-            obs.launch(exe)
-        except obs.ObsError as e:
-            QMessageBox.warning(self, "OBS", str(e))
+        left = obs.readiness().remaining
+        self.setup_button.setText(f"撮影の準備（あと {left} つ）" if left else "撮影の準備 ✓")
+        # 済んでいないあいだは目立たせる。取り込みのボタン（primary）とは並ばないよう枠線で示す
+        self.setup_button.setStyleSheet(
+            f"color: {theme.ACCENT}; font-weight: 700; border: 1px solid {theme.ACCENT}; border-radius: 8px;" if left else "")
 
     def refresh(self) -> None:
         self.refresh_obs()
@@ -354,6 +293,7 @@ class DropZone(Card):
     def __init__(self, on_file):
         super().__init__(clickable=True)
         self.on_file = on_file
+        self.start_dir = ""
         self.setAcceptDrops(True)
         self.setMinimumHeight(260)
         lay = QVBoxLayout(self)
@@ -374,7 +314,7 @@ class DropZone(Card):
         self.clicked.connect(self._pick)
 
     def _pick(self):
-        path, _ = QFileDialog.getOpenFileName(self, "録画を選ぶ", "", "MP4 (*.mp4)")
+        path, _ = QFileDialog.getOpenFileName(self, "録画を選ぶ", self.start_dir, "MP4 (*.mp4)")
         if path:
             self.on_file(path)
 
@@ -408,7 +348,7 @@ class _CopyThread(QThread):
             pass
         except Exception as e:  # noqa: BLE001
             logging.getLogger(__name__).exception("録画のコピーに失敗: %s", self.args.get("video"))
-            self.failed.emit(str(e))
+            self.failed.emit(explain(e))
 
 
 class ImportPage(QWidget):
@@ -436,9 +376,27 @@ class ImportPage(QWidget):
         self.stack = QStackedWidget()
         root.addWidget(self.stack, 1)
 
-        # ① 選ぶ
+        # ① 選ぶ。録画の保存先に最新の録画があれば、探さずにそのまま選べる（ADR 0201）
+        pick = QWidget()
+        pkl = QVBoxLayout(pick)
+        pkl.setContentsMargins(0, 0, 0, 0)
+        pkl.setSpacing(14)
+        self.latest_card = Card()
+        lc = QHBoxLayout(self.latest_card)
+        lc.setContentsMargins(22, 16, 22, 16)
+        lc.setSpacing(14)
+        col = QVBoxLayout()
+        col.addWidget(label("最新の録画", "h2"))
+        self.latest_label = label("", "sub", wrap=True)
+        col.addWidget(self.latest_label)
+        lc.addLayout(col, 1)
+        lc.addWidget(button("これを取り込む", "primary", lambda: self.latest and self._load(str(self.latest))))
+        pkl.addWidget(self.latest_card)
+        self.latest: Path | None = None
         self.drop = DropZone(self._load)
-        self.stack.addWidget(self.drop)
+        pkl.addWidget(self.drop)
+        pkl.addStretch()
+        self.stack.addWidget(pick)
 
         # ② 区間 ③ 名前
         page = QWidget()
@@ -504,6 +462,14 @@ class ImportPage(QWidget):
         self._close_reader()
         self.info = None
         self.path = None
+        self.latest = obs.latest_recording(obs.record_dir())
+        if self.latest is not None:
+            import datetime
+            st = self.latest.stat()
+            when = datetime.datetime.fromtimestamp(st.st_mtime).strftime("%m/%d %H:%M")
+            self.latest_label.setText(f"{self.latest.name}　・　{when} に録画　・　{st.st_size / 1e9:.1f} GB　（{self.latest.parent}）")
+        self.latest_card.setVisible(self.latest is not None)
+        self.drop.start_dir = str(obs.record_dir() or "")
         self._set_step(1)
 
     def _close_reader(self):
@@ -518,13 +484,19 @@ class ImportPage(QWidget):
     def _load(self, path: str):
         try:
             info = probe(path)
-        except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "録画", f"この録画は読めませんでした。\n{e}")
+        except Exception:  # noqa: BLE001
+            logging.getLogger(__name__).exception("録画を読めません: %s", path)
+            QMessageBox.warning(
+                self, "録画",
+                "この録画は読めませんでした。\n録画が終わる前のファイル（OBS で録画停止を押していない）か、壊れている可能性があります。")
             return
-        if (info.width, info.height) not in ((3840, 1080), (7680, 2160)):
+        bad = [f for f in recording_check.check_format(info.width, info.height, info.fps)
+               if f.level == recording_check.NG]
+        if bad:
+            text = "\n\n".join(f"・{f.title}\n　→ {f.fix}" for f in bad)
             r = QMessageBox.question(
                 self, "録画",
-                f"この録画は {info.width}×{info.height} です。\n左に見下ろし・右に横が並んだ 2 画面の録画（3840×1080 など）でないと、うまく解析できません。\n続けますか？",
+                f"この録画は AEGIS の形と違うため、うまく解析できません。\n\n{text}\n\nそれでも続けますか？",
             )
             if r != QMessageBox.StandardButton.Yes:
                 return
@@ -678,7 +650,9 @@ class MainWindow(QMainWindow):
         self.home = HomePage(self)
         self.import_page = ImportPage(self)
         self.review_page = ReviewPage(self)
-        for p in (self.home, self.import_page, self.review_page):
+        self.setup_page = SetupPage(self)
+        self.tutorial_page = TutorialPage(self)
+        for p in (self.home, self.import_page, self.review_page, self.setup_page, self.tutorial_page):
             self.stack.addWidget(p)
         self.queue.changed.connect(self._on_queue_changed)
         self._pending: set[str] = set()
@@ -686,7 +660,11 @@ class MainWindow(QMainWindow):
         self._timer.setInterval(700)
         self._timer.timeout.connect(self._flush)
         self._timer.start()
-        self.show_home()
+        # 初回起動ではチュートリアルから始める（前の版から試合を持っている人は初回ではない）
+        if not settings.flag(tutorial.SEEN_FLAG) and not list_matches():
+            self.show_tutorial()
+        else:
+            self.show_home()
         self._update_thread: QThread | None = None
         if update.auto_check_enabled():  # 起動を止めないよう、画面が出てから裏で確かめる（ADR 0045）
             QTimer.singleShot(4500, lambda: self.check_update(manual=False))  # 起動の演出（約 3.3 秒）が終わってから
@@ -712,6 +690,15 @@ class MainWindow(QMainWindow):
     def show_home(self):
         self.home.refresh()
         self.stack.setCurrentWidget(self.home)
+
+    def show_setup(self):
+        self.stack.setCurrentWidget(self.setup_page)
+        self.setup_page.refresh()
+
+    def show_tutorial(self):
+        self.tutorial_page.start()
+        self.stack.setCurrentWidget(self.tutorial_page)
+        self.tutorial_page.setFocus()
 
     def show_import(self):
         self.import_page.reset()
@@ -785,9 +772,12 @@ class MainWindow(QMainWindow):
         QApplication.quit()
 
     def changeEvent(self, e):
-        # OBS を入れて戻ってきたときに、「インストール」から「開く」へ切り替える
-        if e.type() == QEvent.Type.ActivationChange and self.isActiveWindow() and self.stack.currentWidget() is self.home:
-            self.home.refresh_obs()
+        # OBS やプラグインを入れて戻ってきたときに、済んだ手順へ ✓ を付け直す
+        if e.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
+            if self.stack.currentWidget() is self.home:
+                self.home.refresh_obs()
+            elif self.stack.currentWidget() is self.setup_page:
+                self.setup_page.refresh()
         super().changeEvent(e)
 
     def closeEvent(self, e):

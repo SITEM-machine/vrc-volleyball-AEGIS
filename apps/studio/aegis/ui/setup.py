@@ -1,0 +1,325 @@
+"""撮影の準備（初回セットアップの案内）。
+
+OBS や Spout を知らない人でも、上から順に押していけば撮影できる状態になるよう、
+手順ごとに「済んだか」をアプリが確かめて ✓ を付け、足りないものはその場で案内する。
+初回起動（試合が 1 つも無く、準備が済んでいない）ときに開き、ホームの「撮影の準備」からも開ける。
+"""
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QThread, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QGuiApplication
+from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget
+
+from .. import obs, recording_check
+from . import theme
+from .components import Card, button, label
+
+log = logging.getLogger(__name__)
+
+GREEN = "#1FA971"
+
+
+class _Step(Card):
+    """手順 1 つ分の行。左に番号か ✓、真ん中に説明、右に操作。"""
+
+    def __init__(self, number: int, title: str):
+        super().__init__()
+        self.number = number
+        row = QHBoxLayout(self)
+        row.setContentsMargins(22, 18, 22, 18)
+        row.setSpacing(18)
+        self.badge = QLabel()
+        self.badge.setFixedSize(38, 38)
+        self.badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        row.addWidget(self.badge, 0, Qt.AlignmentFlag.AlignTop)
+        col = QVBoxLayout()
+        col.setSpacing(4)
+        self.title = label(title, "h2")
+        self.state = label("", wrap=True)
+        self.detail = label("", "sub", wrap=True)
+        self.detail.setTextFormat(Qt.TextFormat.RichText)
+        self.detail.setOpenExternalLinks(True)
+        col.addWidget(self.title)
+        col.addWidget(self.state)
+        col.addWidget(self.detail)
+        col.addStretch()
+        row.addLayout(col, 1)
+        self.actions = QHBoxLayout()
+        self.actions.setSpacing(8)
+        row.addLayout(self.actions)
+
+    def add_action(self, b: QPushButton) -> QPushButton:
+        self.actions.addWidget(b, 0, Qt.AlignmentFlag.AlignVCenter)
+        return b
+
+    def set_state(self, done: bool, state: str, detail: str = "", blocked: bool = False) -> None:
+        if done:
+            self.badge.setText("✓")
+            self.badge.setStyleSheet(
+                f"background: {GREEN}; color: white; border-radius: 19px; font-size: 18px; font-weight: 800;")
+            self.state.setStyleSheet(f"color: {GREEN}; font-weight: 700;")
+        else:
+            bg = "#C3C7D1" if blocked else theme.ACCENT
+            self.badge.setText(str(self.number))
+            self.badge.setStyleSheet(
+                f"background: {bg}; color: white; border-radius: 19px; font-size: 16px; font-weight: 800;")
+            self.state.setStyleSheet(f"color: {theme.SUB if blocked else theme.TEXT}; font-weight: 700;")
+        self.state.setText(state)
+        self.detail.setText(detail)
+        self.detail.setVisible(bool(detail))
+
+
+class _CheckThread(QThread):
+    done = Signal(list)
+
+    def __init__(self, path: Path):
+        super().__init__()
+        self.path = path
+
+    def run(self):
+        self.done.emit(recording_check.check(self.path))
+
+
+_MARK = {recording_check.OK: ("✓", GREEN), recording_check.WARN: ("!", "#D99A00"), recording_check.NG: ("✗", theme.RED)}
+
+
+def findings_html(findings: list) -> str:
+    rows = []
+    for f in findings:
+        mark, color = _MARK[f.level]
+        fix = f'<br><span style="color:{theme.SUB};">→ {f.fix}</span>' if f.fix else ""
+        rows.append(f'<p style="margin:4px 0;"><b style="color:{color};">{mark}</b>　{f.title}{fix}</p>')
+    return "".join(rows)
+
+
+class SetupPage(QWidget):
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        root = QVBoxLayout(self)
+        root.setContentsMargins(36, 28, 36, 20)
+        head = QHBoxLayout()
+        col = QVBoxLayout()
+        col.addWidget(label("撮影の準備", "title"))
+        col.addWidget(label("上から順に進めると、AEGIS に取り込める形で試合を録画できるようになります。"
+                            "済んだ手順には ✓ が付きます。", "sub", wrap=True))
+        head.addLayout(col, 1)
+        head.addWidget(button("もう一度確かめる", "ghost", self.refresh))
+        head.addWidget(button("ホームへ", "ghost", win.show_home))
+        root.addLayout(head)
+        root.addSpacing(16)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        inner = QWidget()
+        steps = QVBoxLayout(inner)
+        steps.setSpacing(14)
+        steps.setContentsMargins(0, 0, 0, 0)
+
+        self.s_obs = _Step(1, "OBS Studio を入れる")
+        self.b_obs = self.s_obs.add_action(button("入手ページを開く", "primary", self._open_obs_download))
+        self.s_spout = _Step(2, "Spout2 プラグインを入れる")
+        self.b_spout = self.s_spout.add_action(button("入手ページを開く", "primary", self._open_spout_download))
+        self.s_profile = _Step(3, "AEGIS の録画設定を OBS に入れる")
+        self.b_profile = self.s_profile.add_action(button("設定を入れる", "primary", self._install))
+        self.s_folder = _Step(4, "録画の保存先を決める")
+        self.b_folder_open = self.s_folder.add_action(button("フォルダを開く", None, self._open_folder))
+        self.b_folder = self.s_folder.add_action(button("変える…", None, self._choose_folder))
+        self.s_check = _Step(5, "テスト録画で確かめる")
+        self.b_check_latest = self.s_check.add_action(button("最新の録画で確かめる", "primary", self._check_latest))
+        self.b_check_pick = self.s_check.add_action(button("ファイルを選ぶ…", None, self._check_pick))
+        self._check_thread: _CheckThread | None = None
+        self._check_result: tuple[Path, list] | None = None
+        for s in (self.s_obs, self.s_spout, self.s_profile, self.s_folder, self.s_check):
+            steps.addWidget(s)
+
+        self.done = Card()
+        dl = QHBoxLayout(self.done)
+        dl.setContentsMargins(22, 18, 22, 18)
+        self.done_text = label("", wrap=True)
+        dl.addWidget(self.done_text, 1)
+        self.b_launch = button("OBS を開く", "primary", self._launch)
+        dl.addWidget(self.b_launch)
+        steps.addWidget(self.done)
+        steps.addStretch()
+        scroll.setWidget(inner)
+        root.addWidget(scroll, 1)
+
+    # ------------------------------------------------------------------ 表示
+    def refresh(self) -> None:
+        r = obs.readiness()
+        self.r = r
+
+        if r.exe:
+            self.s_obs.set_state(True, "入っています")
+        else:
+            self.s_obs.set_state(
+                False, "まだ入っていません",
+                "VRChat の画面を録画する無料のソフトです。入手ページで「Windows」を選んで落とし、"
+                "インストーラーを実行してください。入れ終わったらこの画面に戻ると、自動で ✓ が付きます。")
+        self.b_obs.setVisible(r.exe is None)
+
+        if r.spout:
+            self.s_spout.set_state(True, "入っています")
+        elif r.exe is None:
+            self.s_spout.set_state(False, "先に OBS Studio を入れてください", blocked=True)
+        else:
+            self.s_spout.set_state(
+                False, "まだ入っていません",
+                "VRChat から送られる 2 つの映像（見下ろしと横）を OBS で受け取るための追加機能です。"
+                "入手ページの一番上の版から <b>…Installer.exe</b> を落とし、OBS を閉じてから実行してください。")
+        self.b_spout.setVisible(r.exe is not None and not r.spout)
+
+        if r.installed:
+            self.s_profile.set_state(
+                True, "入っています",
+                f"録画方式: {obs.encoder_label(r.encoder)}。解像度 3840×1080・60fps、左に見下ろし・右に横の並びで録画します。")
+            self.b_profile.setText("入れ直す")
+            self.b_profile.setProperty("kind", "ghost")
+        elif r.exe is None:
+            self.s_profile.set_state(False, "先に OBS Studio を入れてください", blocked=True)
+        else:
+            self.s_profile.set_state(
+                False, "まだ入っていません",
+                "解像度・fps・画面の並びを AEGIS に合わせた設定を OBS に入れます。"
+                "この PC のグラフィックスに合う録画方式も自動で選びます。OBS は閉じておいてください。")
+            self.b_profile.setText("設定を入れる")
+            self.b_profile.setProperty("kind", "primary")
+        self.b_profile.style().unpolish(self.b_profile)
+        self.b_profile.style().polish(self.b_profile)
+        self.b_profile.setVisible(r.exe is not None)
+
+        if r.installed and r.record_dir:
+            self.s_folder.set_state(True, str(r.record_dir), "OBS で録画したファイルはここに入ります。AEGIS もここから最新の録画を探します。")
+        else:
+            self.s_folder.set_state(False, "録画設定を入れると決められます", blocked=True)
+        self.b_folder.setVisible(r.installed)
+        self.b_folder_open.setVisible(r.installed and r.record_dir is not None and r.record_dir.is_dir())
+
+        self._refresh_check()
+
+        if r.remaining == 0:
+            self.done_text.setText("<b>準備ができました。</b> OBS を開き、VRChat で映像を 2 本送ってから録画を始めてください。")
+        else:
+            self.done_text.setText(f"あと {r.remaining} つで準備ができます。")
+        self.b_launch.setEnabled(r.exe is not None)
+
+    def _refresh_check(self) -> None:
+        r = self.r
+        busy = self._check_thread is not None
+        latest = obs.latest_recording(r.record_dir) if r.installed else None
+        self.b_check_latest.setVisible(latest is not None)
+        self.b_check_latest.setEnabled(not busy)
+        self.b_check_pick.setEnabled(not busy)
+        if busy:
+            self.s_check.set_state(False, f"確かめています…（{self._check_thread.path.name}）", blocked=True)
+        elif self._check_result:
+            path, findings = self._check_result
+            ok = recording_check.passed(findings)
+            self.s_check.set_state(
+                ok, f"{path.name}: " + ("この形で撮れば解析できます" if ok else "直すところがあります"),
+                findings_html(findings))
+        else:
+            self.s_check.set_state(
+                False, "まだ確かめていません",
+                "OBS で VRChat の映像を受け取った状態で、10 秒ほど録画して止めてください。"
+                "その録画を読んで、解像度・fps・左右の並び・コートの位置・スコア表示が正しく撮れているかを判定します。",
+                blocked=not r.installed)
+
+    def _check_latest(self) -> None:
+        latest = obs.latest_recording(self.r.record_dir)
+        if latest:
+            self._run_check(latest)
+
+    def _check_pick(self) -> None:
+        start = str(self.r.record_dir or obs.default_record_dir())
+        f, _ = QFileDialog.getOpenFileName(self, "テスト録画", start, "録画 (*.mp4);;すべて (*.*)")
+        if f:
+            self._run_check(Path(f))
+
+    def _run_check(self, path: Path) -> None:
+        th = _CheckThread(path)
+        th.done.connect(lambda findings: self._checked(path, findings))
+        self._check_thread = th
+        th.start()
+        self._refresh_check()
+
+    def _checked(self, path: Path, findings: list) -> None:
+        self._check_thread = None
+        self._check_result = (path, findings)
+        log.info("テスト録画の確認 %s: %s", path, [(f.level, f.title) for f in findings])
+        self._refresh_check()
+
+    def showEvent(self, e):
+        self.refresh()
+        super().showEvent(e)
+
+    # ------------------------------------------------------------------ 操作
+    def _open_obs_download(self) -> None:
+        QDesktopServices.openUrl(QUrl(obs.DOWNLOAD_URL))
+
+    def _open_spout_download(self) -> None:
+        QDesktopServices.openUrl(QUrl(obs.SPOUT_PLUGIN_URL))
+
+    def _obs_closed(self, doing: str) -> bool:
+        if obs.is_running():
+            QMessageBox.information(self, "撮影の準備", f"OBS が開いています。\nOBS を閉じてから、もう一度「{doing}」を押してください。")
+            return False
+        return True
+
+    def _install(self) -> None:
+        if not self._obs_closed(self.b_profile.text()):
+            return
+        if obs.existing() and QMessageBox.question(
+            self, "撮影の準備",
+            "AEGIS の録画設定はもう OBS に入っています。入れ直しますか？\n"
+            "今の設定は名前に日時を付けて残し、録画の保存先は引き継ぎます。",
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        QGuiApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            names = obs.gpu_names()
+            encoder, encoder_name = obs.encoder_for(obs.gpu_vendor(names))
+            obs.install(encoder=encoder)
+        except obs.ObsError as e:
+            QGuiApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, "撮影の準備", str(e))
+            return
+        QGuiApplication.restoreOverrideCursor()
+        log.info("OBS に AEGIS の設定を入れました（GPU: %s → %s）", names, encoder)
+        self.refresh()
+
+    def _choose_folder(self) -> None:
+        if not self._obs_closed("変える…"):
+            return
+        start = str(self.r.record_dir or obs.default_record_dir())
+        d = QFileDialog.getExistingDirectory(self, "録画の保存先", start)
+        if not d:
+            return
+        try:
+            obs.set_record_dir(Path(d))
+        except obs.ObsError as e:
+            QMessageBox.warning(self, "撮影の準備", str(e))
+            return
+        self.refresh()
+
+    def _open_folder(self) -> None:
+        if self.r.record_dir:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.r.record_dir)))
+
+    def _launch(self) -> None:
+        exe = obs.find_obs()
+        if exe is None:
+            self.refresh()
+            return
+        if obs.is_running():
+            QMessageBox.information(self, "撮影の準備", "OBS はもう開いています。")
+            return
+        try:
+            obs.launch(exe)
+        except obs.ObsError as e:
+            QMessageBox.warning(self, "撮影の準備", str(e))
