@@ -1,13 +1,27 @@
-# AEGIS の配布版を作って GitHub Releases に出す（ADR 0193）。
-# - タグ v<版> の push: ビルドし、インストーラーと latest.json を載せたリリースを作る（latest にする）。
-#   タグは aegis/__init__.py の __version__ と同じでなければ止める。注釈付きタグの 1 行目が更新の案内になる。
-# - 手で実行（workflow_dispatch）: ビルドだけして成果物を Actions に残す（リリースは作らない）。
+# AEGIS の配布版を作って GitHub Releases に出す（ADR 0193・0203）。
+# - main で aegis/__init__.py の __version__ が上がったとき: タグ v<版> がまだ無ければ、
+#   ビルドしてから Actions がタグを作り、インストーラーと latest.json を載せたリリースを作る（latest にする）。
+#   更新の案内は、版上げコミットの本文の 1 行目（無ければ「AEGIS <版>」）。
+# - タグ v<版> の push（手でタグを打つ従来の出し方）: タグは __version__ と同じでなければ止める。注釈付きタグの 1 行目が更新の案内になる。
+# - 手で実行（workflow_dispatch）: 既定はビルドだけして成果物を Actions に残す。
+#   「release」を選ぶと、今の __version__ でタグとリリースを作る（案内は「notes」）。
 name: release
 
 on:
   push:
     tags: ["v*"]
+    branches: [main]
+    paths: ["apps/studio/aegis/__init__.py"]
   workflow_dispatch:
+    inputs:
+      release:
+        description: "タグとリリースを作る（オフならビルドだけ）"
+        type: boolean
+        default: false
+      notes:
+        description: "更新の案内（アプリの更新通知に出る 1 行）"
+        type: string
+        default: ""
 
 permissions:
   contents: write
@@ -25,6 +39,8 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2  # 版上げコミットで __version__ が変わったかを見る
 
       - uses: actions/setup-python@v7
         with:
@@ -36,19 +52,44 @@ jobs:
             choco install innosetup -y --no-progress
           }
 
-      - name: 版とタグを照らし合わせ、案内文を決める
+      - name: 版とタグを照らし合わせ、出すかどうかと案内文を決める
         id: meta
+        env:
+          INPUT_RELEASE: ${{ inputs.release }}
+          INPUT_NOTES: ${{ inputs.notes }}
         run: |
-          $v = [regex]::Match((Get-Content apps/studio/aegis/__init__.py -Raw), '__version__ = "([^"]+)"').Groups[1].Value
+          function Get-Version([string]$text) { [regex]::Match($text, '__version__ = "([^"]+)"').Groups[1].Value }
+          $v = Get-Version (Get-Content apps/studio/aegis/__init__.py -Raw)
           if (-not $v) { throw "__version__ が読めません" }
           $notes = ""
+          $release = "false"   # この実行でリリースを作るか
+          $makeTag = "false"   # この実行でタグを作るか（タグの push で始まったときは作らない）
           if ($env:GITHUB_REF_TYPE -eq "tag") {
             if ($env:GITHUB_REF_NAME -ne "v$v") { throw "タグ $env:GITHUB_REF_NAME と __version__ $v が合いません" }
             git fetch --force origin "refs/tags/${env:GITHUB_REF_NAME}:refs/tags/${env:GITHUB_REF_NAME}"
             $notes = (git for-each-ref "refs/tags/$env:GITHUB_REF_NAME" --format='%(contents:subject)').Trim()
+            $release = "true"
+          } else {
+            $exists = [bool](git ls-remote --tags origin "refs/tags/v$v")
+            if ($env:GITHUB_EVENT_NAME -eq "push") {
+              $prev = Get-Version ((git show HEAD~1:apps/studio/aegis/__init__.py 2>$null) -join "`n")
+              if ($prev -eq $v) { Write-Host "__version__ は $v のまま。リリースしません" }
+              elseif ($exists) { Write-Host "v$v はもうあります。リリースしません" }
+              else {
+                $release = "true"; $makeTag = "true"
+                $notes = ((git log -1 --format=%b) -split "`n" | Where-Object { $_.Trim() -and $_ -notmatch '^[A-Za-z-]+: ' } | Select-Object -First 1)
+              }
+            } elseif ($env:INPUT_RELEASE -eq "true") {
+              if ($exists) { throw "v$v はもうあります。__version__ を上げてから実行してください" }
+              $release = "true"; $makeTag = "true"
+              $notes = $env:INPUT_NOTES
+            }
+            if ($release -eq "true" -and -not "$notes".Trim()) { $notes = "AEGIS $v" }
           }
           "version=$v" >> $env:GITHUB_OUTPUT
-          [IO.File]::WriteAllText("$env:RUNNER_TEMP\notes.txt", $notes, [Text.UTF8Encoding]::new($false))
+          "release=$release" >> $env:GITHUB_OUTPUT
+          "make_tag=$makeTag" >> $env:GITHUB_OUTPUT
+          [IO.File]::WriteAllText("$env:RUNNER_TEMP\notes.txt", "$notes".Trim(), [Text.UTF8Encoding]::new($false))
 
       - name: ビルド（テスト・PyInstaller・インストーラー・latest.json）
         working-directory: apps/studio
@@ -66,8 +107,19 @@ jobs:
           retention-days: 14
           compression-level: 0
 
+      - name: タグを作る
+        if: steps.meta.outputs.make_tag == 'true'
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          # GITHUB_TOKEN で push したタグは、このワークフローをもう一度は起こさない
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "v$env:VERSION" -F "$env:RUNNER_TEMP\notes.txt"
+          git push origin "v$env:VERSION"
+
       - name: リリースを作る
-        if: github.ref_type == 'tag'
+        if: steps.meta.outputs.release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.meta.outputs.version }}
