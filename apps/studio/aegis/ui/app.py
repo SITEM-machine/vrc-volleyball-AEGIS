@@ -14,10 +14,11 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
-from .. import obs, settings, tutorial, update
+from .. import obs, recording_check, settings, tutorial, update
 from ..analyze import score_after
 from ..applog import install_excepthook, setup_logging
 from ..detect import probe
+from ..messages import explain
 from ..paths import migrate_legacy_home
 from ..project import CopyCancelled, Match, list_matches
 from . import theme
@@ -292,6 +293,7 @@ class DropZone(Card):
     def __init__(self, on_file):
         super().__init__(clickable=True)
         self.on_file = on_file
+        self.start_dir = ""
         self.setAcceptDrops(True)
         self.setMinimumHeight(260)
         lay = QVBoxLayout(self)
@@ -312,7 +314,7 @@ class DropZone(Card):
         self.clicked.connect(self._pick)
 
     def _pick(self):
-        path, _ = QFileDialog.getOpenFileName(self, "録画を選ぶ", "", "MP4 (*.mp4)")
+        path, _ = QFileDialog.getOpenFileName(self, "録画を選ぶ", self.start_dir, "MP4 (*.mp4)")
         if path:
             self.on_file(path)
 
@@ -346,7 +348,7 @@ class _CopyThread(QThread):
             pass
         except Exception as e:  # noqa: BLE001
             logging.getLogger(__name__).exception("録画のコピーに失敗: %s", self.args.get("video"))
-            self.failed.emit(str(e))
+            self.failed.emit(explain(e))
 
 
 class ImportPage(QWidget):
@@ -374,9 +376,27 @@ class ImportPage(QWidget):
         self.stack = QStackedWidget()
         root.addWidget(self.stack, 1)
 
-        # ① 選ぶ
+        # ① 選ぶ。録画の保存先に最新の録画があれば、探さずにそのまま選べる（ADR 0201）
+        pick = QWidget()
+        pkl = QVBoxLayout(pick)
+        pkl.setContentsMargins(0, 0, 0, 0)
+        pkl.setSpacing(14)
+        self.latest_card = Card()
+        lc = QHBoxLayout(self.latest_card)
+        lc.setContentsMargins(22, 16, 22, 16)
+        lc.setSpacing(14)
+        col = QVBoxLayout()
+        col.addWidget(label("最新の録画", "h2"))
+        self.latest_label = label("", "sub", wrap=True)
+        col.addWidget(self.latest_label)
+        lc.addLayout(col, 1)
+        lc.addWidget(button("これを取り込む", "primary", lambda: self.latest and self._load(str(self.latest))))
+        pkl.addWidget(self.latest_card)
+        self.latest: Path | None = None
         self.drop = DropZone(self._load)
-        self.stack.addWidget(self.drop)
+        pkl.addWidget(self.drop)
+        pkl.addStretch()
+        self.stack.addWidget(pick)
 
         # ② 区間 ③ 名前
         page = QWidget()
@@ -442,6 +462,14 @@ class ImportPage(QWidget):
         self._close_reader()
         self.info = None
         self.path = None
+        self.latest = obs.latest_recording(obs.record_dir())
+        if self.latest is not None:
+            import datetime
+            st = self.latest.stat()
+            when = datetime.datetime.fromtimestamp(st.st_mtime).strftime("%m/%d %H:%M")
+            self.latest_label.setText(f"{self.latest.name}　・　{when} に録画　・　{st.st_size / 1e9:.1f} GB　（{self.latest.parent}）")
+        self.latest_card.setVisible(self.latest is not None)
+        self.drop.start_dir = str(obs.record_dir() or "")
         self._set_step(1)
 
     def _close_reader(self):
@@ -456,13 +484,19 @@ class ImportPage(QWidget):
     def _load(self, path: str):
         try:
             info = probe(path)
-        except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, "録画", f"この録画は読めませんでした。\n{e}")
+        except Exception:  # noqa: BLE001
+            logging.getLogger(__name__).exception("録画を読めません: %s", path)
+            QMessageBox.warning(
+                self, "録画",
+                "この録画は読めませんでした。\n録画が終わる前のファイル（OBS で録画停止を押していない）か、壊れている可能性があります。")
             return
-        if (info.width, info.height) not in ((3840, 1080), (7680, 2160)):
+        bad = [f for f in recording_check.check_format(info.width, info.height, info.fps)
+               if f.level == recording_check.NG]
+        if bad:
+            text = "\n\n".join(f"・{f.title}\n　→ {f.fix}" for f in bad)
             r = QMessageBox.question(
                 self, "録画",
-                f"この録画は {info.width}×{info.height} です。\n左に見下ろし・右に横が並んだ 2 画面の録画（3840×1080 など）でないと、うまく解析できません。\n続けますか？",
+                f"この録画は AEGIS の形と違うため、うまく解析できません。\n\n{text}\n\nそれでも続けますか？",
             )
             if r != QMessageBox.StandardButton.Yes:
                 return
