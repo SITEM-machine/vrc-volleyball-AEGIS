@@ -114,8 +114,8 @@ ffmpeg / ffprobe は `packaging/fetch_ffmpeg.ps1` が LGPL ビルドを固定 UR
 ホームの「問い合わせ」から、不具合の報告・要望・質問を送れる（`aegis/inquiry.py`、ADR 0204）。
 中継（`services/inquiry-relay`）を通って本リポジトリの Issue（ラベル `inquiry`）になり、
 Claude が改修の要否を判断して PR まで自動で進める（ADR 0205、[docs/inquiry-autofix.md](../../docs/inquiry-autofix.md)）。
-中継の URL は `aegis/inquiry.py` の `INQUIRY_URL`（`AEGIS_INQUIRY_URL` で差し替え可）。空のあいだは、
-GitHub の Issue を書く画面をブラウザで開く。
+中継の URL は `aegis/inquiry.py` の `INQUIRY_URL`（`https://aegis-inquiry-relay.vrc-volleyball-aegis.workers.dev/inquiry`、
+`AEGIS_INQUIRY_URL` で差し替え可）。中継に届かないときは、GitHub の Issue を書く画面をブラウザで開くかを聞く。
 「内容」の入力欄の下に今の文字数（`123 / 4000`）が出て、上限を超えると赤くなる。
 
 ## テスト
