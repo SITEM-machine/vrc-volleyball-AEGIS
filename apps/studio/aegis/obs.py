@@ -28,6 +28,14 @@ SPOUT_PLUGIN_URL = "https://github.com/Off-World-Live/obs-spout2-plugin/releases
 # 入れ直しても、その人が決めた録画の保存先は引き継ぐ
 _KEEP_KEYS = [("SimpleOutput", "FilePath"), ("AdvOut", "RecFilePath"), ("AdvOut", "FFFilePath")]
 
+# 録画のエンコーダ（OBS の「出力（基本）」の値）。PC の GPU に合わせて入れるときに選ぶ。
+ENCODERS = {
+    "nvidia": ("nvenc", "NVIDIA NVENC"),
+    "amd": ("amd", "AMD AMF"),
+    "intel": ("qsv", "Intel QuickSync"),
+    None: ("x264", "ソフトウェア (x264)"),
+}
+
 
 class ObsError(Exception):
     """設定を入れられない・OBS を開けない。文面はそのまま人に見せる。"""
@@ -85,6 +93,101 @@ def has_spout_plugin(exe: Path, program_data: Path | None = None) -> bool:
         (install / "obs-plugins" / "64bit" / "win-spout.dll").is_file()
 
 
+def gpu_names() -> list[str]:
+    """この PC のグラフィックスの名前。Windows 以外と、読めなかったときは空。"""
+    if sys.platform != "win32":
+        return []
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+             "Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name }"],
+            capture_output=True, text=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [line.strip() for line in out.splitlines() if line.strip()]
+
+
+def gpu_vendor(names: list[str]) -> str | None:
+    """録画に使う GPU の作り手。NVIDIA → AMD → Intel の順に選び、どれも無ければ None（ソフトウェア）。"""
+    low = " ".join(names).lower()
+    if "nvidia" in low:
+        return "nvidia"
+    if "amd" in low or "radeon" in low:
+        return "amd"
+    if "intel" in low:
+        return "intel"
+    return None
+
+
+def encoder_for(vendor: str | None) -> tuple[str, str]:
+    """(OBS に書く値, 人に見せる名前)"""
+    return ENCODERS.get(vendor, ENCODERS[None])
+
+
+def default_record_dir() -> Path:
+    """OBS が最初に使う録画の保存先（各自の「ビデオ」フォルダ）。"""
+    return Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Videos"
+
+
+def record_dir(cfg: Path | None = None) -> Path | None:
+    """AEGIS 用プロファイルの録画の保存先。設定が入っていなければ None。"""
+    ini = _profile_dir(cfg or config_dir()) / "basic.ini"
+    if not ini.is_file():
+        return None
+    v = _read_ini(ini).get("SimpleOutput", "FilePath", fallback="").strip()
+    return Path(v) if v else default_record_dir()
+
+
+def record_encoder(cfg: Path | None = None) -> str | None:
+    """AEGIS 用プロファイルの録画エンコーダ（OBS に書いてある値）。"""
+    ini = _profile_dir(cfg or config_dir()) / "basic.ini"
+    if not ini.is_file():
+        return None
+    return _read_ini(ini).get("SimpleOutput", "RecEncoder", fallback=None)
+
+
+def encoder_label(value: str | None) -> str:
+    for v, name in ENCODERS.values():
+        if v == value:
+            return name
+    return value or "不明"
+
+
+def _write_profile(cfg: Path, values: dict[tuple[str, str], str]) -> None:
+    path = _profile_dir(cfg) / "basic.ini"
+    ini = _read_ini(path)
+    for (s, k), v in values.items():
+        if not ini.has_section(s):
+            ini.add_section(s)
+        ini.set(s, k, v)
+    with open(path, "w", encoding="utf-8-sig", newline="\r\n") as f:
+        ini.write(f, space_around_delimiters=False)
+
+
+def set_record_dir(folder: Path, cfg: Path | None = None) -> None:
+    """録画の保存先を AEGIS 用プロファイルに書く。OBS が閉じているときだけ呼ぶ。"""
+    cfg = cfg or config_dir()
+    if not (_profile_dir(cfg) / "basic.ini").is_file():
+        raise ObsError("先に AEGIS の録画設定を OBS に入れてください。")
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        _write_profile(cfg, {("SimpleOutput", "FilePath"): str(folder)})
+    except OSError as e:
+        raise ObsError(f"録画の保存先を変えられませんでした。\n場所: {folder}\n{e}") from e
+
+
+def latest_recording(folder: Path | None) -> Path | None:
+    """保存先でいちばん新しい mp4。無ければ None。"""
+    if folder is None or not folder.is_dir():
+        return None
+    try:
+        files = [p for p in folder.iterdir() if p.suffix.lower() == ".mp4" and p.is_file()]
+    except OSError:
+        return None
+    return max(files, key=lambda p: p.stat().st_mtime, default=None)
+
+
 def is_running() -> bool:
     if sys.platform != "win32":
         return False
@@ -121,8 +224,11 @@ def _read_ini(path: Path) -> configparser.RawConfigParser:
     return cp
 
 
-def install(src: Path | None = None, cfg: Path | None = None) -> Installed:
-    """設定を OBS の設定フォルダへ写す。前からあったものは日時つきの名前で残す。"""
+def install(src: Path | None = None, cfg: Path | None = None, encoder: str | None = None) -> Installed:
+    """設定を OBS の設定フォルダへ写す。前からあったものは日時つきの名前で残す。
+
+    encoder を渡すと、録画のエンコーダをそれに書き換える（PC の GPU に合わせる）。
+    """
     src = src or settings_dir()
     cfg = cfg or config_dir()
     src_profile, src_collection = src / PROFILE, src / COLLECTION_FILE
@@ -144,14 +250,11 @@ def install(src: Path | None = None, cfg: Path | None = None) -> Installed:
                 backups.append(b)
 
         shutil.copytree(src_profile, profile)
+        if encoder:
+            kept[("SimpleOutput", "RecEncoder")] = encoder
+            kept[("SimpleOutput", "StreamEncoder")] = encoder
         if kept:
-            ini = _read_ini(profile / "basic.ini")
-            for (s, k), v in kept.items():
-                if not ini.has_section(s):
-                    ini.add_section(s)
-                ini.set(s, k, v)
-            with open(profile / "basic.ini", "w", encoding="utf-8-sig", newline="\r\n") as f:
-                ini.write(f, space_around_delimiters=False)
+            _write_profile(cfg, kept)
         collection.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src_collection, collection)
     except OSError as e:
@@ -170,3 +273,29 @@ def launch(exe: Path, cfg: Path | None = None) -> None:
                          creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
     except OSError as e:
         raise ObsError(f"OBS を開けませんでした。\n{e}\n\n場所: {exe}") from e
+
+
+@dataclass(frozen=True)
+class Readiness:
+    """撮影の準備がどこまで済んでいるか（初回セットアップの案内に出す）。"""
+    exe: Path | None
+    spout: bool
+    installed: bool
+    record_dir: Path | None
+    encoder: str | None
+
+    @property
+    def remaining(self) -> int:
+        """まだ済んでいない手順の数（OBS・Spout2・録画設定）。"""
+        return (self.exe is None) + (not self.spout) + (not self.installed)
+
+
+def readiness(cfg: Path | None = None) -> Readiness:
+    exe = find_obs()
+    return Readiness(
+        exe=exe,
+        spout=exe is not None and has_spout_plugin(exe),
+        installed=is_installed(cfg),
+        record_dir=record_dir(cfg),
+        encoder=record_encoder(cfg),
+    )
