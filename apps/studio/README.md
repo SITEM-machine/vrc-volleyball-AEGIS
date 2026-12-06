@@ -90,14 +90,20 @@ ffmpeg / ffprobe は `packaging/fetch_ffmpeg.ps1` が LGPL ビルドを固定 UR
 更新を選ぶとインストーラーを落として SHA-256 を照らし合わせ、解析を区切ってアプリを閉じ、
 インストーラー（`/UPDATE=1`）がアプリの終わりを待って入れ替え、開き直す。中断した解析は次の起動で続く。
 
-リリースの手順（GitHub Actions の `release` が自動で行う）:
+リリースの手順（GitHub Actions の `release` が自動で行う、ADR 0203）:
 1. `aegis/__init__.py` の `__version__` を上げてコミットし、main に push する。
-2. 版と同じ注釈付きタグを push する。1 行目が更新の案内（latest.json の notes）になる。
-   ```powershell
-   git tag -a v<版> -m "変更の一言"; git push origin v<版>
+   コミットの本文の 1 行目が更新の案内（latest.json の notes）になる（無ければ「AEGIS <版>」）。
    ```
-3. Actions がテスト → PyInstaller → インストーラー → `latest.json` を作り、`v<版>` のリリース（latest）に載せる。
-   タグと `__version__` が違えば止まる。Actions の画面から手で `release` を実行すると、ビルドだけして成果物を残す（試し用）。
+   chore(release): 0.1.9
+
+   変更の一言（アプリの更新通知に出る）
+   ```
+2. Actions がテスト → PyInstaller → インストーラー → `latest.json` を作り、タグ `v<版>` を打って、リリース（latest）に載せる。
+   そのタグがもうあれば何もしない。
+
+ほかの出し方:
+- 手でタグを打つ（従来どおり）: `git tag -a v<版> -m "変更の一言"; git push origin v<版>`。タグと `__version__` が違えば止まる。
+- Actions の画面から手で `release` を実行する: 既定はビルドだけして成果物を残す（試し用）。「release」をオンにすると、今の `__version__` でタグとリリースを作る（案内は「notes」に書く）。
 
 手元でビルドだけするときは `packaging\build.ps1`。ffmpeg は本リポジトリのリリース `deps-ffmpeg-n8.1.4`（写し）から取る。
 
