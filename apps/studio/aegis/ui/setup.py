@@ -9,11 +9,11 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
-from .. import obs
+from .. import obs, recording_check
 from . import theme
 from .components import Card, button, label
 
@@ -72,6 +72,29 @@ class _Step(Card):
         self.detail.setVisible(bool(detail))
 
 
+class _CheckThread(QThread):
+    done = Signal(list)
+
+    def __init__(self, path: Path):
+        super().__init__()
+        self.path = path
+
+    def run(self):
+        self.done.emit(recording_check.check(self.path))
+
+
+_MARK = {recording_check.OK: ("✓", GREEN), recording_check.WARN: ("!", "#D99A00"), recording_check.NG: ("✗", theme.RED)}
+
+
+def findings_html(findings: list) -> str:
+    rows = []
+    for f in findings:
+        mark, color = _MARK[f.level]
+        fix = f'<br><span style="color:{theme.SUB};">→ {f.fix}</span>' if f.fix else ""
+        rows.append(f'<p style="margin:4px 0;"><b style="color:{color};">{mark}</b>　{f.title}{fix}</p>')
+    return "".join(rows)
+
+
 class SetupPage(QWidget):
     def __init__(self, win):
         super().__init__()
@@ -106,7 +129,12 @@ class SetupPage(QWidget):
         self.s_folder = _Step(4, "録画の保存先を決める")
         self.b_folder_open = self.s_folder.add_action(button("フォルダを開く", None, self._open_folder))
         self.b_folder = self.s_folder.add_action(button("変える…", None, self._choose_folder))
-        for s in (self.s_obs, self.s_spout, self.s_profile, self.s_folder):
+        self.s_check = _Step(5, "テスト録画で確かめる")
+        self.b_check_latest = self.s_check.add_action(button("最新の録画で確かめる", "primary", self._check_latest))
+        self.b_check_pick = self.s_check.add_action(button("ファイルを選ぶ…", None, self._check_pick))
+        self._check_thread: _CheckThread | None = None
+        self._check_result: tuple[Path, list] | None = None
+        for s in (self.s_obs, self.s_spout, self.s_profile, self.s_folder, self.s_check):
             steps.addWidget(s)
 
         self.done = Card()
@@ -172,11 +200,59 @@ class SetupPage(QWidget):
         self.b_folder.setVisible(r.installed)
         self.b_folder_open.setVisible(r.installed and r.record_dir is not None and r.record_dir.is_dir())
 
+        self._refresh_check()
+
         if r.remaining == 0:
             self.done_text.setText("<b>準備ができました。</b> OBS を開き、VRChat で映像を 2 本送ってから録画を始めてください。")
         else:
             self.done_text.setText(f"あと {r.remaining} つで準備ができます。")
         self.b_launch.setEnabled(r.exe is not None)
+
+    def _refresh_check(self) -> None:
+        r = self.r
+        busy = self._check_thread is not None
+        latest = obs.latest_recording(r.record_dir) if r.installed else None
+        self.b_check_latest.setVisible(latest is not None)
+        self.b_check_latest.setEnabled(not busy)
+        self.b_check_pick.setEnabled(not busy)
+        if busy:
+            self.s_check.set_state(False, f"確かめています…（{self._check_thread.path.name}）", blocked=True)
+        elif self._check_result:
+            path, findings = self._check_result
+            ok = recording_check.passed(findings)
+            self.s_check.set_state(
+                ok, f"{path.name}: " + ("この形で撮れば解析できます" if ok else "直すところがあります"),
+                findings_html(findings))
+        else:
+            self.s_check.set_state(
+                False, "まだ確かめていません",
+                "OBS で VRChat の映像を受け取った状態で、10 秒ほど録画して止めてください。"
+                "その録画を読んで、解像度・fps・左右の並び・コートの位置・スコア表示が正しく撮れているかを判定します。",
+                blocked=not r.installed)
+
+    def _check_latest(self) -> None:
+        latest = obs.latest_recording(self.r.record_dir)
+        if latest:
+            self._run_check(latest)
+
+    def _check_pick(self) -> None:
+        start = str(self.r.record_dir or obs.default_record_dir())
+        f, _ = QFileDialog.getOpenFileName(self, "テスト録画", start, "録画 (*.mp4);;すべて (*.*)")
+        if f:
+            self._run_check(Path(f))
+
+    def _run_check(self, path: Path) -> None:
+        th = _CheckThread(path)
+        th.done.connect(lambda findings: self._checked(path, findings))
+        self._check_thread = th
+        th.start()
+        self._refresh_check()
+
+    def _checked(self, path: Path, findings: list) -> None:
+        self._check_thread = None
+        self._check_result = (path, findings)
+        log.info("テスト録画の確認 %s: %s", path, [(f.level, f.title) for f in findings])
+        self._refresh_check()
 
     def showEvent(self, e):
         self.refresh()
