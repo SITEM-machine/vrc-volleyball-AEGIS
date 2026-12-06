@@ -1,0 +1,10 @@
+{
+  "name": "aegis-inquiry-relay",
+  "private": true,
+  "type": "module",
+  "description": "AEGIS の問い合わせを GitHub Issue にする中継（Cloudflare Worker）",
+  "scripts": {
+    "test": "node --test",
+    "deploy": "npx wrangler@4 deploy"
+  }
+}

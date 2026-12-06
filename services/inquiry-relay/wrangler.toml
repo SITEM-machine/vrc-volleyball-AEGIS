@@ -1,0 +1,26 @@
+# AEGIS の問い合わせ中継（ADR 0204）。手順は README.md。
+name = "aegis-inquiry-relay"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+GITHUB_REPO = "SITEM-machine/vrc-volleyball-AEGIS"
+# GITHUB_TOKEN はシークレット: npx wrangler secret put GITHUB_TOKEN
+
+# 同じ IP から 1 分に 3 件まで
+[[ratelimits]]
+name = "PER_IP_LIMITER"
+namespace_id = "2041"
+
+  [ratelimits.simple]
+  limit = 3
+  period = 60
+
+# 全体で 1 分に 20 件まで（荒らされても Issue と Claude の実行が際限なく増えないように）
+[[ratelimits]]
+name = "GLOBAL_LIMITER"
+namespace_id = "2042"
+
+  [ratelimits.simple]
+  limit = 20
+  period = 60

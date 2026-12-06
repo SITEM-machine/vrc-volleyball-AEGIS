@@ -1,4 +1,5 @@
 # AEGIS のテスト。main への push と PR で、配布版と同じ固定版の依存を入れて走らせる。
+# 問い合わせの自動対応（inquiry-autofix）が出した PR は pull_request で動かないので、手で実行（workflow_dispatch）で起こす。
 name: ci
 
 on:
@@ -7,6 +8,7 @@ on:
     paths: ["apps/studio/**", ".github/workflows/ci.yml"]
   pull_request:
     paths: ["apps/studio/**", ".github/workflows/ci.yml"]
+  workflow_dispatch:
 
 permissions:
   contents: read

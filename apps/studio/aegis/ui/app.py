@@ -24,6 +24,7 @@ from ..project import CopyCancelled, Match, list_matches
 from . import theme
 from .instance import acquire_app_mutex, release_app_mutex
 from .components import Card, RangeSlider, Thumbnailer, button, label, match_thumbnail
+from .inquiry import InquiryPage
 from .review import ReviewPage
 from .setup import SetupPage
 from .tutorial import TutorialPage
@@ -198,6 +199,8 @@ class HomePage(QWidget):
         head.addWidget(button("チュートリアル", "ghost", win.show_tutorial, tip="使い方を最初から紹介します"))
         self.setup_button = button("撮影の準備", "ghost", win.show_setup, tip="OBS と録画の設定を確かめます")
         head.addWidget(self.setup_button)
+        # 不具合や要望は GitHub の Issue になる（ADR 0204）
+        head.addWidget(button("問い合わせ", "ghost", win.show_inquiry, tip="不具合の報告や要望を送ります"))
         head.addWidget(button("＋  試合を取り込む", "primary", win.show_import))
         root.addLayout(head)
         root.addSpacing(16)
@@ -652,7 +655,9 @@ class MainWindow(QMainWindow):
         self.review_page = ReviewPage(self)
         self.setup_page = SetupPage(self)
         self.tutorial_page = TutorialPage(self)
-        for p in (self.home, self.import_page, self.review_page, self.setup_page, self.tutorial_page):
+        self.inquiry_page = InquiryPage(self)
+        for p in (self.home, self.import_page, self.review_page, self.setup_page, self.tutorial_page,
+                  self.inquiry_page):
             self.stack.addWidget(p)
         self.queue.changed.connect(self._on_queue_changed)
         self._pending: set[str] = set()
@@ -699,6 +704,10 @@ class MainWindow(QMainWindow):
         self.tutorial_page.start()
         self.stack.setCurrentWidget(self.tutorial_page)
         self.tutorial_page.setFocus()
+
+    def show_inquiry(self):
+        self.stack.setCurrentWidget(self.inquiry_page)
+        self.inquiry_page.start()
 
     def show_import(self):
         self.import_page.reset()

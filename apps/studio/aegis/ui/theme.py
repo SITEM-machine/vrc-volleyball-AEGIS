@@ -74,6 +74,11 @@ _CONTROLS = """
     selection-background-color: @ACCENT; selection-color: white;
 }
 @P QLineEdit:focus { border-color: @ACCENT; }
+@P QPlainTextEdit {
+    background: @CARD; color: @TEXT; border: 1px solid @LINE; border-radius: 10px; padding: 8px 10px; font-size: 15px;
+    selection-background-color: @ACCENT; selection-color: white;
+}
+@P QPlainTextEdit:focus { border-color: @ACCENT; }
 
 @P QProgressBar {
     background: @LINE; border: none; border-radius: 4px; height: 8px; text-align: center; color: transparent;
