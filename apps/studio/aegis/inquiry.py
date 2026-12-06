@@ -30,8 +30,8 @@ from . import __version__
 log = logging.getLogger(__name__)
 
 REPO = "SITEM-machine/vrc-volleyball-AEGIS"
-# 中継（services/inquiry-relay）を置いたらここに URL を書く。空のあいだはブラウザで GitHub を開く
-INQUIRY_URL = ""
+# 中継（services/inquiry-relay）の URL。空にするとブラウザで GitHub を開く
+INQUIRY_URL = "https://aegis-inquiry-relay.vrc-volleyball-aegis.workers.dev/inquiry"
 TIMEOUT = 15  # 秒
 
 # 種類: (キー, 画面の名前, Issue のラベル)

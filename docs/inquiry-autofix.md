@@ -49,7 +49,7 @@ Cloudflare のアカウント（無料プランでよい）を用意する。初
 
 ### 5. アプリに中継の URL を入れる
 
-`apps/studio/aegis/inquiry.py` の `INQUIRY_URL` に `https://…workers.dev/inquiry` を書き、版を上げてリリースする（Claude に「INQUIRY_URL を ○○ にして」と頼めばよい）。それまでのアプリは、送るとブラウザで GitHub の Issue を書く画面を開く。
+`apps/studio/aegis/inquiry.py` の `INQUIRY_URL` に中継の URL を書き、版を上げてリリースする。今は `https://aegis-inquiry-relay.vrc-volleyball-aegis.workers.dev/inquiry`（Cloudflare のサブドメイン `vrc-volleyball-aegis`）。サブドメインや Worker の名前を変えたら、ここも直す。
 
 ### 6. ラベルを作っておく（任意）
 
