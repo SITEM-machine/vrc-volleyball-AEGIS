@@ -20,6 +20,8 @@ from .components import Card, button, label
 log = logging.getLogger(__name__)
 
 GREEN = "#1FA971"
+# カメラドリーは VRChat+ の機能（ADR 0202）
+VRC_PLUS_NOTE = "<p style='margin-top:6px;'><b>※ カメラドリーを使うには VRChat+ への加入が必要です。</b></p>"
 
 
 class _Step(Card):
@@ -207,12 +209,13 @@ class SetupPage(QWidget):
                 "<li>カメラの <b>アンカー</b> を <b>ワールド</b> にする</li>"
                 "<li>カメラドリーの <b>Advanced</b> → <b>インポート</b> を開き、右の「場所をコピー」で入れた場所を貼り付けて <b>インポート</b></li>"
                 "<li>ドリーを動かすと、見下ろしが VRCSender1、横が VRCSender2 として OBS に届きます</li>"
-                "</ol>")
+                "</ol>" + VRC_PLUS_NOTE)
         else:
             self.s_vrc.set_state(
                 False, "まだ用意していません",
                 "見下ろしと横の 2 つのカメラ位置を決めたファイル（カメラドリーのパス）を、"
-                "VRChat のカメラ用フォルダ（ドキュメント\\VRChat\\CameraPaths）に入れます。")
+                "VRChat のカメラ用フォルダ（ドキュメント\\VRChat\\CameraPaths）に入れます。"
+                + VRC_PLUS_NOTE)
         self.b_vrc.setVisible(not r.camera_path)
         self.b_vrc_copy.setVisible(r.camera_path)
 
