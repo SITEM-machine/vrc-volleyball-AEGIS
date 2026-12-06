@@ -79,6 +79,17 @@ def relay_enabled() -> bool:
     return bool(inquiry_url())
 
 
+def body_length(body: str) -> int:
+    """内容の文字数。前後の空白・改行は数えない。送るときの確かめ（validate）と画面の表示で同じ数え方にする。"""
+    return len(body.strip())
+
+
+def body_count_text(body: str) -> tuple[str, bool]:
+    """画面に出す文字数（「123 / 4000」）と、上限を超えているかどうか。"""
+    n = body_length(body)
+    return f"{n} / {BODY_MAX}", n > BODY_MAX
+
+
 def validate(q: Inquiry) -> list[str]:
     """足りないところを人向けの文で返す。空なら送れる。"""
     errs = []
@@ -89,11 +100,11 @@ def validate(q: Inquiry) -> list[str]:
         errs.append("件名を書いてください。")
     elif len(t) > TITLE_MAX:
         errs.append(f"件名は {TITLE_MAX} 文字までにしてください（今 {len(t)} 文字）。")
-    b = q.body.strip()
-    if len(b) < BODY_MIN:
+    n = body_length(q.body)
+    if n < BODY_MIN:
         errs.append(f"内容をもう少し詳しく書いてください（{BODY_MIN} 文字以上）。")
-    elif len(b) > BODY_MAX:
-        errs.append(f"内容は {BODY_MAX} 文字までにしてください（今 {len(b)} 文字）。")
+    elif n > BODY_MAX:
+        errs.append(f"内容は {BODY_MAX} 文字までにしてください（今 {n} 文字）。")
     return errs
 
 
