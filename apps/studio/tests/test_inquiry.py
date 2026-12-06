@@ -32,6 +32,29 @@ def test_validate_ng(kw, word):
     assert len(errs) == 1 and word in errs[0]
 
 
+@pytest.mark.parametrize("body,text", [
+    ("", "0 / 4000"),
+    ("  abc\n", "3 / 4000"),  # 前後の空白・改行は数えない
+    ("あいう", "3 / 4000"),  # 日本語も 1 文字ずつ
+])
+def test_body_count_text(body, text):
+    assert inquiry.body_count_text(body) == (text, False)
+
+
+def test_body_count_text_limit():
+    assert inquiry.body_count_text("あ" * inquiry.BODY_MAX) == (f"{inquiry.BODY_MAX} / {inquiry.BODY_MAX}", False)
+    assert inquiry.body_count_text("あ" * (inquiry.BODY_MAX + 1))[1] is True
+
+
+@pytest.mark.parametrize("n", [inquiry.BODY_MAX, inquiry.BODY_MAX + 1])
+def test_body_count_matches_validate(n):
+    """画面の「超えている」と、送るときの「長すぎる」が同じ入力で食い違わない。"""
+    body = "\n " + "あ" * n + " \n"
+    over = inquiry.body_count_text(body)[1]
+    too_long = any("までにしてください" in e for e in inquiry.validate(_q(body=body)))
+    assert over == too_long == (n > inquiry.BODY_MAX)
+
+
 def test_mask_personal(monkeypatch):
     monkeypatch.setenv("USERNAME", "sanad")
     text = r"C:\Users\sanad\AppData\Local\AEGIS\matches\a.mp4 と /home/taro/x と C:/Users/Bob Smith/y と SANAD"

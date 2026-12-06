@@ -116,6 +116,7 @@ ffmpeg / ffprobe は `packaging/fetch_ffmpeg.ps1` が LGPL ビルドを固定 UR
 Claude が改修の要否を判断して PR まで自動で進める（ADR 0205、[docs/inquiry-autofix.md](../../docs/inquiry-autofix.md)）。
 中継の URL は `aegis/inquiry.py` の `INQUIRY_URL`（`AEGIS_INQUIRY_URL` で差し替え可）。空のあいだは、
 GitHub の Issue を書く画面をブラウザで開く。
+「内容」の入力欄の下に今の文字数（`123 / 4000`）が出て、上限を超えると赤くなる。
 
 ## テスト
 

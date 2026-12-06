@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 
 from .. import inquiry
 from ..applog import log_dir
+from . import theme
 from .components import Card, button, label
 
 PLACEHOLDER = {
@@ -77,6 +78,10 @@ class InquiryPage(QWidget):
         self.body = QPlainTextEdit()
         self.body.setMinimumHeight(200)
         lay.addWidget(self.body, 1)
+        # 今の文字数（「123 / 4000」）。上限を超えたら赤くする。入力そのものは止めない
+        self.body_count = label("", "sub")
+        lay.addWidget(self.body_count, 0, Qt.AlignmentFlag.AlignRight)
+        self.body.textChanged.connect(self._body_changed)
 
         self.attach_log = QCheckBox("動作の記録（最後の数十行）を添える　— 不具合の原因を探す手がかりになります。ユーザー名は伏せます")
         lay.addWidget(self.attach_log)
@@ -94,6 +99,7 @@ class InquiryPage(QWidget):
         lay.addLayout(row)
         root.addWidget(card, 1)
         self._kind_changed()
+        self._body_changed()
 
     # ------------------------------------------------------------------
     def start(self) -> None:
@@ -104,6 +110,12 @@ class InquiryPage(QWidget):
     def _kind_changed(self, *_):
         self.body.setPlaceholderText(PLACEHOLDER.get(self.kind.currentData(), ""))
         self.attach_log.setChecked(self.kind.currentData() == "bug")
+
+    def _body_changed(self):
+        text, over = inquiry.body_count_text(self.body.toPlainText())
+        self.body_count.setText(text)
+        # 色だけを変える。戻すときは空にして role「sub」の見た目に戻す
+        self.body_count.setStyleSheet(f"color: {theme.RED};" if over else "")
 
     def _current(self) -> inquiry.Inquiry:
         log_tail = inquiry.read_log_tail(log_dir() / "aegis.log") if self.attach_log.isChecked() else ""
