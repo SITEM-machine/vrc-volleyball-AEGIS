@@ -19,6 +19,8 @@ datas += [(str(p), "aegis/assets") for p in sorted((STUDIO / "aegis" / "assets")
 OBS = STUDIO.parent.parent / "obs"
 datas += [(str(p), str(Path("obs") / p.parent.relative_to(OBS))) for p in sorted(OBS.rglob("*"))
           if p.is_file() and p.suffix in (".ini", ".json")]
+# VRChat のカメラドリーに読み込ませる 2 視点のパス（リポジトリ直下の vrchat/、ADR 0202）
+datas += [(str(p), "vrchat") for p in sorted((STUDIO.parent.parent / "vrchat").glob("*.json"))]
 binaries = []
 if (FFMPEG / "ffmpeg.exe").is_file():
     # shared 版: exe と同じフォルダの DLL（avcodec など）を使うので、まとめて ffmpeg/ に置く。

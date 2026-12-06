@@ -13,7 +13,7 @@ from PySide6.QtCore import Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
-from .. import obs, recording_check
+from .. import obs, recording_check, vrchat
 from . import theme
 from .components import Card, button, label
 
@@ -126,15 +126,18 @@ class SetupPage(QWidget):
         self.b_spout = self.s_spout.add_action(button("入手ページを開く", "primary", self._open_spout_download))
         self.s_profile = _Step(3, "AEGIS の録画設定を OBS に入れる")
         self.b_profile = self.s_profile.add_action(button("設定を入れる", "primary", self._install))
-        self.s_folder = _Step(4, "録画の保存先を決める")
+        self.s_vrc = _Step(4, "VRChat のカメラを用意する")
+        self.b_vrc = self.s_vrc.add_action(button("カメラのパスを用意する", "primary", self._install_camera))
+        self.b_vrc_copy = self.s_vrc.add_action(button("場所をコピー", None, self._copy_camera_path))
+        self.s_folder = _Step(5, "録画の保存先を決める")
         self.b_folder_open = self.s_folder.add_action(button("フォルダを開く", None, self._open_folder))
         self.b_folder = self.s_folder.add_action(button("変える…", None, self._choose_folder))
-        self.s_check = _Step(5, "テスト録画で確かめる")
+        self.s_check = _Step(6, "テスト録画で確かめる")
         self.b_check_latest = self.s_check.add_action(button("最新の録画で確かめる", "primary", self._check_latest))
         self.b_check_pick = self.s_check.add_action(button("ファイルを選ぶ…", None, self._check_pick))
         self._check_thread: _CheckThread | None = None
         self._check_result: tuple[Path, list] | None = None
-        for s in (self.s_obs, self.s_spout, self.s_profile, self.s_folder, self.s_check):
+        for s in (self.s_obs, self.s_spout, self.s_profile, self.s_vrc, self.s_folder, self.s_check):
             steps.addWidget(s)
 
         self.done = Card()
@@ -192,6 +195,26 @@ class SetupPage(QWidget):
         self.b_profile.style().unpolish(self.b_profile)
         self.b_profile.style().polish(self.b_profile)
         self.b_profile.setVisible(r.exe is not None)
+
+        if r.camera_path:
+            self.s_vrc.set_state(
+                True, "用意できています。あとは VRChat の中で読み込みます",
+                "<ol style='margin:4px 0 0 -20px;'>"
+                "<li>VRC Volleyball のワールドに入る</li>"
+                "<li>VRChat の設定で <b>OSC</b> を有効にする</li>"
+                "<li>カメラを開き、ストリームカメラの設定で <b>Spout ストリーム</b> を ON にする</li>"
+                "<li>カメラドリーのメニューで <b>ストリーミング</b> を <b>複数</b> にする</li>"
+                "<li>カメラの <b>アンカー</b> を <b>ワールド</b> にする</li>"
+                "<li>カメラドリーの <b>Advanced</b> → <b>インポート</b> を開き、右の「場所をコピー」で入れた場所を貼り付けて <b>インポート</b></li>"
+                "<li>ドリーを動かすと、見下ろしが VRCSender1、横が VRCSender2 として OBS に届きます</li>"
+                "</ol>")
+        else:
+            self.s_vrc.set_state(
+                False, "まだ用意していません",
+                "見下ろしと横の 2 つのカメラ位置を決めたファイル（カメラドリーのパス）を、"
+                "VRChat のカメラ用フォルダ（ドキュメント\\VRChat\\CameraPaths）に入れます。")
+        self.b_vrc.setVisible(not r.camera_path)
+        self.b_vrc_copy.setVisible(r.camera_path)
 
         if r.installed and r.record_dir:
             self.s_folder.set_state(True, str(r.record_dir), "OBS で録画したファイルはここに入ります。AEGIS もここから最新の録画を探します。")
@@ -292,6 +315,23 @@ class SetupPage(QWidget):
         QGuiApplication.restoreOverrideCursor()
         log.info("OBS に AEGIS の設定を入れました（GPU: %s → %s）", names, encoder)
         self.refresh()
+
+    def _install_camera(self) -> None:
+        try:
+            dest = vrchat.install()
+        except vrchat.VrchatError as e:
+            QMessageBox.warning(self, "撮影の準備", str(e))
+            return
+        log.info("VRChat のカメラパスを置きました: %s", dest)
+        self.refresh()
+        self._copy_camera_path()
+
+    def _copy_camera_path(self) -> None:
+        QGuiApplication.clipboard().setText(str(vrchat.installed_path()))
+        QMessageBox.information(
+            self, "撮影の準備",
+            f"カメラのパスの場所をコピーしました。\n{vrchat.installed_path()}\n\n"
+            "VRChat のカメラドリーで「Advanced」→「インポート」を開き、貼り付けてください。")
 
     def _choose_folder(self) -> None:
         if not self._obs_closed("変える…"):

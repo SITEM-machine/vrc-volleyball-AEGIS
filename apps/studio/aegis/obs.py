@@ -18,6 +18,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import vrchat
 from .paths import bundle_dir
 
 PROFILE = "AEGIS用プロファイル"
@@ -283,11 +284,12 @@ class Readiness:
     installed: bool
     record_dir: Path | None
     encoder: str | None
+    camera_path: bool = False
 
     @property
     def remaining(self) -> int:
-        """まだ済んでいない手順の数（OBS・Spout2・録画設定）。"""
-        return (self.exe is None) + (not self.spout) + (not self.installed)
+        """まだ済んでいない手順の数（OBS・Spout2・録画設定・VRChat のカメラパス）。"""
+        return (self.exe is None) + (not self.spout) + (not self.installed) + (not self.camera_path)
 
 
 def readiness(cfg: Path | None = None) -> Readiness:
@@ -298,4 +300,5 @@ def readiness(cfg: Path | None = None) -> Readiness:
         installed=is_installed(cfg),
         record_dir=record_dir(cfg),
         encoder=record_encoder(cfg),
+        camera_path=vrchat.is_installed(),
     )
