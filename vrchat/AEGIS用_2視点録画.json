@@ -1,0 +1,106 @@
+[
+  {
+    "IsLocal": false,
+    "Position": {
+      "X": -1.738697,
+      "Y": 17.9203,
+      "Z": -0.005869688
+    },
+    "Rotation": {
+      "X": 85.00009,
+      "Y": 89.83864,
+      "Z": -1.95920948E-05
+    },
+    "FocalDistance": 2.0,
+    "Aperture": 15.0,
+    "Hue": 120.0,
+    "Saturation": 100.0,
+    "Lightness": 50.0,
+    "LookAtMeXOffset": 0.0,
+    "LookAtMeYOffset": 0.0,
+    "Zoom": 45.0000038,
+    "Exposure": 0.0,
+    "Speed": 0.4,
+    "Duration": 2.0,
+    "Index": 0,
+    "PathIndex": 0
+  },
+  {
+    "IsLocal": false,
+    "Position": {
+      "X": -1.738697,
+      "Y": 17.9203,
+      "Z": -0.005869688
+    },
+    "Rotation": {
+      "X": 85.00009,
+      "Y": 89.83864,
+      "Z": -1.95920948E-05
+    },
+    "FocalDistance": 2.0,
+    "Aperture": 15.0,
+    "Hue": 120.0,
+    "Saturation": 100.0,
+    "Lightness": 50.0,
+    "LookAtMeXOffset": 0.0,
+    "LookAtMeYOffset": 0.0,
+    "Zoom": 45.0000038,
+    "Exposure": 0.0,
+    "Speed": 0.4,
+    "Duration": 2.0,
+    "Index": 1,
+    "PathIndex": 0
+  },
+  {
+    "IsLocal": false,
+    "Position": {
+      "X": -11.5915117,
+      "Y": 2.29810286,
+      "Z": 0.00376397278
+    },
+    "Rotation": {
+      "X": 0.0,
+      "Y": 90.01052,
+      "Z": 1.00179122E-05
+    },
+    "FocalDistance": 2.0,
+    "Aperture": 15.0,
+    "Hue": 120.0,
+    "Saturation": 100.0,
+    "Lightness": 50.0,
+    "LookAtMeXOffset": 0.0,
+    "LookAtMeYOffset": 0.0,
+    "Zoom": 24.5823689,
+    "Exposure": 0.0,
+    "Speed": 0.4,
+    "Duration": 2.0,
+    "Index": 0,
+    "PathIndex": 1
+  },
+  {
+    "IsLocal": false,
+    "Position": {
+      "X": -11.5915117,
+      "Y": 2.29810286,
+      "Z": 0.00376397278
+    },
+    "Rotation": {
+      "X": 0.0,
+      "Y": 90.01052,
+      "Z": 1.00179122E-05
+    },
+    "FocalDistance": 2.0,
+    "Aperture": 15.0,
+    "Hue": 120.0,
+    "Saturation": 100.0,
+    "Lightness": 50.0,
+    "LookAtMeXOffset": 0.0,
+    "LookAtMeYOffset": 0.0,
+    "Zoom": 24.5823689,
+    "Exposure": 0.0,
+    "Speed": 0.4,
+    "Duration": 2.0,
+    "Index": 1,
+    "PathIndex": 1
+  }
+]
