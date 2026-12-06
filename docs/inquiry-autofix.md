@@ -31,24 +31,21 @@ GitHub のリポジトリ → **Settings → Secrets and variables → Actions �
 
 GitHub の **Settings（個人）→ Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**。
 
-- Repository access: **Only select repositories** → `SITEM-machine/vrc-volleyball-AEGIS` だけ
+- Resource owner: `SITEM-machine`、Repository access: **Only select repositories** → `vrc-volleyball-AEGIS` だけ
 - Permissions → Repository permissions → **Issues: Read and write**（ほかは付けない）
-- 有効期限は最長 1 年。切れる前に作り直して、4 の `secret put` をやり直す
+- 有効期限は最長 1 年。切れる前に作り直して、シークレットを差し替え、4 をやり直す
 
-このトークンで作った Issue は、トークンの持ち主が作ったものになる。持ち主に書き込み権限があるので、自動対応が動く。
+できたトークンを、リポジトリのシークレット **`RELAY_GITHUB_TOKEN`** に入れる。このトークンで作った Issue はトークンの持ち主が作ったものになり、持ち主に書き込み権限があるので自動対応が動く。
 
 ### 4. 中継（Cloudflare Worker）を置く
 
-Cloudflare のアカウント（無料プランでよい）を用意し、Node.js の入った PC で次を実行する。
+Cloudflare のアカウント（無料プランでよい）を用意する。初めてなら、ダッシュボードの **Workers & Pages** を一度開いて workers.dev のサブドメインを決めておく。
 
-```powershell
-cd services/inquiry-relay
-npx wrangler@4 login                 # ブラウザで Cloudflare にログイン
-npx wrangler@4 secret put GITHUB_TOKEN   # 3 のトークンを貼り付ける
-npx wrangler@4 deploy                # https://aegis-inquiry-relay.<あなたのサブドメイン>.workers.dev ができる
-```
+1. **My Profile → API Tokens → Create Token → 「Edit Cloudflare Workers」のひな形**で API トークンを作り、リポジトリのシークレット **`CLOUDFLARE_API_TOKEN`** に入れる
+2. ダッシュボードのアカウントのページにある **Account ID** を、リポジトリの変数 **`CLOUDFLARE_ACCOUNT_ID`** に入れる
+3. Actions の **deploy-relay** を手で実行する（Run workflow）。テスト → 置く → `/health` の確かめまで行い、実行結果の Summary に中継の URL（`https://aegis-inquiry-relay.<サブドメイン>.workers.dev/inquiry`）が出る
 
-`https://…workers.dev/health` を開いて `{"ok":true}` が出れば動いている。
+手元から置くときは `cd services/inquiry-relay; npx wrangler@4 login; npx wrangler@4 secret put GITHUB_TOKEN; npx wrangler@4 deploy` でもよい。
 
 ### 5. アプリに中継の URL を入れる
 
