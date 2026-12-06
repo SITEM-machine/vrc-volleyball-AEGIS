@@ -104,9 +104,9 @@ jobs:
     permissions:
       contents: read
       issues: read
-    env:
-      AUTOFIX_DIR: ${{ github.workspace }}/../autofix
     steps:
+      # 作業用の場所はリポジトリの外（実装の差分に混ざらないように）。upload-artifact が .. を受け付けないので RUNNER_TEMP に置く
+      - run: echo "AUTOFIX_DIR=$RUNNER_TEMP/autofix" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
 
       - name: Issue を読む
@@ -295,12 +295,11 @@ jobs:
     permissions:
       contents: read
       issues: read
-    env:
-      AUTOFIX_DIR: ${{ github.workspace }}/../autofix
     outputs:
       ready: ${{ steps.pack.outputs.ready }}
       reason: ${{ steps.pack.outputs.reason }}
     steps:
+      - run: echo "AUTOFIX_DIR=$RUNNER_TEMP/autofix" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
 
       - name: Issue と承認済みの設計を読む
