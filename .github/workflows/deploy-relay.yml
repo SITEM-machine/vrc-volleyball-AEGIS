@@ -1,0 +1,55 @@
+# 問い合わせの中継（services/inquiry-relay、Cloudflare Worker）を置く・置き直す（ADR 0204）。
+# 手で実行（workflow_dispatch）するだけ。トークンはリポジトリのシークレットから渡し、人や Claude の手元を通さない。
+#   シークレット CLOUDFLARE_API_TOKEN : Cloudflare の API トークン（「Edit Cloudflare Workers」のひな形）
+#   シークレット RELAY_GITHUB_TOKEN   : Issues の読み書きだけを許した、このリポジトリ用の fine-grained トークン
+#   変数       CLOUDFLARE_ACCOUNT_ID : Cloudflare のアカウント ID
+# トークンを作り直したときは、シークレットを差し替えてもう一度実行する。
+name: deploy-relay
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-relay
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: services/inquiry-relay
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: テスト
+        run: npm test
+      - name: 置く
+        id: deploy
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: services/inquiry-relay
+          command: deploy
+          secrets: |
+            GITHUB_TOKEN
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELAY_GITHUB_TOKEN }}
+      - name: 動いているか確かめる
+        env:
+          URL: ${{ steps.deploy.outputs.deployment-url }}
+        run: |
+          set -euo pipefail
+          echo "中継の URL: $URL/inquiry" | tee -a "$GITHUB_STEP_SUMMARY"
+          for _ in 1 2 3 4 5; do
+            if curl -fsS "$URL/health"; then echo; exit 0; fi
+            sleep 5
+          done
+          echo "::error::$URL/health が答えません"; exit 1
