@@ -26,6 +26,7 @@ from .instance import acquire_app_mutex, release_app_mutex
 from .components import Card, RangeSlider, Thumbnailer, button, label, match_thumbnail
 from .inquiry import InquiryPage
 from .review import ReviewPage
+from .capture import CapturePage
 from .setup import SetupPage
 from .tutorial import TutorialPage
 from .video import VideoReader
@@ -199,6 +200,8 @@ class HomePage(QWidget):
         head.addWidget(button("チュートリアル", "ghost", win.show_tutorial, tip="使い方を最初から紹介します"))
         self.setup_button = button("撮影の準備", "ghost", win.show_setup, tip="OBS と録画の設定を確かめます")
         head.addWidget(self.setup_button)
+        # OBS の録画と VRChat のカメラをまとめて操作する（ADR 0206）
+        head.addWidget(button("撮影", "ghost", win.show_capture, tip="OBS の録画と VRChat のカメラをまとめて操作します"))
         # 不具合や要望は GitHub の Issue になる（ADR 0204）
         head.addWidget(button("問い合わせ", "ghost", win.show_inquiry, tip="不具合の報告や要望を送ります"))
         head.addWidget(button("＋  試合を取り込む", "primary", win.show_import))
@@ -654,10 +657,11 @@ class MainWindow(QMainWindow):
         self.import_page = ImportPage(self)
         self.review_page = ReviewPage(self)
         self.setup_page = SetupPage(self)
+        self.capture_page = CapturePage(self)
         self.tutorial_page = TutorialPage(self)
         self.inquiry_page = InquiryPage(self)
-        for p in (self.home, self.import_page, self.review_page, self.setup_page, self.tutorial_page,
-                  self.inquiry_page):
+        for p in (self.home, self.import_page, self.review_page, self.setup_page, self.capture_page,
+                  self.tutorial_page, self.inquiry_page):
             self.stack.addWidget(p)
         self.queue.changed.connect(self._on_queue_changed)
         self._pending: set[str] = set()
@@ -699,6 +703,9 @@ class MainWindow(QMainWindow):
     def show_setup(self):
         self.stack.setCurrentWidget(self.setup_page)
         self.setup_page.refresh()
+
+    def show_capture(self):
+        self.stack.setCurrentWidget(self.capture_page)
 
     def show_tutorial(self):
         self.tutorial_page.start()
@@ -792,6 +799,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, e):
         self.review_page.close_reader()
         self.import_page._close_reader()
+        self.capture_page.shutdown()
         super().closeEvent(e)
 
 

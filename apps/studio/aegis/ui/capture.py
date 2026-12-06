@@ -1,0 +1,275 @@
+"""撮影（OBS の録画と VRChat のカメラをアプリから一括で操作する、ADR 0206）。
+
+① 撮影の準備をまとめて行う → ② 録画開始・録画停止を何度でも → ③ 撮影を終える。
+OBS・VRChat への操作は時間がかかるので、1 本の裏のスレッドで順に走らせる。
+"""
+from __future__ import annotations
+
+import logging
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtWidgets import QHBoxLayout, QMessageBox, QScrollArea, QVBoxLayout, QWidget
+
+from .. import capture
+from . import theme
+from .components import Card, button, label
+from .setup import GREEN, VRC_PLUS_NOTE
+
+log = logging.getLogger(__name__)
+
+_MARK = {capture.OK: ("✓", GREEN), capture.WARN: ("!", "#D99A00"), capture.NG: ("✗", theme.RED)}
+
+
+def report_html(report: capture.Report) -> str:
+    rows = []
+    for level, text in report.lines:
+        mark, color = _MARK[level]
+        rows.append(f'<p style="margin:4px 0;"><b style="color:{color};">{mark}</b>　{text}</p>')
+    return "".join(rows)
+
+
+def fmt_duration(ms: int) -> str:
+    s = ms // 1000
+    return f"{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60:02d}:{s % 60:02d}"
+
+
+class _Bridge(QObject):
+    """裏のスレッドの結果を画面のスレッドへ渡す。"""
+    done = Signal(object, object, object)  # (名前, 結果, 例外)
+
+
+class CapturePage(QWidget):
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        self.session = capture.Session()
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="capture")
+        self._bridge = _Bridge()
+        self._bridge.done.connect(self._finished)
+        self._busy: str | None = None
+        self._status = capture.Status(False, False, False)
+        self._saved: list[Path] = []
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(36, 28, 36, 20)
+        head = QHBoxLayout()
+        col = QVBoxLayout()
+        col.addWidget(label("撮影", "title"))
+        col.addWidget(label("OBS の録画と VRChat のカメラを、ここからまとめて操作します。"
+                            "上から順に押してください。", "sub", wrap=True))
+        head.addLayout(col, 1)
+        head.addWidget(button("撮影の準備（設定）", "ghost", win.show_setup))
+        head.addWidget(button("ホームへ", "ghost", win.show_home))
+        root.addLayout(head)
+        root.addSpacing(16)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        inner = QWidget()
+        lay = QVBoxLayout(inner)
+        lay.setSpacing(14)
+        lay.setContentsMargins(0, 0, 0, 0)
+
+        # 先に VRChat の中でしておくこと（OSC には無い操作）
+        before = Card()
+        bl = QVBoxLayout(before)
+        bl.setContentsMargins(22, 18, 22, 18)
+        bl.addWidget(label("はじめに VRChat でしておくこと", "h2"))
+        note = label(
+            "<b>最初の 1 回だけ</b>：VRChat の設定で <b>OSC</b> を有効にし、カメラドリーの <b>ストリーミング</b> を "
+            "<b>複数</b>、カメラの <b>アンカー</b> を <b>ワールド</b> にしておきます。<br>"
+            "<b>撮影のたび</b>：VRC Volleyball のワールドに入り、<b>カメラを開いておきます</b>"
+            "（VRChat の OSC にはカメラを開く操作が無いため、ここだけは手で開きます）。"
+            + VRC_PLUS_NOTE, "sub", wrap=True)
+        note.setTextFormat(Qt.TextFormat.RichText)
+        bl.addWidget(note)
+        lay.addWidget(before)
+
+        # ① 準備
+        self.prep = Card()
+        pl = QHBoxLayout(self.prep)
+        pl.setContentsMargins(22, 18, 22, 18)
+        pc = QVBoxLayout()
+        pc.addWidget(label("① 撮影の準備をまとめて行う", "h2"))
+        self.prep_text = label("OBS を AEGIS の設定で開き、VRChat のカメラをストリームにして Spout を ON にし、"
+                               "見下ろしと横の 2 視点のパスを読み込んで再生します。", "sub", wrap=True)
+        self.prep_text.setTextFormat(Qt.TextFormat.RichText)
+        pc.addWidget(self.prep_text)
+        pl.addLayout(pc, 1)
+        self.b_prep = button("まとめて準備する", "primary", lambda: self._prepare(False))
+        pl.addWidget(self.b_prep, 0, Qt.AlignmentFlag.AlignVCenter)
+        lay.addWidget(self.prep)
+
+        # ② 録画
+        self.rec = Card()
+        rl = QHBoxLayout(self.rec)
+        rl.setContentsMargins(22, 18, 22, 18)
+        rc = QVBoxLayout()
+        rc.addWidget(label("② 録画", "h2"))
+        self.rec_state = label("", wrap=True)
+        self.rec_saved = label("", "sub", wrap=True)
+        rc.addWidget(self.rec_state)
+        rc.addWidget(self.rec_saved)
+        rl.addLayout(rc, 1)
+        self.b_import = button("この録画を取り込む", None, self._import_last)
+        self.b_rec = button("録画開始", "primary", self._toggle_record)
+        self.b_rec.setMinimumWidth(150)
+        rl.addWidget(self.b_import, 0, Qt.AlignmentFlag.AlignVCenter)
+        rl.addWidget(self.b_rec, 0, Qt.AlignmentFlag.AlignVCenter)
+        lay.addWidget(self.rec)
+
+        # ③ 終える
+        self.end = Card()
+        el = QHBoxLayout(self.end)
+        el.setContentsMargins(22, 18, 22, 18)
+        ec = QVBoxLayout()
+        ec.addWidget(label("③ 撮影を終える", "h2"))
+        self.end_text = label("録画中なら止めてから、VRChat のドリーを止めてカメラを閉じ、OBS を終了します。", "sub", wrap=True)
+        self.end_text.setTextFormat(Qt.TextFormat.RichText)
+        ec.addWidget(self.end_text)
+        el.addLayout(ec, 1)
+        self.b_end = button("撮影を終える", None, self._finish)
+        el.addWidget(self.b_end, 0, Qt.AlignmentFlag.AlignVCenter)
+        lay.addWidget(self.end)
+
+        lay.addStretch()
+        scroll.setWidget(inner)
+        root.addWidget(scroll, 1)
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(1000)
+        self._timer.timeout.connect(self._poll)
+        self._render()
+
+    # ------------------------------------------------------------------ 裏で走らせる
+    def _run(self, name: str, fn, *args) -> None:
+        if self._busy:
+            return
+        self._busy = name
+        self._render()
+
+        def job():
+            try:
+                result, err = fn(*args), None
+            except Exception as e:  # noqa: BLE001  画面に出してから続ける
+                result, err = None, e
+            self._bridge.done.emit(name, result, err)
+
+        self._pool.submit(job)
+
+    def _finished(self, name: str, result, err) -> None:
+        if name != "poll":
+            self._busy = None
+        if isinstance(err, capture.ObsNeedsRestart) and name == "prepare":
+            if QMessageBox.question(self, "撮影", f"{err}\n\nOBS を閉じて開き直しますか？") == QMessageBox.StandardButton.Yes:
+                self._prepare(True)
+            self._render()
+            return
+        if err is not None:
+            if name == "poll":
+                log.warning("撮影の状態を読めません: %s", err)
+            else:
+                log.warning("撮影の操作（%s）に失敗: %s", name, err)
+                QMessageBox.warning(self, "撮影", str(err) if isinstance(err, capture.CaptureError) else
+                                    f"うまくいきませんでした。\n{err}")
+        elif name == "poll":
+            self._status = result
+        elif name == "prepare":
+            log.info("撮影の準備: %s", result.lines)
+            self.prep_text.setText(report_html(result))
+            self._poll()
+        elif name in ("start", "stop"):
+            if name == "stop" and result is not None:
+                self._saved.append(result)
+                log.info("録画を保存: %s", result)
+            self._status = capture.Status(True, True, name == "start")
+            self._poll()
+        elif name == "finish":
+            report, saved = result
+            if saved is not None:
+                self._saved.append(saved)
+            log.info("撮影を終える: %s", report.lines)
+            self.end_text.setText(report_html(report))
+            self._status = capture.Status(False, False, False)
+        self._render()
+
+    # ------------------------------------------------------------------ 操作
+    def _prepare(self, restart: bool) -> None:
+        self._run("prepare", self.session.prepare, restart)
+
+    def _toggle_record(self) -> None:
+        if self._status.recording:
+            self._run("stop", self.session.stop)
+        else:
+            self._run("start", self.session.start)
+
+    def _finish(self) -> None:
+        if self._status.recording and QMessageBox.question(
+                self, "撮影", "録画中です。録画を止めてから終えますか？") != QMessageBox.StandardButton.Yes:
+            return
+        self._run("finish", self.session.finish)
+
+    def _import_last(self) -> None:
+        if self._saved and self._saved[-1].is_file():
+            self.win.show_import()
+            self.win.import_page._load(str(self._saved[-1]))
+
+    def _poll(self) -> None:
+        if self._busy is None:
+            # 状態の読み取りは操作と同じスレッドに積む（同時に OBS へ話しかけない）
+            self._pool.submit(lambda: self._bridge.done.emit("poll", *self._safe_status()))
+
+    def _safe_status(self):
+        try:
+            return self.session.status(), None
+        except Exception as e:  # noqa: BLE001
+            return None, e
+
+    # ------------------------------------------------------------------ 表示
+    def _render(self) -> None:
+        st, busy = self._status, self._busy
+        doing = {"prepare": "準備しています…（OBS が開くまで少し待ちます）", "start": "録画を始めています…",
+                 "stop": "録画を止めています…", "finish": "撮影を終えています…"}
+        self.b_prep.setEnabled(busy is None and not st.recording)
+        self.b_end.setEnabled(busy is None and (st.obs_running or bool(self._saved)))
+        self.b_rec.setEnabled(busy is None and st.connected)
+        self.b_rec.setText("録画停止" if st.recording else "録画開始")
+        self.b_rec.setProperty("kind", "danger" if st.recording else "primary")
+        self.b_rec.style().unpolish(self.b_rec)
+        self.b_rec.style().polish(self.b_rec)
+        if busy:
+            self.rec_state.setText(doing.get(busy, ""))
+            self.rec_state.setStyleSheet(f"color: {theme.SUB}; font-weight: 700;")
+        elif st.recording:
+            self.rec_state.setText(f"● 録画中　{fmt_duration(st.duration_ms)}")
+            self.rec_state.setStyleSheet(f"color: {theme.RED}; font-weight: 800; font-size: 18px;")
+        elif st.connected:
+            self.rec_state.setText("止まっています。「録画開始」で始まります。何度でも開始・停止できます")
+            self.rec_state.setStyleSheet(f"color: {theme.TEXT}; font-weight: 700;")
+        elif st.obs_running:
+            self.rec_state.setText("OBS は開いていますが、まだつながっていません。① を押してください")
+            self.rec_state.setStyleSheet(f"color: {theme.SUB}; font-weight: 700;")
+        else:
+            self.rec_state.setText("OBS が開いていません。① を押すと開きます")
+            self.rec_state.setStyleSheet(f"color: {theme.SUB}; font-weight: 700;")
+        if self._saved:
+            names = "、".join(p.name for p in self._saved[-3:])
+            self.rec_saved.setText(f"この撮影で {len(self._saved)} 本保存しました（最新: {names}）")
+        self.rec_saved.setVisible(bool(self._saved))
+        self.b_import.setVisible(bool(self._saved) and not st.recording and busy is None)
+
+    def showEvent(self, e):
+        self._poll()
+        self._timer.start()
+        super().showEvent(e)
+
+    def hideEvent(self, e):
+        self._timer.stop()
+        super().hideEvent(e)
+
+    def shutdown(self) -> None:
+        self._timer.stop()
+        self._pool.shutdown(wait=False, cancel_futures=True)
