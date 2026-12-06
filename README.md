@@ -45,7 +45,9 @@ python -m pytest -q tests
 | [CONTEXT.md](CONTEXT.md) | ラリー・得点・プレーなど、このアプリで使う言葉の定義 |
 | [docs/adr/](docs/adr/) | 設計の判断の記録（ADR） |
 | [docs/logo/](docs/logo/) | ロゴとその生成スクリプト |
-| [.github/workflows/](.github/workflows/) | テスト（`ci`）と配布版のビルド・リリース（`release`） |
+| [.github/workflows/](.github/workflows/) | テスト（`ci`）、配布版のビルド・リリース（`release`）、問い合わせの自動対応（`inquiry-autofix`） |
+| [services/inquiry-relay/](services/inquiry-relay/) | アプリの問い合わせを GitHub Issue にする中継（Cloudflare Worker） |
+| [docs/inquiry-autofix.md](docs/inquiry-autofix.md) | 問い合わせから PR までの自動対応の仕組みと設定 |
 
 ## ライセンス
 

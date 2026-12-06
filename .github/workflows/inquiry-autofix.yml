@@ -1,0 +1,494 @@
+# 問い合わせの自動対応（ADR 0205）。手順と設定は docs/inquiry-autofix.md。
+#
+# アプリの問い合わせ（ラベル inquiry の Issue）を Claude が読み、
+#   1. 判断と設計: 改修が要るか（fix / no_fix / need_info）を決め、要るなら要件と設計をまとめる
+#   2. 設計レビュー: 別の観点の Claude がレビューする（直しが要れば 1 回だけ設計し直して、もう一度レビュー）
+#   3. 実装: 承認された設計どおりに、Issue 用のブランチで直してテストを走らせる
+#   4. PR: 経緯と修正内容を 5W2H でまとめた PR を出す。マージは人がレビューしてから
+#
+# 動くきっかけ（どれも、書き込み権限のある人か AUTO_FIX_TRUSTED_SENDERS が付けたラベルだけ）
+#   - ラベル inquiry 付きの Issue ができた（アプリの中継が付ける）
+#   - 人がラベル auto-fix を付けた（どの Issue でも、もう一度最初から）
+#   - 人がラベル auto-fix:approved を付けた（AUTO_FIX_REQUIRE_APPROVAL=true のとき、設計を承認して実装へ）
+#
+# 安全のため、Claude が動く手順の GITHUB_TOKEN は読み取りだけにする。コメント・push・PR は
+# Claude の外の決まった手順が行い、変えてよい場所（.github/auto-fix/autofix.py の ALLOWED）を確かめてから出す。
+name: inquiry-autofix
+
+on:
+  issues:
+    types: [opened, labeled]
+
+permissions: {}
+
+env:
+  MODEL: ${{ vars.AUTO_FIX_MODEL || 'claude-opus-5-5' }}
+
+jobs:
+  # ------------------------------------------------------------------ 動かすかどうか
+  gate:
+    if: >-
+      github.event.issue.state == 'open' && github.event.issue.pull_request == null &&
+      (github.event.action == 'opened' ||
+       contains(fromJSON('["auto-fix","auto-fix:approved"]'), github.event.label.name))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    outputs:
+      stage: ${{ steps.decide.outputs.stage }}
+    steps:
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          N: ${{ github.event.issue.number }}
+          ACTION: ${{ github.event.action }}
+          LABEL: ${{ github.event.label.name }}
+          SENDER: ${{ github.event.sender.login }}
+          TRUSTED: ${{ vars.AUTO_FIX_TRUSTED_SENDERS }}
+          LIMIT: ${{ vars.AUTO_FIX_DAILY_LIMIT || '5' }}
+        run: |
+          set -euo pipefail
+          # イベントの中身ではなく、今のラベルを見る（直前の実行が付けたものも含めて）
+          LABELS=$(gh api "repos/$REPO/issues/$N" --jq '[.labels[].name] | join(",")')
+          has() { [[ ",$LABELS," == *",$1,"* ]]; }
+          stage=skip; force=false
+          if [[ "$ACTION" == opened ]]; then
+            has inquiry && stage=plan
+          else
+            case "$LABEL" in
+              auto-fix) stage=plan; force=true ;;
+              auto-fix:approved) stage=implement ;;
+            esac
+          fi
+          # もう始めたものは、人が auto-fix を付け直したときだけやり直す
+          if [[ "$stage" == plan && "$force" == false && "$LABELS" == *auto-fix:* ]]; then
+            echo "すでに自動対応を始めています"; stage=skip
+          fi
+          if [[ "$stage" != skip ]]; then
+            perm=$(gh api "repos/$REPO/collaborators/$SENDER/permission" --jq .permission 2>/dev/null || echo none)
+            if [[ ! "$perm" =~ ^(admin|maintain|write)$ && ",${TRUSTED// /}," != *",$SENDER,"* ]]; then
+              echo "::notice::$SENDER には書き込み権限が無いので動かしません（$perm）"; stage=skip
+            fi
+          fi
+          if [[ "$stage" == plan ]]; then
+            since=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+            used=$(gh api "repos/$REPO/issues?labels=auto-fix:started&state=all&since=$since&per_page=100" \
+                     --jq "[.[] | select(.number != $N)] | length")
+            if (( used >= LIMIT )); then
+              echo "::warning::24 時間の上限（$LIMIT 件）に達しました"
+              gh api "repos/$REPO/issues/$N/labels" -f 'labels[]=auto-fix:needs-human' >/dev/null
+              gh api "repos/$REPO/issues/$N/comments" -f body="🤖 自動対応は 24 時間で ${LIMIT} 件までにしているため、この問い合わせは人が確かめます。続けて自動で進めるときは、時間をおいてラベル \`auto-fix\` を付け直してください。" >/dev/null
+              stage=skip
+            fi
+          fi
+          if [[ "$stage" != skip ]]; then
+            for l in planning not-needed needs-info needs-human awaiting-approval implementing pr-open; do
+              gh api -X DELETE "repos/$REPO/issues/$N/labels/auto-fix:$l" >/dev/null 2>&1 || true
+            done
+            add=$([[ $stage == plan ]] && echo planning || echo implementing)
+            gh api "repos/$REPO/issues/$N/labels" -f 'labels[]=auto-fix:started' -f "labels[]=auto-fix:$add" >/dev/null
+          fi
+          echo "stage=$stage" | tee -a "$GITHUB_OUTPUT"
+
+  # ------------------------------------------------------------------ 1・2. 判断と設計、設計レビュー
+  plan:
+    needs: gate
+    if: needs.gate.outputs.stage == 'plan'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    concurrency:
+      group: inquiry-autofix-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: read
+    env:
+      AUTOFIX_DIR: ${{ github.workspace }}/../autofix
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Issue を読む
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          N: ${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$AUTOFIX_DIR"
+          gh api "repos/$REPO/issues/$N" > "$AUTOFIX_DIR/issue.json"
+          gh api "repos/$REPO/issues/$N/comments?per_page=100" > "$AUTOFIX_DIR/comments.json"
+          python3 .github/auto-fix/autofix.py collect "$AUTOFIX_DIR/issue.json" "$AUTOFIX_DIR/comments.json" "$AUTOFIX_DIR/issue.md"
+
+      - name: 判断と設計（1 回目）
+        id: plan1
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          allowed_bots: ${{ vars.AUTO_FIX_TRUSTED_SENDERS }}
+          prompt: |
+            `.github/auto-fix/plan.md` を読み、その指示どおりに進めてください。
+            文中の $AUTOFIX_DIR は `${{ env.AUTOFIX_DIR }}` です。
+          claude_args: >-
+            --model ${{ env.MODEL }} --max-turns 40
+            --add-dir ${{ env.AUTOFIX_DIR }}
+            --permission-mode default
+            --allowedTools "Read,Glob,Grep,Bash(git log:*),Bash(git show:*),Bash(git grep:*)"
+            --json-schema '{"type":"object","properties":{"decision":{"type":"string","enum":["fix","no_fix","need_info"]},"reason":{"type":"string"},"risk":{"type":"string","enum":["low","medium","high"]},"reply":{"type":"string"},"plan":{"type":"string"}},"required":["decision","reason","risk","reply"]}'
+
+      - name: 設計を残す（1 回目）
+        env:
+          OUT: ${{ steps.plan1.outputs.structured_output }}
+        run: printf '%s' "$OUT" > "$AUTOFIX_DIR/plan.json" && cp "$AUTOFIX_DIR/plan.json" "$AUTOFIX_DIR/plan1.json"
+
+      - name: 設計レビュー（1 回目）
+        id: review1
+        if: fromJSON(steps.plan1.outputs.structured_output || '{}').decision == 'fix'
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          allowed_bots: ${{ vars.AUTO_FIX_TRUSTED_SENDERS }}
+          prompt: |
+            `.github/auto-fix/review.md` を読み、その指示どおりにレビューしてください。
+            文中の $AUTOFIX_DIR は `${{ env.AUTOFIX_DIR }}` です。
+          claude_args: >-
+            --model ${{ env.MODEL }} --max-turns 40
+            --add-dir ${{ env.AUTOFIX_DIR }}
+            --permission-mode default
+            --allowedTools "Read,Glob,Grep,Bash(git log:*),Bash(git show:*),Bash(git grep:*)"
+            --json-schema '{"type":"object","properties":{"verdict":{"type":"string","enum":["approve","revise","reject"]},"findings":{"type":"string"},"security_concern":{"type":"boolean"}},"required":["verdict","findings","security_concern"]}'
+
+      - name: レビューを残す（1 回目）
+        if: steps.review1.outcome == 'success'
+        env:
+          OUT: ${{ steps.review1.outputs.structured_output }}
+        run: |
+          printf '%s' "$OUT" > "$AUTOFIX_DIR/review1.json"
+          python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["findings"])' "$AUTOFIX_DIR/review1.json" > "$AUTOFIX_DIR/review-feedback.md"
+
+      - name: 判断と設計（指摘を受けて 2 回目）
+        id: plan2
+        if: fromJSON(steps.review1.outputs.structured_output || '{}').verdict == 'revise'
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          allowed_bots: ${{ vars.AUTO_FIX_TRUSTED_SENDERS }}
+          prompt: |
+            `.github/auto-fix/plan.md` を読み、その指示どおりに進めてください。
+            文中の $AUTOFIX_DIR は `${{ env.AUTOFIX_DIR }}` です。
+            前回の設計は `${{ env.AUTOFIX_DIR }}/plan1.json`、レビューの指摘は `${{ env.AUTOFIX_DIR }}/review-feedback.md` にあります。
+          claude_args: >-
+            --model ${{ env.MODEL }} --max-turns 40
+            --add-dir ${{ env.AUTOFIX_DIR }}
+            --permission-mode default
+            --allowedTools "Read,Glob,Grep,Bash(git log:*),Bash(git show:*),Bash(git grep:*)"
+            --json-schema '{"type":"object","properties":{"decision":{"type":"string","enum":["fix","no_fix","need_info"]},"reason":{"type":"string"},"risk":{"type":"string","enum":["low","medium","high"]},"reply":{"type":"string"},"plan":{"type":"string"}},"required":["decision","reason","risk","reply"]}'
+
+      - name: 設計を残す（2 回目）
+        if: steps.plan2.outcome == 'success'
+        env:
+          OUT: ${{ steps.plan2.outputs.structured_output }}
+        run: printf '%s' "$OUT" > "$AUTOFIX_DIR/plan.json"
+
+      - name: 設計レビュー（2 回目）
+        id: review2
+        if: fromJSON(steps.plan2.outputs.structured_output || '{}').decision == 'fix'
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          allowed_bots: ${{ vars.AUTO_FIX_TRUSTED_SENDERS }}
+          prompt: |
+            `.github/auto-fix/review.md` を読み、その指示どおりにレビューしてください。
+            文中の $AUTOFIX_DIR は `${{ env.AUTOFIX_DIR }}` です。
+            これは指摘を受けて直した 2 回目の設計です。前回の指摘は `${{ env.AUTOFIX_DIR }}/review-feedback.md` にあります。
+            指摘が直っていれば approve、まだ直っていなければ revise ではなく reject にしてください。
+          claude_args: >-
+            --model ${{ env.MODEL }} --max-turns 40
+            --add-dir ${{ env.AUTOFIX_DIR }}
+            --permission-mode default
+            --allowedTools "Read,Glob,Grep,Bash(git log:*),Bash(git show:*),Bash(git grep:*)"
+            --json-schema '{"type":"object","properties":{"verdict":{"type":"string","enum":["approve","revise","reject"]},"findings":{"type":"string"},"security_concern":{"type":"boolean"}},"required":["verdict","findings","security_concern"]}'
+
+      - name: レビューを残す（2 回目）
+        if: steps.review2.outcome == 'success'
+        env:
+          OUT: ${{ steps.review2.outputs.structured_output }}
+        run: printf '%s' "$OUT" > "$AUTOFIX_DIR/review2.json"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: autofix-plan
+          path: |
+            ${{ env.AUTOFIX_DIR }}/plan.json
+            ${{ env.AUTOFIX_DIR }}/review*.json
+          if-no-files-found: error
+          retention-days: 30
+
+  # 判断と設計を Issue に書き、次へ進むかを決める（Claude は動かさない）
+  report:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      proceed: ${{ steps.post.outputs.proceed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/auto-fix
+      - uses: actions/download-artifact@v7
+        with:
+          name: autofix-plan
+          path: autofix
+      - id: post
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          N: ${{ github.event.issue.number }}
+          REQUIRE_APPROVAL: ${{ vars.AUTO_FIX_REQUIRE_APPROVAL }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          reviews=(autofix/review*.json)
+          python3 .github/auto-fix/autofix.py plan-comment autofix/plan.json "${reviews[@]}" > comment.md
+          gh api "repos/$REPO/issues/$N/comments" -F body=@comment.md >/dev/null
+          decision=$(jq -r .decision autofix/plan.json)
+          last=""; (( ${#reviews[@]} )) && last=${reviews[-1]}
+          verdict=$([[ -n "$last" ]] && jq -r .verdict "$last" || echo none)
+          concern=$([[ -n "$last" ]] && jq -r '.security_concern // false' "$last" || echo false)
+          gh api -X DELETE "repos/$REPO/issues/$N/labels/auto-fix:planning" >/dev/null 2>&1 || true
+          proceed=false
+          if [[ "$decision" == no_fix ]]; then label=not-needed
+          elif [[ "$decision" == need_info ]]; then label=needs-info
+          elif [[ "$verdict" == approve && "$concern" != true ]]; then
+            if [[ "$REQUIRE_APPROVAL" == true ]]; then
+              label=awaiting-approval
+              gh api "repos/$REPO/issues/$N/comments" -f body="🤖 設計レビューを通りました。内容でよければラベル \`auto-fix:approved\` を付けてください。実装して PR を出します。" >/dev/null
+            else
+              label=implementing; proceed=true
+            fi
+          else label=needs-human
+          fi
+          gh api "repos/$REPO/issues/$N/labels" -f "labels[]=auto-fix:$label" >/dev/null
+          echo "proceed=$proceed" | tee -a "$GITHUB_OUTPUT"
+
+  # ------------------------------------------------------------------ 3. 実装
+  implement:
+    needs: [gate, report]
+    if: ${{ !cancelled() && (needs.gate.outputs.stage == 'implement' || needs.report.outputs.proceed == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency:
+      group: inquiry-autofix-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: read
+    env:
+      AUTOFIX_DIR: ${{ github.workspace }}/../autofix
+    outputs:
+      ready: ${{ steps.pack.outputs.ready }}
+      reason: ${{ steps.pack.outputs.reason }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Issue と承認済みの設計を読む
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          N: ${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$AUTOFIX_DIR"
+          gh api "repos/$REPO/issues/$N" > "$AUTOFIX_DIR/issue.json"
+          gh api "repos/$REPO/issues/$N/comments?per_page=100" > "$AUTOFIX_DIR/comments.json"
+          python3 .github/auto-fix/autofix.py collect "$AUTOFIX_DIR/issue.json" "$AUTOFIX_DIR/comments.json" "$AUTOFIX_DIR/issue.md"
+          python3 .github/auto-fix/autofix.py extract-plan "$AUTOFIX_DIR/comments.json" "$AUTOFIX_DIR/plan.md"
+          jq -r '[.[] | select(.user.login == "github-actions[bot]" and (.body | contains("<!-- auto-fix:plan -->")))] | last | .html_url' \
+            "$AUTOFIX_DIR/comments.json" > "$AUTOFIX_DIR/plan_url.txt"
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.10"
+          cache: pip
+          cache-dependency-path: apps/studio/requirements.txt
+      - name: テストに要るものを入れる
+        working-directory: apps/studio
+        run: python -m pip install -q -r requirements.txt pytest
+
+      - name: 実装
+        id: impl
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          allowed_bots: ${{ vars.AUTO_FIX_TRUSTED_SENDERS }}
+          prompt: |
+            `.github/auto-fix/implement.md` を読み、その指示どおりに実装してください。
+            文中の $AUTOFIX_DIR は `${{ env.AUTOFIX_DIR }}` です。
+          claude_args: >-
+            --model ${{ env.MODEL }} --max-turns 120
+            --add-dir ${{ env.AUTOFIX_DIR }}
+            --permission-mode acceptEdits
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(python -m pytest:*),Bash(cd apps/studio && python -m pytest:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(ls:*)"
+            --disallowedTools "Bash(git push:*),Bash(git commit:*),Bash(gh:*),Bash(curl:*),Edit(.github/**),Write(.github/**),Edit(apps/studio/packaging/**),Write(apps/studio/packaging/**)"
+            --json-schema '{"type":"object","properties":{"status":{"type":"string","enum":["done","blocked"]},"blocked_reason":{"type":"string"},"commit_title":{"type":"string"},"pr_title":{"type":"string"},"summary":{"type":"string"},"tests":{"type":"string"},"review_points":{"type":"string"},"five_w2h":{"type":"object","properties":{"who":{"type":"string"},"when":{"type":"string"},"where":{"type":"string"},"what":{"type":"string"},"why":{"type":"string"},"how":{"type":"string"},"how_much":{"type":"string"}},"required":["who","when","where","what","why","how","how_much"]}},"required":["status","commit_title","pr_title","summary","tests","five_w2h"]}'
+
+      - name: 変更を確かめてまとめる
+        id: pack
+        env:
+          OUT: ${{ steps.impl.outputs.structured_output }}
+        run: |
+          set -uo pipefail
+          if [[ -n "$OUT" ]]; then printf '%s' "$OUT" > "$AUTOFIX_DIR/impl.json"; else echo '{}' > "$AUTOFIX_DIR/impl.json"; fi
+          status=$(jq -r '.status // "failed"' "$AUTOFIX_DIR/impl.json")
+          git add -A
+          git diff --cached --no-renames --name-only > "$AUTOFIX_DIR/changed.txt"
+          git diff --cached --no-renames --binary > "$AUTOFIX_DIR/change.patch"
+          git diff --cached --no-renames --stat > "$AUTOFIX_DIR/diffstat.txt"
+          ready=false; reason=""
+          if [[ "$status" != "done" ]]; then
+            reason="実装を止めました: $(jq -r '.blocked_reason // "Claude が最後まで進めませんでした"' "$AUTOFIX_DIR/impl.json")"
+          elif [[ ! -s "$AUTOFIX_DIR/changed.txt" ]]; then
+            reason="変更がありませんでした"
+          elif bad=$(python3 .github/auto-fix/autofix.py guard "$AUTOFIX_DIR/changed.txt"); then
+            ready=true
+          else
+            reason="自動では変えてはいけない場所に変更がありました: ${bad//$'\n'/ }"
+          fi
+          # テストは Claude の申告に頼らず、ここで走らせ直す（結果は PR 本文に載せ、落ちていれば下書きの PR にする）
+          (cd apps/studio && QT_QPA_PLATFORM=offscreen python -m pytest -q tests > "$AUTOFIX_DIR/tests.txt" 2>&1; echo $? > "$AUTOFIX_DIR/tests_rc.txt")
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
+          echo "reason=${reason//$'\n'/ }" >> "$GITHUB_OUTPUT"
+          echo "ready=$ready $reason"
+
+      - uses: actions/upload-artifact@v7
+        if: steps.pack.outputs.ready == 'true'
+        with:
+          name: autofix-change
+          path: |
+            ${{ env.AUTOFIX_DIR }}/issue.json
+            ${{ env.AUTOFIX_DIR }}/impl.json
+            ${{ env.AUTOFIX_DIR }}/change.patch
+            ${{ env.AUTOFIX_DIR }}/changed.txt
+            ${{ env.AUTOFIX_DIR }}/diffstat.txt
+            ${{ env.AUTOFIX_DIR }}/tests.txt
+            ${{ env.AUTOFIX_DIR }}/tests_rc.txt
+            ${{ env.AUTOFIX_DIR }}/plan_url.txt
+          retention-days: 30
+
+  # ------------------------------------------------------------------ 4. ブランチと PR（Claude は動かさない）
+  publish:
+    needs: implement
+    if: ${{ !cancelled() && needs.implement.outputs.ready == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: autofix-change
+          path: ${{ runner.temp }}/autofix
+      - name: ブランチに積んで PR を出す
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          N: ${{ github.event.issue.number }}
+          BASE: ${{ github.event.repository.default_branch }}
+          REVIEWERS: ${{ vars.AUTO_FIX_REVIEWERS }}
+          D: ${{ runner.temp }}/autofix
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # 念のため、パッチそのものからも変えた場所を確かめ直す
+          git apply --numstat "$D/change.patch" | cut -f3- > "$D/patch_files.txt"
+          python3 .github/auto-fix/autofix.py guard "$D/patch_files.txt"
+          git apply --index "$D/change.patch"
+
+          branch="auto-fix/issue-$N"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then branch="$branch-${{ github.run_id }}"; fi
+          git switch -c "$branch"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          title=$(jq -r .commit_title "$D/impl.json")
+          git commit -q -F - <<MSG
+          $title
+
+          問い合わせ #$N の自動対応（$RUN_URL）
+          MSG
+          git push -q origin "$branch"
+
+          rc=$(cat "$D/tests_rc.txt")
+          draft=false
+          [[ "$rc" != 0 ]] && draft=true
+          python3 .github/auto-fix/autofix.py pr-body "$D/impl.json" "$D/issue.json" "$(cat "$D/plan_url.txt")" \
+            "$D/diffstat.txt" "$D/tests.txt" > "$D/body.md"
+          if [[ "$draft" == true ]]; then
+            { echo "> [!WARNING]"; echo "> 自動で走らせたテストが落ちています。下書きの PR にしました。"; echo; cat "$D/body.md"; } > "$D/body2.md"
+            mv "$D/body2.md" "$D/body.md"
+          fi
+          pr_title=$(jq -r '.pr_title // .commit_title' "$D/impl.json")
+          pr=$(gh api "repos/$REPO/pulls" -f title="$pr_title" -f head="$branch" -f base="$BASE" \
+                 -F body=@"$D/body.md" -F draft="$draft" --jq '[.number, .html_url] | @tsv')
+          num=${pr%%$'\t'*}; url=${pr#*$'\t'}
+          gh api "repos/$REPO/issues/$num/labels" -f 'labels[]=auto-fix' >/dev/null || true
+          if [[ -n "${REVIEWERS// /}" ]]; then
+            args=(); IFS=',' read -ra rs <<< "${REVIEWERS// /}"
+            for r in "${rs[@]}"; do args+=(-f "reviewers[]=$r"); done
+            gh api "repos/$REPO/pulls/$num/requested_reviewers" "${args[@]}" >/dev/null || true
+            args=(); for r in "${rs[@]}"; do args+=(-f "assignees[]=$r"); done
+            gh api "repos/$REPO/issues/$num/assignees" "${args[@]}" >/dev/null || true
+          fi
+          # GITHUB_TOKEN で作った PR では pull_request のワークフローが動かないので、テストは手で起こす
+          gh api "repos/$REPO/actions/workflows/ci.yml/dispatches" -f ref="$branch" >/dev/null || true
+
+          gh api -X DELETE "repos/$REPO/issues/$N/labels/auto-fix:implementing" >/dev/null 2>&1 || true
+          gh api "repos/$REPO/issues/$N/labels" -f 'labels[]=auto-fix:pr-open' >/dev/null
+          gh api "repos/$REPO/issues/$N/comments" -f body="🤖 対応の PR を出しました: $url
+          人がレビューしてから取り込みます。" >/dev/null
+          echo "::notice::PR $url"
+
+  # ------------------------------------------------------------------ 進めなかったとき
+  needs-human:
+    needs: [gate, plan, report, implement, publish]
+    if: >-
+      ${{ !cancelled() && needs.gate.outputs.stage != 'skip' && needs.gate.result == 'success' &&
+          (contains(needs.*.result, 'failure') ||
+           (needs.implement.result == 'success' && needs.implement.outputs.ready != 'true')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          N: ${{ github.event.issue.number }}
+          REASON: ${{ needs.implement.outputs.reason }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          for l in planning implementing; do
+            gh api -X DELETE "repos/$REPO/issues/$N/labels/auto-fix:$l" >/dev/null 2>&1 || true
+          done
+          gh api "repos/$REPO/issues/$N/labels" -f 'labels[]=auto-fix:needs-human' >/dev/null
+          gh api "repos/$REPO/issues/$N/comments" -f body="🤖 自動対応を最後まで進められませんでした。人が確かめます。
+          ${REASON:-途中の手順が失敗しました。}
+          記録: $RUN_URL" >/dev/null
