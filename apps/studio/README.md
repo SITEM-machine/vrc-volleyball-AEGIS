@@ -6,6 +6,7 @@ VRC Volleyball の 2 画面並列録画（左=見下ろし・右=横、3840×108
 ## 起動
 
 リポジトリ直下の `test_launch.bat` をダブルクリックし、メニューから選ぶ（初回は依存ライブラリを入れる）。
+中身は `test_launch.ps1`（bat は cmd が日本語を読み違えないよう英字だけにして、これを呼ぶだけ）。
 引数でも選べる: `run`（テスト用データで起動）、`run real`（ふだんのデータで起動）、`test`（テストを通してから起動）、
 `pytest`（テストだけ）、`reinstall`（依存の入れ直し）、`build`（配布版のビルド）。
 依存は `.venv-dev` に `packaging/requirements-lock.txt` の固定版で入れ、その内容が変わったときだけ入れ直す。
