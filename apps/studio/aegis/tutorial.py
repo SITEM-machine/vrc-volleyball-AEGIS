@@ -51,7 +51,6 @@ PAGES: list[Page] = [
         (
             Shot("clip_review", "解析した試合は、映像と作戦ボードを並べて見直せます", clip=True),
             Shot("clip_recording", "使うのは、左に見下ろし・右に横の 2 画面を並べた試合の録画です", clip=True),
-            Shot("home_matches.png", "取り込んだ試合はホームに並びます。試合を押すと開きます", "match_card"),
         ),
     ),
     Page(
@@ -60,11 +59,7 @@ PAGES: list[Page] = [
         "済んだ手順には自動で ✓ が付くので、細かい設定を覚える必要はありません。",
         (
             Shot("home_matches.png", "ホームの「撮影の準備」を押します。あといくつ残っているかも出ます", "setup_button"),
-            Shot("setup.png", "OBS Studio を入れます。「入手ページを開く」から落として入れます", "setup_obs"),
-            Shot("setup.png", "Spout2 プラグインを入れます。VRChat の映像を OBS で受け取るための追加機能です", "setup_spout"),
-            Shot("setup.png", "「設定を入れる」で、AEGIS 用の録画設定を OBS に入れます（PC に合う録画方式も自動で選びます）", "setup_profile"),
-            Shot("setup.png", "「カメラのパスを用意する」で、見下ろしと横のカメラ位置を VRChat のフォルダに入れます", "setup_vrc"),
-            Shot("setup.png", "録画の保存先を確かめます。変えなくてもかまいません", "setup_folder"),
+            Shot("setup.png", "手順が上から並んでいます。ボタンを押して進め、済んだ手順には ✓ が付きます"),
             Shot("setup.png", "最後に 10 秒ほどテスト録画をして読ませると、正しく撮れているかを判定します", "setup_check"),
         ),
     ),
@@ -76,9 +71,7 @@ PAGES: list[Page] = [
         "<br><b>※ カメラドリーを使うには VRChat+ への加入が必要です。</b>",
         (
             Shot("capture_idle.png", "「撮影」画面のいちばん上にも、VRChat でしておくことを書いてあります", "capture_before"),
-            Shot("clip_recording", "準備ができると、OBS に左は見下ろし、右は横の映像が並んで映ります", clip=True),
-            Shot("recording_frame.jpg", "左が見下ろし。コート全体が真上から映っていれば OK です", "frame_overhead"),
-            Shot("recording_frame.jpg", "右が横。スコアの表示が見えていれば OK です", "frame_side"),
+            Shot("clip_recording", "準備ができると、OBS の左に見下ろし、右に横の映像が並びます。スコアの表示まで見えていれば OK です", clip=True),
         ),
     ),
     Page(
@@ -87,10 +80,8 @@ PAGES: list[Page] = [
         (
             Shot("home_matches.png", "ホームの「撮影」を押します", "capture_button"),
             Shot("capture_idle.png", "①「まとめて準備する」で、OBS を開き、カメラのストリームと Spout の ON、パスの読み込みと再生まで行います", "capture_prep"),
-            Shot("capture_ready.png", "準備が済むと ✓ が並びます。②「録画開始」で試合を撮り始めます", "capture_rec"),
-            Shot("capture_recording.png", "録画中は経過時間が出ます。試合が終わったら「録画停止」を押します。何度でも繰り返せます", "capture_rec"),
-            Shot("capture_saved.png", "撮った録画は「この録画を取り込む」から、そのまま取り込めます", "capture_import"),
-            Shot("capture_saved.png", "撮り終えたら ③「撮影を終える」で、OBS とカメラをまとめて閉じます", "capture_end"),
+            Shot("capture_recording.png", "②「録画開始」で撮り始め、試合が終わったら「録画停止」を押します。何度でも繰り返せます", "capture_rec"),
+            Shot("capture_saved.png", "撮り終えたら ③「撮影を終える」で、OBS とカメラをまとめて閉じます。撮った録画は「この録画を取り込む」からそのまま取り込めます", "capture_end"),
         ),
     ),
     Page(
@@ -100,8 +91,7 @@ PAGES: list[Page] = [
         (
             Shot("home_matches.png", "ホームの「＋ 試合を取り込む」を押します", "import_button"),
             Shot("import_pick.png", "いちばん新しい録画が出ているので「これを取り込む」を押します。ほかの録画はドラッグか、クリックして選びます", "import_latest"),
-            Shot("import_bounds.png", "映像を動かして、試合が始まる場面で「ここからはじまる」、終わる場面で「ここで終わる」を押します", "import_bounds"),
-            Shot("import_bounds.png", "名前を付けて「解析をはじめる」を押します", "import_name"),
+            Shot("import_bounds.png", "試合が始まる場面で「ここからはじまる」、終わる場面で「ここで終わる」を押し、名前を付けて「解析をはじめる」を押します", "import_bounds"),
             Shot("home_analyzing.png", "解析の進み具合はホームの試合に出ます。終わるまで待つあいだ、ほかの試合を見ていてもかまいません", "analyzing_card"),
         ),
     ),
@@ -111,10 +101,8 @@ PAGES: list[Page] = [
         "<br>キー操作：<b>Space</b> 再生/停止、<b>← →</b> 1 コマ、<b>Shift + ← →</b> 1 秒、<b>↑ ↓</b> 前後のラリー、<b>T</b> ボール軌道",
         (
             Shot("review.png", "左がラリーの一覧です。押すとそのラリーの始まりへ移ります", "review_list"),
-            Shot("review.png", "真ん中は映像です。選手とボールを読み取った印が重なって見えます", "review_video"),
             Shot("clip_review", "再生すると、作戦ボードの選手とボールも一緒に動きます", clip=True),
-            Shot("review.png", "右で、得点した側・結末・だれが・プレーを直せます。スコアは自動で付け直します", "review_detail"),
-            Shot("review.png", "確かめ終えたら「確認OK、次のラリーへ」を押します", "review_done"),
+            Shot("review.png", "右で、得点した側・結末・だれが・プレーを直せます。確かめたら「確認OK、次のラリーへ」を押します", "review_detail"),
         ),
     ),
     Page(

@@ -42,3 +42,9 @@ def test_last_page_tells_where_to_reopen():
     last = tutorial.PAGES[-1]
     assert "チュートリアル" in last.body
     assert any(s.target == "tutorial_button" for s in last.shots)
+
+
+def test_tutorial_stays_short():
+    """導線が分かる要点だけにする。細かい手順は各画面に書いてある。"""
+    assert all(len(p.shots) <= 4 for p in tutorial.PAGES)
+    assert sum(len(p.shots) for p in tutorial.PAGES) <= 24

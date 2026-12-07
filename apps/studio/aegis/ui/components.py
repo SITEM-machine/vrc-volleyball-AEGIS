@@ -397,7 +397,11 @@ def match_thumbnail(video: str, frame: int, out: Path) -> Path | None:
     h, w = img.shape[:2]
     ov = img[:, : w // 2]
     thumb = cv2.resize(ov, (480, int(480 * ov.shape[0] / ov.shape[1])), interpolation=cv2.INTER_AREA)
-    cv2.imwrite(str(out), thumb)
+    # cv2.imwrite は Windows で日本語などを含む場所に書けない（黙って失敗する）ので、バイト列にしてから書く
+    ok, buf = cv2.imencode(".jpg", thumb)
+    if not ok:
+        return None
+    out.write_bytes(buf.tobytes())
     return out
 
 

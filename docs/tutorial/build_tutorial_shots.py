@@ -1,11 +1,11 @@
 """チュートリアルで流す絵を、本物の画面から撮る（aegis/assets/tutorial/ に書き出す）。
 
-使い方（リポジトリのどこからでも）:
-    python docs/tutorial/build_tutorial_shots.py <解析済みの AEGIS_HOME> <2 画面並列の録画 mp4> [--only=home,inquiry]
+使い方（リポジトリのどこからでも。絵はアプリの実際の見え方に揃えるため、Windows で撮る）:
+    python docs/tutorial/build_tutorial_shots.py <2 画面並列の録画 mp4> [--home <解析済みの AEGIS_HOME>] [--only=home,inquiry]
 
-- 1 つ目の引数は、試合を 1 つ以上取り込んで解析まで済ませたデータの場所（AEGIS_HOME と同じ形）。
-  中身は書き換えないよう、作業用の写しを作って使う。
-- 2 つ目の引数は、取り込み画面と「録画の見え方」の絵に使う録画。
+- 録画は、取り込み画面・見直し画面・「録画の見え方」の絵に使う（リポジトリの tests/sample_videos のもの等）。
+- --home を付けないときは、録画を作業用の場所に取り込んで解析まで済ませてから撮る（数分かかる）。
+  付けたときは、その場所の試合を写して使う（元は書き換えない）。
 画面は画面外（offscreen）で開くので、ウィンドウは出ない。OBS・VRChat の状態は撮影用に差し替える。
 押す場所の枠は、画面の部品の位置から targets.json に書き出す。画面を変えたら撮り直すこと。
 --only を付けると、その画面の絵だけを撮り直し、ほかの絵と枠はそのまま残す
@@ -32,23 +32,34 @@ SECTIONS = ("home", "setup", "capture", "import", "inquiry", "review")
 
 
 def main() -> None:
-    args = [a for a in sys.argv[1:] if not a.startswith("--only=")]
-    only = [o for a in sys.argv[1:] if a.startswith("--only=") for o in a[len("--only="):].split(",") if o]
-    if len(args) != 2 or any(o not in SECTIONS for o in only):
-        sys.exit(__doc__)
-    src_home, video = Path(args[0]).resolve(), Path(args[1]).resolve()
+    import argparse
+
+    ap = argparse.ArgumentParser(description="チュートリアルの絵を本物の画面から撮る")
+    ap.add_argument("video", type=Path, help="2 画面並列の録画 mp4")
+    ap.add_argument("--home", type=Path, help="解析済みの AEGIS_HOME（無ければ録画を取り込んで解析する）")
+    ap.add_argument("--only", default="", help="この画面の絵だけ撮り直す（カンマ区切り: " + ", ".join(SECTIONS) + "）")
+    a = ap.parse_args()
+    only = [o for o in a.only.split(",") if o]
+    if any(o not in SECTIONS for o in only):
+        ap.error("--only に選べるのは " + ", ".join(SECTIONS))
+    video = a.video.resolve()
     work = Path(tempfile.mkdtemp(prefix="aegis-shots-"))
-    shutil.copytree(src_home / "matches", work / "home" / "matches")
     os.environ["AEGIS_HOME"] = str(work / "home")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    if sys.platform == "win32":  # offscreen は Windows のフォントの場所を知らない
+        os.environ.setdefault("QT_QPA_FONTDIR", str(Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"))
     os.environ["QT_SCALE_FACTOR"] = SCALE
     sys.path.insert(0, str(STUDIO))
+    if a.home:
+        shutil.copytree(a.home.resolve() / "matches", work / "home" / "matches")
+    else:
+        analyze_into_home(video)
     rec_dir = work / "Videos"
     rec_dir.mkdir()
     rec = rec_dir / "2026-12-07 21-04-12.mp4"
     try:
         rec.symlink_to(video)
-    except OSError:
+    except OSError:  # Windows はふつう symlink を作れない
         shutil.copy2(video, rec)
     if only:
         OUT.mkdir(parents=True, exist_ok=True)
@@ -62,6 +73,39 @@ def main() -> None:
         shutil.rmtree(work, ignore_errors=True)
 
 
+def analyze_into_home(video: Path) -> None:
+    """録画を丸ごと 1 試合として取り込み、位置取りと提案まで済ませる（AEGIS_HOME の中へ）。"""
+    import multiprocessing
+
+    from aegis.analyze import analyze
+    from aegis.detect import probe, run_detection
+    from aegis.project import Match
+
+    multiprocessing.set_start_method("spawn", force=True)  # Linux の fork だと OpenCV の検出が止まることがある
+    info = probe(video)
+    m = Match.create("2026-10-11 練習試合", str(video), 0, info.frames - 1, info.fps, info.width, info.height)
+    print("解析しています（数分かかります）…", flush=True)
+    det = run_detection(m.video, m.start_frame, m.end_frame, m.work_dir)
+    res = analyze(det, m.tracks_path, m.frame_count, m.fps)
+    m.save_rallies(res)
+    m.set_analysis("done", 1.0, f"{len(res['rallies'])} ラリー")
+
+
+def load_windows_fonts() -> None:
+    """offscreen で開いたとき、Yu Gothic UI・Meiryo UI などのフォント集（.ttc）を読み込む。
+
+    offscreen は QT_QPA_FONTDIR の .ttf しか拾わず、日本語のフォントがすべて豆腐（□）になるため。
+    """
+    if sys.platform != "win32" or os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+        return
+    from PySide6.QtGui import QFontDatabase
+
+    for ttc in sorted(Path(os.environ["QT_QPA_FONTDIR"]).glob("*.ttc")):
+        QFontDatabase.addApplicationFont(str(ttc))
+    if "Yu Gothic UI" not in QFontDatabase.families():
+        raise SystemExit("Yu Gothic UI を読み込めなかった（絵の文字が Windows の見え方にならない）")
+
+
 class Shooter:
     def __init__(self, rec: Path):
         from PySide6.QtWidgets import QApplication
@@ -71,6 +115,7 @@ class Shooter:
 
         self.rec = rec
         self.app = QApplication(sys.argv)
+        load_windows_fonts()
         theme.apply(self.app)
         settings.set_flag("tutorial_seen", True)
         self.targets: dict[str, dict[str, list[float]]] = {}
@@ -96,7 +141,8 @@ class Shooter:
         from PySide6.QtCore import QPoint
 
         p = w.mapTo(self.win, QPoint(0, 0))
-        return [round(p.x() / W, 4), round(p.y() / H, 4), round(w.width() / W, 4), round(w.height() / H, 4)]
+        ww, wh = self.win.width(), self.win.height()
+        return [round(p.x() / ww, 4), round(p.y() / wh, 4), round(w.width() / ww, 4), round(w.height() / wh, 4)]
 
     def shot(self, name: str, **targets) -> None:
         self.wait(250)
@@ -154,10 +200,14 @@ class Shooter:
 
     def setup(self) -> None:
         win = self.win
+        # 手順が 6 つあり、W×H では一番下のカードが切れるので、この画面だけ縦を伸ばして全体を撮る
+        win.resize(W, H + 130)
         win.show_setup()
         s = win.setup_page
         self.shot("setup.png", setup_obs=s.s_obs, setup_spout=s.s_spout, setup_profile=s.s_profile,
                   setup_vrc=s.s_vrc, setup_folder=s.s_folder, setup_check=s.s_check)
+        win.resize(W, H)
+        self.wait(200)
 
     def capture(self) -> None:
         from aegis import capture
@@ -178,9 +228,6 @@ class Shooter:
         rep.add(capture.OK, "OBS を AEGIS の設定で開きました")
         rep.add(capture.OK, "VRChat のカメラをストリームにし、Spout を ON にして、2 視点のパスで再生しました")
         c.prep_text.setText(report_html(rep))
-        c._status = capture.Status(True, True, False)
-        c._render()
-        self.shot("capture_ready.png", capture_rec=c.b_rec)
         c._status = capture.Status(True, True, True, 83000)
         c._render()
         self.shot("capture_recording.png", capture_rec=c.rec)
@@ -228,9 +275,12 @@ class Shooter:
         win.open_match(m)
         r = win.review_page
         rallies = r.data["rallies"]
-        # 映える場面: プレーが多いラリー
-        i = max(range(len(rallies)), key=lambda k: (len(rallies[k].get("plays", [])), -k))
+        # 映える場面: 一覧の最初の画面に収まるラリーのうち、プレーが多いもの
+        i = max(range(min(8, len(rallies))), key=lambda k: (len(rallies[k].get("plays", [])), -k))
         r._select(i)
+        # 一覧はいちばん上から見せる（途中まで巻くと、上の行が半分で切れる）
+        self.wait(200)
+        r.list_scroll.verticalScrollBar().setValue(0)
         rally = rallies[i]
         s0 = int(rally.get("start") or 0)
         self.wait(until=lambda: r.cur == s0, timeout=30)
@@ -257,19 +307,17 @@ class Shooter:
         r.close_reader()
         win.show_home()
         self.review_start = m.start_frame + first
+        self.fps = m.fps
 
     def recording(self) -> None:
         """2 画面並列の録画そのもの（OBS に映る形）。"""
         from aegis.detect import ffmpeg_exe
 
-        t0 = self.review_start / 30.0
+        t0 = self.review_start / self.fps
         clip = OUT / "clip_recording"
         clip.mkdir(exist_ok=True)
         subprocess.run([ffmpeg_exe(), "-v", "error", "-ss", f"{t0:.3f}", "-i", str(self.rec), "-frames:v", str(CLIP_FRAMES),
                         "-vf", "fps=8,scale=1280:-2", "-q:v", "5", str(clip / "%03d.jpg")], check=True)
-        subprocess.run([ffmpeg_exe(), "-v", "error", "-ss", f"{t0:.3f}", "-i", str(self.rec), "-frames:v", "1",
-                        "-vf", "scale=1920:-2", "-q:v", "3", str(OUT / "recording_frame.jpg")], check=True)
-        self.targets["recording_frame.jpg"] = {"frame_overhead": [0.0, 0.0, 0.5, 1.0], "frame_side": [0.5, 0.0, 0.5, 1.0]}
         print("clip clip_recording")
 
 

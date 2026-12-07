@@ -1,6 +1,8 @@
 """見た目（色・角丸・文字の大きさ）をまとめる。"""
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QApplication
@@ -103,6 +105,8 @@ _CONTROLS = """
 @P QMenu::separator { height: 1px; background: @LINE; margin: 4px 8px; }
 
 @P QComboBox { background: @CARD; color: @TEXT; border: 1px solid @LINE; border-radius: 10px; padding: 6px 10px; }
+@P QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: center right; width: 24px; border: none; background: transparent; }
+@P QComboBox::down-arrow { image: url(@CHEVRON); width: 12px; height: 8px; }
 @P QComboBox QAbstractItemView {
     background: @CARD; color: @TEXT; border: 1px solid @LINE;
     selection-background-color: #FFF0E6; selection-color: @TEXT;
@@ -110,10 +114,15 @@ _CONTROLS = """
 """
 
 
+# 選択欄の右端の矢印。Fusion の既定の矢印は、角を丸めた枠と重なって枠線が崩れるので、自前の絵にする
+_CHEVRON = (Path(__file__).resolve().parent.parent / "assets" / "chevron_down.png").as_posix()
+
+
 def _controls(prefix: str) -> str:
     out = _CONTROLS
     for k in ("ACCENT_DARK", "ACCENT", "CARD", "TEXT", "LINE", "SUB", "BLUE", "RED", "BG"):
         out = out.replace("@" + k, globals()[k])
+    out = out.replace("@CHEVRON", _CHEVRON)
     out = out.replace("@P ", prefix)
     return out
 

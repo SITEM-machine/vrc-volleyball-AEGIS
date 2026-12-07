@@ -15,6 +15,7 @@ FFMPEG = Path(SPECPATH) / "ffmpeg"
 datas = [(str(STUDIO / "aegis" / "slot_templates.json"), "aegis")]
 # ウィンドウとタスクバーのアイコン（docs/logo/build_logo.py で作る）
 datas += [(str(p), "aegis/assets") for p in sorted((STUDIO / "aegis" / "assets").glob("icon_*.png"))]
+datas += [(str(STUDIO / "aegis" / "assets" / "chevron_down.png"), "aegis/assets")]  # 選択欄の矢印（theme.py）
 # チュートリアルで流す実際の画面の絵と、押す場所の枠（docs/tutorial/build_tutorial_shots.py で撮る）
 TUTORIAL = STUDIO / "aegis" / "assets" / "tutorial"
 datas += [(str(p), str(Path("aegis/assets/tutorial") / p.parent.relative_to(TUTORIAL))) for p in sorted(TUTORIAL.rglob("*"))
