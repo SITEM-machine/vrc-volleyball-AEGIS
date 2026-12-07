@@ -46,6 +46,8 @@ def main() -> None:
     work = Path(tempfile.mkdtemp(prefix="aegis-shots-"))
     os.environ["AEGIS_HOME"] = str(work / "home")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    if sys.platform == "win32":  # offscreen は Windows のフォントの場所を知らない
+        os.environ.setdefault("QT_QPA_FONTDIR", str(Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"))
     os.environ["QT_SCALE_FACTOR"] = SCALE
     sys.path.insert(0, str(STUDIO))
     if a.home:
@@ -89,6 +91,21 @@ def analyze_into_home(video: Path) -> None:
     m.set_analysis("done", 1.0, f"{len(res['rallies'])} ラリー")
 
 
+def load_windows_fonts() -> None:
+    """offscreen で開いたとき、Yu Gothic UI・Meiryo UI などのフォント集（.ttc）を読み込む。
+
+    offscreen は QT_QPA_FONTDIR の .ttf しか拾わず、日本語のフォントがすべて豆腐（□）になるため。
+    """
+    if sys.platform != "win32" or os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+        return
+    from PySide6.QtGui import QFontDatabase
+
+    for ttc in sorted(Path(os.environ["QT_QPA_FONTDIR"]).glob("*.ttc")):
+        QFontDatabase.addApplicationFont(str(ttc))
+    if "Yu Gothic UI" not in QFontDatabase.families():
+        raise SystemExit("Yu Gothic UI を読み込めなかった（絵の文字が Windows の見え方にならない）")
+
+
 class Shooter:
     def __init__(self, rec: Path):
         from PySide6.QtWidgets import QApplication
@@ -98,6 +115,7 @@ class Shooter:
 
         self.rec = rec
         self.app = QApplication(sys.argv)
+        load_windows_fonts()
         theme.apply(self.app)
         settings.set_flag("tutorial_seen", True)
         self.targets: dict[str, dict[str, list[float]]] = {}
