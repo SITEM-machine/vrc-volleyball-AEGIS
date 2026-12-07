@@ -45,7 +45,7 @@ def test_guard():
     ok = ["apps/studio/aegis/ui/app.py", "apps/studio/tests/test_x.py", "docs/adr/0300-x.md", "CONTEXT.md"]
     assert autofix.guard(ok) == []
     bad = [".github/workflows/ci.yml", "apps/studio/aegis/__init__.py", "apps/studio/packaging/build.ps1",
-           "services/inquiry-relay/src/index.js", "run_studio.bat"]
+           "services/inquiry-relay/src/index.js", "test_launch.bat"]
     assert autofix.guard(ok + bad) == bad
 
 

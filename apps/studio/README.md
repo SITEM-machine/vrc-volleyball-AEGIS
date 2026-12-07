@@ -2,12 +2,15 @@
 
 VRC Volleyball の 2 画面並列録画（左=見下ろし・右=横、3840×1080 / 7680×2160）を取り込み、
 ラリー・スコア・選手とボールの配置・プレー・結末を解析して、見直し・直しができるデスクトップアプリ。
-本リポジトリのアプリ本体（旧 Tauri 版 `apps/desktop` は削除済み）。
 
 ## 起動
 
-リポジトリ直下の `run_studio.bat` をダブルクリック（初回は依存ライブラリを入れる）。
-必要なもの: Python 3.10+、ffmpeg / ffprobe（PATH）。
+リポジトリ直下の `test_launch.bat` をダブルクリックし、メニューから選ぶ（初回は依存ライブラリを入れる）。
+引数でも選べる: `run`（テスト用データで起動）、`run real`（ふだんのデータで起動）、`test`（テストを通してから起動）、
+`pytest`（テストだけ）、`reinstall`（依存の入れ直し）、`build`（配布版のビルド）。
+依存は `.venv-dev` に `packaging/requirements-lock.txt` の固定版で入れ、その内容が変わったときだけ入れ直す。
+テスト用データは `%LOCALAPPDATA%\AEGIS-dev`（`AEGIS_HOME` が付いていればそちら）。インストール版の AEGIS が起動中なら止める（一つしか開けないため）。
+必要なもの: Python 3.10〜3.13、ffmpeg / ffprobe（PATH。無ければ `packaging/ffmpeg/` の写しかインストール版の同梱物を使う）。
 ffmpeg は環境変数 `AEGIS_FFMPEG` / `AEGIS_FFPROBE` → 配布版の同梱物（`ffmpeg/ffmpeg.exe`）→ PATH の順に探す。
 版は `aegis/__init__.py` の `__version__`。
 
