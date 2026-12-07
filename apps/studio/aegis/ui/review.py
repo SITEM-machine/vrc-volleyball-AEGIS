@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import threading
 import uuid
 
 import numpy as np
@@ -12,7 +13,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QVBoxLayout, QWidget,
 )
 
-from .. import block, court, dig, settings
+from .. import block, court, dig, settings, spike_height
 from ..analyze import ball_path, play_segment, score_after
 from ..project import OUTCOME_LABEL, PLAY_KINDS, PLAY_LABEL, PLAYER_IDS, Match
 from . import theme
@@ -205,6 +206,8 @@ class RallyCard(Card):
 # ====================================================================== 本体
 
 class ReviewPage(QWidget):
+    heightsReady = Signal(str, object)  # 試合フォルダ, フレーム → 打点の高さ（別スレッドで読んだ分）
+
     def __init__(self, win):
         super().__init__()
         self.win = win
@@ -214,6 +217,10 @@ class ReviewPage(QWidget):
         self.ball: np.ndarray | None = None
         self._block_cache: dict = {}  # ラリーの id → (プレーの中身, 理想ブロック位置)
         self._dig_cache: dict = {}  # ラリーの id → (プレーの中身, 理想レシーブ位置)
+        self.heights: dict[int, float | None] = {}  # スパイクのフレーム → 打点の高さ（マス。分からなければ None）
+        self._height_job: threading.Thread | None = None
+        self._height_stop = threading.Event()
+        self.heightsReady.connect(self._on_heights)
         self.data: dict | None = None
         self.cur = 0
         self.sel: int | None = None
@@ -426,6 +433,8 @@ class ReviewPage(QWidget):
         self._block_cache = {}
         self._dig_cache = {}
         self.data = m.load_rallies()
+        self.heights = spike_height.load(m.folder)
+        self._measure_heights()
         a = m.analysis
         self.status.setText({
             "detecting": f"解析中 {a.progress * 100:.0f}%… 終わるとラリーが出ます",
@@ -444,7 +453,62 @@ class ReviewPage(QWidget):
             if not had and self.data:
                 self._render()
 
+    # ================================================================ 打点の高さ
+    def _measure_heights(self) -> None:
+        """まだ打点の高さを読んでいないスパイクを、別スレッドで横カメラから読む（読み終えたら描き直す）。"""
+        m = self.m
+        if m is None or self.ball is None or (self._height_job is not None and self._height_job.is_alive()):
+            return
+        todo = [f for f in spike_height.attack_frames(self.data) if f not in self.heights]
+        if not todo:
+            return
+        self._height_stop = threading.Event()
+        stop, ball, folder = self._height_stop, self.ball.copy(), str(m.folder)
+
+        def run():
+            try:
+                got = spike_height.measure(m.video, m.start_frame, todo, ball, m.fps, should_stop=stop.is_set)
+            except Exception:  # noqa: BLE001  読めなくても見直しは続けられる
+                got = {f: None for f in todo}
+            if not stop.is_set():
+                self.heightsReady.emit(folder, got)
+
+        self._height_job = threading.Thread(target=run, daemon=True)
+        self._height_job.start()
+
+    def _on_heights(self, folder: str, got: dict) -> None:
+        if not self.m or folder != str(self.m.folder):
+            return
+        self.heights.update(got)
+        try:
+            spike_height.save(self.m.folder, self.heights)
+        except OSError:
+            pass
+        self._height_job = None
+        self._fill_detail()
+        self._render()
+        self._measure_heights()  # 読んでいるあいだに足されたスパイク
+
+    def _height_known(self, f: int) -> bool:
+        return int(f) in self.heights
+
+    def _height_label(self, f: int) -> str:
+        if not self._height_known(f):
+            return "打点の高さを調べています…"
+        return spike_height.label(self.heights[int(f)])
+
+    def _is_high(self, f: int) -> bool:
+        return bool(spike_height.is_high(self.heights.get(int(f))))
+
+    def _play_name(self, p: dict) -> str:
+        """プレーの名前。アンテナより上で打ったスパイクは「スパイク（高打点）」。"""
+        name = PLAY_LABEL[p["kind"]]
+        if p.get("kind") == "attack" and self._is_high(p["frame"]):
+            name += "（高打点）"
+        return name
+
     def close_reader(self) -> None:
+        self._height_stop.set()
         if self.reader:
             self.reader.close()
             self.reader = None
@@ -591,6 +655,17 @@ class ReviewPage(QWidget):
             text += f"\n{self.m.player_label(it['nearest'])}：{block.advice(it)}"
         if it.get("net_in") is not None:
             text += ("　｜　" if it.get("nearest") is not None else "\n") + "スパイクは範囲の" + ("中" if it["net_in"] else "外")
+        text += "\n" + self._height_text(it)
+        return text
+
+    def _height_text(self, it: dict) -> str:
+        """理想ブロック位置に添える、打点の高さの判定と一言。"""
+        f = it["frame"]
+        text = self._height_label(f)
+        if self._height_known(f):
+            note = spike_height.block_note(self.heights[int(f)], it.get("reached") if it.get("dist") is not None else None)
+            if note:
+                text += "：" + note
         return text
 
     def _segment(self, r: dict, f: int) -> dict | None:
@@ -662,7 +737,7 @@ class ReviewPage(QWidget):
                     caption = f"ラリー {i + 1}　　青 {prev[0]} - {prev[1]} 赤"
                     for p in r.get("plays", []):
                         if abs(p["frame"] - f) <= 3 and p.get("x") is not None:
-                            self.board.play_mark = (p["x"], p["y"], f"{PLAY_LABEL[p['kind']]}  {m.player_label(p['player'])}")
+                            self.board.play_mark = (p["x"], p["y"], f"{self._play_name(p)}  {m.player_label(p['player'])}")
                     if self.show_path:
                         self.board.segment = self._segment(r, f)
                     if self.show_block:
@@ -816,14 +891,17 @@ class ReviewPage(QWidget):
 
         for k, p in enumerate(r.get("plays", [])):
             team = p.get("team") or team_of(p.get("player"))
-            chip = QPushButton(f"{PLAY_LABEL[p['kind']]}\n{m.player_label(p.get('player'))}")
+            chip = QPushButton(f"{self._play_name(p)}\n{m.player_label(p.get('player'))}")
             chip.setCursor(Qt.CursorShape.PointingHandCursor)
             chip.setStyleSheet(
                 f"QPushButton {{ background: {theme.TEAM_SOFT.get(team, theme.BG)}; color: {theme.TEXT};"
                 f" border: 1px solid {theme.TEAM.get(team, theme.LINE)}; border-radius: 12px; padding: 6px 12px; font-size: 13px; }}"
                 f"QPushButton:hover {{ border-width: 2px; }}"
             )
-            chip.setToolTip(f"{fmt_time(p['frame'], m.fps)}　{court.mas_label(p.get('x'), p.get('y'))}")
+            tip = f"{fmt_time(p['frame'], m.fps)}　{court.mas_label(p.get('x'), p.get('y'))}"
+            if p.get("kind") == "attack":
+                tip += f"　{self._height_label(p['frame'])}"
+            chip.setToolTip(tip)
             chip.clicked.connect(lambda _=False, f=p["frame"]: self._seek(f))
             chip.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             chip.customContextMenuRequested.connect(lambda _pt, k=k: self._play_menu(k))
@@ -843,7 +921,8 @@ class ReviewPage(QWidget):
             who = self.m.player_label(it["nearest"]) if it.get("nearest") else ""
             passed = "" if it.get("net_in") is None else ("（スパイクは範囲の中）" if it["net_in"] else "（スパイクは範囲の外）")
             chip = QPushButton(f"{PLAY_LABEL['attack']} {m.player_label(it['attack'].get('player'))}"
-                               f"  →  {self._block_where(it)}\n{(who + '：') if who else ''}{block.advice(it)}{passed}")
+                               f"  →  {self._block_where(it)}\n{(who + '：') if who else ''}{block.advice(it)}{passed}"
+                               f"\n{self._height_text(it)}")
             chip.setCursor(Qt.CursorShape.PointingHandCursor)
             chip.setStyleSheet(
                 f"QPushButton {{ background: {theme.TEAM_SOFT.get(team, theme.BG)}; color: {theme.TEXT};"
@@ -891,6 +970,7 @@ class ReviewPage(QWidget):
     def _save(self, relist: bool = True):
         if self.m and self.data is not None:
             self.m.save_rallies(self.data)
+            self._measure_heights()  # スパイクを足したり、場面を直したりしたとき
         if relist:
             self._refresh_all()
 

@@ -6,6 +6,7 @@ import threading
 
 from PySide6.QtCore import QObject, Signal
 
+from .. import spike_height
 from ..analyze import analyze
 from ..detect import run_detection
 from ..messages import explain
@@ -118,4 +119,10 @@ class AnalysisQueue(QObject):
         self.changed.emit(str(m.folder))
         result = analyze(det, m.tracks_path, m.frame_count, m.fps)
         m.save_rallies(result)
+        # スパイクの打点の高さ（横カメラ）。見直しでも足りない分を読むので、ここで止まっても困らない
+        tr = m.load_tracks()
+        if tr is not None:
+            heights = spike_height.measure(m.video, m.start_frame, spike_height.attack_frames(result), tr["ball"],
+                                           m.fps, should_stop=self._stop.is_set)
+            spike_height.save(m.folder, heights)
         m.set_analysis("done", 1.0, f"{len(result['rallies'])} ラリー")
