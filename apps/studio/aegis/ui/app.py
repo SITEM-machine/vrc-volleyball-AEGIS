@@ -318,6 +318,9 @@ class HomePage(QWidget):
         while self.grid.count():
             w = self.grid.takeAt(0).widget()
             if w:
+                # deleteLater はイベントループが回るまで消えず、それまで古いカードが新しいカードの下に
+                # 描かれ続ける（撮影用のスクリプトのように exec() の前だと特に残る）。先に隠しておく
+                w.hide()
                 w.deleteLater()
         self.cards = {}
         self._order = []
