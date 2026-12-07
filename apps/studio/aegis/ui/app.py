@@ -194,8 +194,6 @@ class HomePage(QWidget):
         col.addWidget(label("録画を取り込むと、ラリー・得点・選手の動きを自動でまとめます。", "sub"))
         head.addLayout(col)
         head.addStretch()
-        head.addWidget(label(f"v{__version__}", "sub"))
-        head.addWidget(button("更新を確認", "ghost", lambda: win.check_update(manual=True)))
         # 使い方の紹介と撮影の準備（OBS・Spout2・録画設定）はそれぞれの画面にまとめる（ADR 0199）
         self.tutorial_button = button("チュートリアル", "ghost", win.show_tutorial, tip="使い方を最初から紹介します")
         head.addWidget(self.tutorial_button)
@@ -204,9 +202,6 @@ class HomePage(QWidget):
         # OBS の録画と VRChat のカメラをまとめて操作する（ADR 0206）
         self.capture_button = button("撮影", "ghost", win.show_capture, tip="OBS の録画と VRChat のカメラをまとめて操作します")
         head.addWidget(self.capture_button)
-        # 不具合や要望は GitHub の Issue になる（ADR 0204）
-        self.inquiry_button = button("問い合わせ", "ghost", win.show_inquiry, tip="不具合の報告や要望を送ります")
-        head.addWidget(self.inquiry_button)
         self.import_button = button("＋  試合を取り込む", "primary", win.show_import)
         head.addWidget(self.import_button)
         root.addLayout(head)
@@ -241,8 +236,45 @@ class HomePage(QWidget):
         root.addWidget(self.empty)
         root.addStretch()
 
+        # 右下: 問い合わせ・更新の確認・版（ADR 0209）。版はいちばん右下に置き、更新の確認はその隣
+        foot = QHBoxLayout()
+        foot.setContentsMargins(0, 10, 0, 0)
+        foot.setSpacing(6)
+        foot.addStretch()
+        # 不具合や要望は GitHub の Issue になる（ADR 0204）。ほかのボタンと見分けやすいよう、アイコン付きの丸いボタンにする
+        self.inquiry_button = button("💬  問い合わせ", "help", win.show_inquiry, tip="不具合の報告や要望を送ります")
+        foot.addWidget(self.inquiry_button)
+        foot.addSpacing(14)
+        # 新しい版が見つかって「あとで」にしたときは、ここを「更新する」に変えて残す（閉じたら消える通知にしない）
+        self.update_button = button("↻ 更新を確認", "ghost", win.on_update_button)
+        foot.addWidget(self.update_button)
+        self.version_label = label(f"v{__version__}", "sub")
+        # 問い合わせに書けるよう、版は選んで写せるようにする
+        self.version_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.version_label.setToolTip("今の版")
+        foot.addWidget(self.version_label)
+        self.set_update_state("idle")
+        root.addLayout(foot)
+
         # チュートリアルを終えたあと、もう一度見る場所を指して知らせる
         self.hint = Callout(self, tutorial.REOPEN_HINT)
+
+    def set_update_state(self, state: str, version: str = "") -> None:
+        """右下の更新ボタンの見た目。idle: 確かめる / checking: 確かめている / available: 新しい版がある。"""
+        b = self.update_button
+        if state == "available":
+            b.setText(f"⬇ v{version} に更新")
+            b.setToolTip("新しい版があります。押すと更新します")
+            b.setStyleSheet(f"color: {theme.ACCENT_DARK}; font-weight: 700;")
+        elif state == "checking":
+            b.setText("↻ 確認しています…")
+            b.setToolTip("")
+            b.setStyleSheet("")
+        else:
+            b.setText("↻ 更新を確認")
+            b.setToolTip("新しい版が出ていないか確かめます")
+            b.setStyleSheet("")
+        b.setEnabled(state != "checking")
 
     def show_tutorial_hint(self) -> None:
         self.hint.point_at(self.tutorial_button)
@@ -685,6 +717,7 @@ class MainWindow(QMainWindow):
         else:
             self.show_home()
         self._update_thread: QThread | None = None
+        self._pending_update = None  # 見つけたが「あとで」にした新しい版
         if update.auto_check_enabled():  # 起動を止めないよう、画面が出てから裏で確かめる（ADR 0045）
             QTimer.singleShot(4500, lambda: self.check_update(manual=False))  # 起動の演出（約 3.3 秒）が終わってから
         # 前回終了時に走っていた・待っていた解析は自動で続ける（人が止めたものは除く）
@@ -741,12 +774,20 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentWidget(self.review_page)
 
     # ------------------------------------------------------------------ 更新
+    def on_update_button(self) -> None:
+        if self._pending_update is not None:  # 見つけた版を「あとで」にしていた
+            self._offer_update(self._pending_update)
+        else:
+            self.check_update(manual=True)
+
     def check_update(self, manual: bool) -> None:
         if self._update_thread is not None:
             return
         th = _UpdateCheckThread()
         th.found.connect(self._offer_update)
         if manual:
+            self.home.set_update_state("checking")
+            th.finished.connect(lambda: self._pending_update is None and self.home.set_update_state("idle"))
             th.latest.connect(lambda: QMessageBox.information(self, "更新", f"最新の版です（{__version__}）。"))
             th.failed.connect(lambda msg: QMessageBox.warning(self, "更新", msg))
         else:  # 起動時の確認で失敗しても知らせない（オフラインでもそのまま使える）
@@ -756,6 +797,8 @@ class MainWindow(QMainWindow):
         th.start()
 
     def _offer_update(self, r) -> None:
+        self._pending_update = r
+        self.home.set_update_state("available", r.version)
         notes = f"\n\n{r.notes}" if r.notes else ""
         busy = "\n解析中の試合は、次に起動したとき続きから進みます。" if self.queue.current else ""
         if QMessageBox.question(
