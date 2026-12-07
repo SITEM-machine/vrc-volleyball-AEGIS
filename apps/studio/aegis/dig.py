@@ -137,22 +137,30 @@ def ideal_digs(rally: dict, players: np.ndarray | None, player_ids: list[str],
             "spiker": (float(a["x"]), float(a["y"])),
             "blocker": who.get("block"), "spots": [],
         }
-        for role, name, short, _depth, _lat, lateral in ROLES:
-            iu, iv = spots_uv[role]
-            spot = {"role": role, "name": name, "short": short, "ideal": court.to_pixel(iu, iv), "lateral": lateral,
-                    "who": who.get(role), "actual": None, "dist": None, "dv": None, "back": None, "reached": False}
-            pid = spot["who"]
-            if pid is not None:
-                u, v = feet[pid]
-                # 守る側の半面での、ネットからの距離（相手の半面にいたら負）
-                depth = u * (-side)
-                spot.update({
-                    "actual": court.to_pixel(u, v), "dist": math.hypot(u - iu, v - iv),
-                    "dv": iv - v, "back": abs(iu) - depth,
-                })
-                spot["reached"] = spot["dist"] <= REACH_MAS
-            item["spots"].append(spot)
+        for row in ROLES:
+            pid = who.get(row[0])
+            item["spots"].append(spot(row, spots_uv[row[0]], pid, feet.get(pid) if pid else None, side))
         out.append(item)
+    return out
+
+
+def spot(row: tuple, ideal: tuple[float, float], pid: str | None, at: tuple[float, float] | None,
+         side: int) -> dict:
+    """担当 1 つ分の、理想位置と担当の人のずれ。row は ROLES の 1 行、ideal と at は (u, v)。
+    理想初期位置（initial）も同じ形で使う。"""
+    role, name, short, _depth, _lat, lateral = row
+    iu, iv = ideal
+    out = {"role": role, "name": name, "short": short, "ideal": court.to_pixel(iu, iv), "lateral": lateral,
+           "who": pid, "actual": None, "dist": None, "dv": None, "back": None, "reached": False}
+    if pid is not None and at is not None:
+        u, v = at
+        # 守る側の半面での、ネットからの距離（相手の半面にいたら負）
+        depth = u * (-side)
+        out.update({
+            "actual": court.to_pixel(u, v), "dist": math.hypot(u - iu, v - iv),
+            "dv": iv - v, "back": abs(iu) - depth,
+        })
+        out["reached"] = out["dist"] <= REACH_MAS
     return out
 
 
