@@ -48,13 +48,13 @@ def test_toggles_live_in_one_dropdown(qapp, flags):
     page = _page(qapp)
     texts = [b.text() for b in page.findChildren(QPushButton)]
     assert not any("ON" in s or "OFF" in s for s in texts)
-    assert page.shown == {"path": False, "block": True, "dig": True, "overlay": True}
-    assert page.view_btn.text().startswith(f"表示  3/{len(VIEW_TOGGLES)}")
+    assert page.shown == {"path": False, "block": True, "dig": True, "initial": True, "overlay": True}
+    assert page.view_btn.text().startswith(f"表示  4/{len(VIEW_TOGGLES)}")
 
     page._set_view("path", True)
     page._set_view("overlay", False)
     assert page.shown["path"] and not page.view.show_overlay
-    assert page.view_btn.text().startswith(f"表示  3/{len(VIEW_TOGGLES)}")
+    assert page.view_btn.text().startswith(f"表示  4/{len(VIEW_TOGGLES)}")
     assert flags["review_ball_path"] is True and flags["review_overlay"] is False
 
     # 設定に残り、次に開いたときも同じ
@@ -67,7 +67,21 @@ def test_keyboard_shortcuts_still_toggle(qapp, flags):
 
     page = _page(qapp)
     keys = {s.key().toString(): s for s in page.findChildren(QShortcut)}
-    for key, name in [("T", "path"), ("B", "block"), ("D", "dig")]:
+    for key, name in [("T", "path"), ("B", "block"), ("D", "dig"), ("S", "initial")]:
         before = page.shown[name]
         keys[key].activated.emit()
         assert page.shown[name] is (not before)
+
+
+def test_ideal_initial_is_in_dropdown(qapp, flags):
+    """理想初期位置は専用のボタンを持たず、「表示」プルダウンの 1 項目として切り替える。"""
+    from PySide6.QtWidgets import QPushButton
+
+    from aegis.ui.review import VIEW_TOGGLES
+
+    page = _page(qapp)
+    assert [t.key for t in VIEW_TOGGLES if t.shortcut == "S"] == ["initial"]
+    assert not any("理想初期" in b.text() for b in page.findChildren(QPushButton))
+    page._set_view("initial", False)
+    assert flags["review_ideal_initial"] is False
+    assert not _page(qapp).shown["initial"]
