@@ -15,7 +15,7 @@ import math
 import numpy as np
 
 from . import court
-from .timebase import BASE_FPS
+from .timebase import BASE_FPS, frames
 
 BLOCK_NEAR = 1.0  # ブロック範囲の、スパイカー側サイドラインからの内側の端（マス）。ストレートを 1 マス空ける
 BLOCK_FAR = 3.5  # 同じく外側の端。横移動ジャンプで動ける 2.5 マス
@@ -79,6 +79,31 @@ def _foot(players: np.ndarray, f: int, slot: int) -> tuple[float, float] | None:
     return court.to_court(float(xy[0]), float(xy[1]))
 
 
+def attack_side(players: np.ndarray | None, player_ids: list[str], team: str | None, f: int,
+                su: float, fps: float = BASE_FPS) -> int | None:
+    """攻めるチームがいる半面（-1 左 / +1 右）。スパイクのコマ（写っていなければ近いコマ）の、
+    そのチームの足元円の縦軸の中央値で決める。スパイクの接触点はネット真上で符号が揺れるので、
+    足元円が無いときだけ使う。決められなければ None。"""
+    if players is not None and team:
+        look = frames(LOOK_AROUND, fps)
+        us = []
+        for k, pid in enumerate(player_ids):
+            if _team(pid) != team:
+                continue
+            for d in sorted(range(-look, look + 1), key=abs):
+                uv = _foot(players, f + d, k)
+                if uv is not None:
+                    us.append(uv[0])
+                    break
+        if us:
+            m = float(np.median(us))
+            if m != 0:
+                return -1 if m < 0 else 1
+    if su == 0:
+        return None
+    return -1 if su < 0 else 1
+
+
 def zone(side: int, sideline: float) -> tuple[tuple[float, float], tuple[float, float]]:
     """攻める側が side、スパイカー側サイドラインが sideline のときのブロック範囲。(u の範囲, v の範囲)。"""
     inward = 1.0 if sideline == 0.0 else -1.0
@@ -119,12 +144,10 @@ def ideal_blocks(rally: dict, players: np.ndarray | None, ball: np.ndarray | Non
         if a.get("kind") != "attack" or a.get("x") is None or a.get("y") is None:
             continue
         su, sv = court.to_court(a["x"], a["y"])
-        if su == 0:
-            continue
-        side = -1 if su < 0 else 1
         attack_team = a.get("team") or _team(a.get("player"))
         defend = {"blue": "red", "red": "blue"}.get(attack_team or "")
-        if defend is None:
+        side = attack_side(players, player_ids, attack_team, int(a["frame"]), su, fps)
+        if defend is None or side is None:
             continue
         sideline = dig.spiker_sideline(sv)
         (u0, u1), (v0, v1) = zone(side, sideline)

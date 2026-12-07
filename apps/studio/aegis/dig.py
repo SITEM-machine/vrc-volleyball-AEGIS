@@ -20,7 +20,7 @@ import math
 import numpy as np
 
 from . import court
-from .block import BLOCK_U, BLOCK_V, _foot, _round, _team
+from .block import BLOCK_U, BLOCK_V, _foot, _round, _team, attack_side
 from .timebase import BASE_FPS, frames
 
 ATTACK_LINE = 6.0  # ネットからアタックラインまで（マス）
@@ -114,11 +114,11 @@ def ideal_digs(rally: dict, players: np.ndarray | None, player_ids: list[str],
         if a.get("kind") != "attack" or a.get("x") is None or a.get("y") is None:
             continue
         su, sv = court.to_court(a["x"], a["y"])
-        if su == 0:
-            continue
-        side = -1 if su < 0 else 1
         attack_team = a.get("team") or _team(a.get("player"))
         defend = {"blue": "red", "red": "blue"}.get(attack_team or "")
+        side = attack_side(players, player_ids, attack_team, int(a["frame"]), su, fps)
+        if side is None:
+            continue
         if defend is None:
             continue
         sideline = spiker_sideline(sv)

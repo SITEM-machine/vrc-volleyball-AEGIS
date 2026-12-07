@@ -160,3 +160,22 @@ def test_skips_rallies_without_scenes_spikes_or_contact_point():
     assert ideal_blocks(r, players, ball, PLAYER_IDS) == []
     # ボールが無くても範囲は出す
     assert len(ideal_blocks(spike_rally(), players, None, PLAYER_IDS)) == 1
+
+
+@pytest.mark.parametrize("au", [0.0, 0.3])
+def test_side_comes_from_attacking_team_when_contact_is_over_net(au):
+    # 接触点がネット真上（や少し相手側）でも、青が左にいれば守るのは右の赤
+    ball, players = make()
+    for pid, uv in {"blue-1": (-1.0, 2.0), "blue-2": (-6.0, 9.0), "blue-3": (-12.0, 4.0), "blue-4": (-12.0, 14.0),
+                    "red-1": (1.0, 2.0)}.items():
+        put(players, pid, *uv)
+    it = ideal_blocks(spike_rally(ax=au, ay=2.0), players, ball, PLAYER_IDS)[0]
+    assert it["side"] == -1 and it["defend"] == "red"
+    (u0, u1), _ = zone_uv(it)
+    assert u0 >= -1e-4 and u1 == pytest.approx(2.0)
+    assert it["nearest"] == "red-1" and it["reached"]
+
+
+def test_contact_on_net_without_players_is_skipped():
+    ball, _players = make()
+    assert ideal_blocks(spike_rally(ax=0.0), None, ball, PLAYER_IDS) == []
