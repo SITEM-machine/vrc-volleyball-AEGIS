@@ -253,6 +253,10 @@ class HomePage(QWidget):
         self.version_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.version_label.setToolTip("今の版")
         foot.addWidget(self.version_label)
+        # 文字が「確認しています…」「⬇ v0.x.y に更新」に変わっても、問い合わせボタンの位置が動かないよう幅を取っておく
+        self.update_button.setText("⬇ v00.00.00 に更新")
+        self.update_button.setStyleSheet("font-weight: 700;")
+        self.update_button.setMinimumWidth(self.update_button.sizeHint().width())
         self.set_update_state("idle")
         root.addLayout(foot)
 
@@ -265,15 +269,15 @@ class HomePage(QWidget):
         if state == "available":
             b.setText(f"⬇ v{version} に更新")
             b.setToolTip("新しい版があります。押すと更新します")
-            b.setStyleSheet(f"color: {theme.ACCENT_DARK}; font-weight: 700;")
+            b.setStyleSheet(f"color: {theme.ACCENT_DARK}; font-weight: 700; text-align: right;")
         elif state == "checking":
             b.setText("↻ 確認しています…")
             b.setToolTip("")
-            b.setStyleSheet("")
+            b.setStyleSheet("text-align: right;")
         else:
             b.setText("↻ 更新を確認")
             b.setToolTip("新しい版が出ていないか確かめます")
-            b.setStyleSheet("")
+            b.setStyleSheet("text-align: right;")  # 版のすぐ隣に寄せる
         b.setEnabled(state != "checking")
 
     def show_tutorial_hint(self) -> None:
