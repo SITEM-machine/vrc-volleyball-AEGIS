@@ -91,15 +91,17 @@ class VideoView(QWidget):
             p.drawText(QPointF(cx + 30 * sx, cy - 30 * sy), label)
         blk = self.overlay.get("block")
         if blk is not None:
-            # 理想ブロック位置（1.5 マスの輪）。守るチームの色の点線
+            # 理想ブロック位置（クロスブロックの範囲）。守るチームの色の点線の枠
             c = TEAM_COLOR.get(blk.get("team") or "", QColor(255, 255, 255))
-            x, y = blk["ideal"]
-            rx, ry = 1.5 * court.MAS_X * sx, 1.5 * court.MAS_Y * sy
+            (x0, y0), (x1, y1) = blk["zone"]
+            rect = QRectF(QPointF(t.left() + min(x0, x1) * sx, t.top() + min(y0, y1) * sy),
+                          QPointF(t.left() + max(x0, x1) * sx, t.top() + max(y0, y1) * sy))
+            p.setBrush(Qt.BrushStyle.NoBrush)
             for pen in (QPen(QColor(255, 255, 255), 4), QPen(c, 2.5, Qt.PenStyle.DashLine)):
                 p.setPen(pen)
-                p.drawEllipse(QPointF(t.left() + x * sx, t.top() + y * sy), rx, ry)
+                p.drawRect(rect)
             p.setPen(QColor(255, 255, 255))
-            p.drawText(QPointF(t.left() + x * sx + rx + 4, t.top() + y * sy + ry), "理想ブロック")
+            p.drawText(QPointF(rect.right() + 4, rect.bottom()), "理想ブロック")
         digs = self.overlay.get("digs")
         if digs is not None:
             # 理想レシーブ位置（担当ごとに 1.5 マスの輪）
@@ -133,8 +135,8 @@ class TacticsBoard(QWidget):
         # プレーから次のプレー（または得点）までのボール軌道。
         # {"paths": [[(x, y), ...], ...], "team": "blue"|"red"|None, "from": str, "to": str}
         self.segment: dict | None = None
-        # スパイクの理想ブロック位置。{"ideal": (x, y), "net": (x, y), "actual": (x, y)|None,
-        #   "team": 守るチーム, "reached": bool, "text": str}
+        # スパイクの理想ブロック位置（クロスブロックの範囲）。{"zone": ((x, y), (x, y)), "ideal": (x, y),
+        #   "net": (x, y)|None, "net_in": bool|None, "actual": (x, y)|None, "team": 守るチーム, "reached": bool, "text": str}
         self.block: dict | None = None
         # スパイクの理想レシーブ位置（ディグ担当ごと）。{"team": 守るチーム, "side": 攻める側 -1/+1,
         #   "area": ((x, y), (x, y)), "spiker": (x, y), "lines": [str],
@@ -298,30 +300,36 @@ class TacticsBoard(QWidget):
         p.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
 
     def _paint_block(self, p: QPainter, s: float) -> None:
-        """理想ブロック位置: 守るチームの色の点線の輪。ネット通過点に印、一番近かった人から点線を引く。"""
+        """理想ブロック位置: クロスブロックの範囲を守るチームの色の点線の枠で。
+        ボールがネットを通った点に ×、ブロック担当の人から範囲の真ん中へ点線を引く。"""
         b = self.block
         color = TEAM_COLOR.get(b.get("team") or "", QColor(60, 60, 60))
         ideal = self._pt(*b["ideal"])
-        net = self._pt(*b["net"])
-        r = max(6.0, s * 1.5)  # 手が届く広さ（1.5 マス）
-        # ネット通過点（×）
-        p.setPen(QPen(QColor(255, 255, 255), max(2.0, s * 0.25)))
-        d = max(3.0, s * 0.45)
-        p.drawLine(QPointF(net.x() - d, net.y() - d), QPointF(net.x() + d, net.y() + d))
-        p.drawLine(QPointF(net.x() - d, net.y() + d), QPointF(net.x() + d, net.y() - d))
         if b.get("actual") is not None and not b.get("reached"):
             a = self._pt(*b["actual"])
             pen = QPen(color, max(1.5, s * 0.2), Qt.PenStyle.DashLine)
             p.setPen(pen)
             p.drawLine(a, ideal)
+        a0, a1 = self._pt(*b["zone"][0]), self._pt(*b["zone"][1])
+        rect = QRectF(QPointF(min(a0.x(), a1.x()), min(a0.y(), a1.y())),
+                      QPointF(max(a0.x(), a1.x()), max(a0.y(), a1.y())))
         fill = QColor(color)
         fill.setAlpha(70)
         p.setBrush(QBrush(fill))
         for pen in (QPen(QColor(255, 255, 255), max(3.0, s * 0.35)),
                     QPen(color, max(2.0, s * 0.22), Qt.PenStyle.DashLine)):
             p.setPen(pen)
-            p.drawEllipse(ideal, r, r)
+            p.drawRect(rect)
             p.setBrush(Qt.BrushStyle.NoBrush)
+        if b.get("net") is not None:
+            # ボールがネットを通った点（×）。範囲の中なら白、外ならチームの色
+            net = self._pt(*b["net"])
+            d = max(3.0, s * 0.45)
+            for pen in (QPen(QColor(40, 40, 40), max(3.0, s * 0.4)),
+                        QPen(QColor(255, 255, 255) if b.get("net_in") else QColor(255, 230, 40), max(2.0, s * 0.25))):
+                p.setPen(pen)
+                p.drawLine(QPointF(net.x() - d, net.y() - d), QPointF(net.x() + d, net.y() + d))
+                p.drawLine(QPointF(net.x() - d, net.y() + d), QPointF(net.x() + d, net.y() - d))
 
     def _paint_block_label(self, p: QPainter) -> None:
         b = self.block
@@ -333,15 +341,22 @@ class TacticsBoard(QWidget):
         f.setBold(True)
         p.setFont(f)
         fm = p.fontMetrics()
-        tw = fm.horizontalAdvance(text) + 20
-        rect = QRectF(self.width() - tw - 10, self.height() - fm.height() - 18, tw, fm.height() + 8)
+        # 1 行に入りきらなければ行ごとに分けて積む。それでも入らない行は末尾を省く
+        room = max(40, self.width() - 40)
+        lines = [text.replace("\n", "　")] if fm.horizontalAdvance(text.replace("\n", "　")) <= room else text.split("\n")
+        lines = [fm.elidedText(t, Qt.TextElideMode.ElideRight, room) for t in lines]
+        lh = fm.height() + 2
+        tw = max(fm.horizontalAdvance(t) for t in lines) + 20
+        h = lh * len(lines) + 8
+        rect = QRectF(self.width() - tw - 10, self.height() - h - 10, tw, h)
         self._block_label_h = rect.height()
         color = TEAM_COLOR.get(b.get("team") or "", QColor(60, 60, 60))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QBrush(QColor(255, 255, 255, 225)))
         p.drawRoundedRect(rect, 8, 8)
         p.setPen(color)
-        p.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+        for i, t in enumerate(lines):
+            p.drawText(QRectF(rect.left() + 10, rect.top() + 4 + i * lh, tw - 20, lh), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, t)
 
     def _paint_digs(self, p: QPainter, s: float) -> None:
         """理想レシーブ位置: 守る範囲（1/4）を薄く塗り、担当ごとに点線の輪・壁・動ける向きの矢印を出す。"""
