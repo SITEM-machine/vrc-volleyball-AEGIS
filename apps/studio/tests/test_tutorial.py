@@ -5,7 +5,7 @@ from aegis import tutorial
 def test_pages_cover_the_flow():
     titles = [p.title for p in tutorial.PAGES]
     assert len(titles) >= 6
-    for word in ("準備", "VRChat", "撮影", "取り込む", "見直す", "困った"):
+    for word in ("準備", "録画できる", "録画する", "解析する", "見直す", "困った"):
         assert any(word in t for t in titles), word
 
 
@@ -40,7 +40,7 @@ def test_tutorial_does_not_jump_to_other_screens():
 
 def test_last_page_tells_where_to_reopen():
     last = tutorial.PAGES[-1]
-    assert "チュートリアル" in last.body
+    assert "使い方" in last.body
     assert any(s.target == "tutorial_button" for s in last.shots)
 
 
@@ -48,3 +48,22 @@ def test_tutorial_stays_short():
     """導線が分かる要点だけにする。細かい手順は各画面に書いてある。"""
     assert all(len(p.shots) <= 4 for p in tutorial.PAGES)
     assert sum(len(p.shots) for p in tutorial.PAGES) <= 24
+
+
+def test_nothing_is_explained_before_its_page():
+    """まだ紹介していない画面や手順を、先回りして説明しない（ようこその流れの一覧は除く）。"""
+    def page_of(word):
+        return next(i for i, p in enumerate(tutorial.PAGES) if word in p.title)
+
+    def first_use(words):
+        for i, p in enumerate(tutorial.PAGES[1:], start=1):
+            text = p.body + "".join(s.caption for s in p.shots)
+            if any(w in text for w in words):
+                return i
+        return None
+
+    # 録画の画面の操作・VRChat の手順・テスト録画・解析の画面の操作は、それぞれのページより前に出さない
+    assert first_use(["「試合を録画する」を押", "録画できる状態にする」を押", "VRChat の中で"]) >= page_of("録画できる状態")
+    assert first_use(["録画をはじめる", "使えるか確かめる"]) >= page_of("3. 録画する")
+    assert first_use(["この録画を選ぶ", "この録画を解析する", "解析をはじめる"]) >= page_of("解析する")
+    assert first_use(["確認OK", "ラリーの一覧"]) >= page_of("見直す")
