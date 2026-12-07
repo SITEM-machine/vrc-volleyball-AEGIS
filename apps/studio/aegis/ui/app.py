@@ -197,7 +197,7 @@ class HomePage(QWidget):
         # 使い方の紹介と撮影の準備（OBS・Spout2・録画設定）はそれぞれの画面にまとめる（ADR 0199）
         self.tutorial_button = button("使い方", "ghost", win.show_tutorial, tip="撮影の準備から見直しまでの流れを、実際の画面で紹介します")
         head.addWidget(self.tutorial_button)
-        self.setup_button = button("撮影の準備", "ghost", win.show_setup, tip="試合を録画できるように、OBS と VRChat を整えます（最初の 1 回だけ）")
+        self.setup_button = button("撮影の準備", "ghost", lambda: win.show_setup(), tip="試合を録画できるように、OBS と VRChat を整えます（最初の 1 回だけ）")
         head.addWidget(self.setup_button)
         # OBS の録画と VRChat のカメラをまとめて操作する（ADR 0206）
         self.capture_button = button("試合を録画する", "ghost", win.show_capture, tip="OBS の録画と VRChat のカメラをまとめて操作します")
@@ -697,6 +697,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("AEGIS")
         self.resize(1500, 960)
         self.queue = AnalysisQueue()
+        self._tutorial_hint_pending = False
         self.stack = QStackedWidget()
         self.setCentralWidget(self.stack)
         self.home = HomePage(self)
@@ -746,13 +747,27 @@ class MainWindow(QMainWindow):
     def show_home(self):
         self.home.refresh()
         self.stack.setCurrentWidget(self.home)
+        if self._tutorial_hint_pending:  # チュートリアルを終えてから初めてホームに来たとき
+            self._tutorial_hint_pending = False
+            self.home.show_tutorial_hint()
 
-    def show_setup(self):
+    def show_setup(self, back: str = "home"):
+        """撮影の準備を開く。back は「戻る」の行き先（"home" か、「試合を録画する」から来たときの "capture"）。"""
+        self.setup_page.set_back(back)
         self.stack.setCurrentWidget(self.setup_page)
         self.setup_page.refresh()
 
     def show_capture(self):
         self.stack.setCurrentWidget(self.capture_page)
+
+    def finish_tutorial(self):
+        """チュートリアルを終えたあと。撮影の準備が済んでいなければその画面へ、済んでいればホームへ。
+        「使い方」をもう一度見る場所の案内は、ホームに来たときに出す。"""
+        self._tutorial_hint_pending = True
+        if obs.readiness().remaining:
+            self.show_setup("home")
+        else:
+            self.show_home()
 
     def show_tutorial(self):
         self.home.hint.dismiss()

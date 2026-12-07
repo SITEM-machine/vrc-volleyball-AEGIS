@@ -9,6 +9,15 @@ def test_pages_cover_the_flow():
         assert any(word in t for t in titles), word
 
 
+def test_setup_comes_after_trying_to_record():
+    """撮影の準備は「録画しようとしたら、先に準備が要る」順で紹介する（いきなり準備から始めない）。"""
+    titles = [p.title for p in tutorial.PAGES]
+    rec = next(i for i, t in enumerate(titles) if "試合を録画する" in t)
+    setup = next(i for i, t in enumerate(titles) if "撮影の準備" in t)
+    ready = next(i for i, t in enumerate(titles) if "録画できる状態" in t)
+    assert rec < setup < ready
+
+
 def test_vrchat_page_mentions_vrchat_plus():
     assert any("VRChat+" in p.body for p in tutorial.PAGES)
 
@@ -63,7 +72,9 @@ def test_nothing_is_explained_before_its_page():
         return None
 
     # 録画の画面の操作・VRChat の手順・テスト録画・解析の画面の操作は、それぞれのページより前に出さない
-    assert first_use(["「試合を録画する」を押", "録画できる状態にする」を押", "VRChat の中で"]) >= page_of("録画できる状態")
-    assert first_use(["録画をはじめる", "使えるか確かめる"]) >= page_of("3. 録画する")
+    assert first_use(["「試合を録画する」を押"]) >= page_of("試合を録画する")
+    assert first_use(["撮影の準備をする", "済んだ手順"]) >= page_of("試合を録画する")
+    assert first_use(["録画できる状態にする」を押", "VRChat の中で"]) >= page_of("録画できる状態")
+    assert first_use(["録画をはじめる", "使えるか確かめる"]) >= page_of("4. 録画する")
     assert first_use(["この録画を選ぶ", "この録画を解析する", "解析をはじめる"]) >= page_of("解析する")
     assert first_use(["確認OK", "ラリーの一覧"]) >= page_of("見直す")

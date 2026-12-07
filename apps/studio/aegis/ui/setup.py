@@ -111,7 +111,9 @@ class SetupPage(QWidget):
         head.addLayout(col, 1)
         head.addWidget(button("終えた手順に ✓ を付ける", "ghost", self.refresh,
                               tip="OBS や Spout2 を入れ終えたら押してください。済んだ手順に ✓ が付きます"))
-        head.addWidget(button("←  ホームへ", "ghost", win.show_home))
+        self.b_back = button("←  ホームへ", "ghost", self._go_back)
+        head.addWidget(self.b_back)
+        self._back = "home"
         root.addLayout(head)
         root.addSpacing(16)
 
@@ -228,11 +230,25 @@ class SetupPage(QWidget):
 
         self._refresh_check()
 
-        if r.remaining == 0:
+        if r.remaining == 0 and self._back == "capture":
+            self.done_text.setText("<b>準備ができました。</b> 右上の「試合を録画するへ戻る」から、録画を始められます。")
+        elif r.remaining == 0:
             self.done_text.setText("<b>準備ができました。</b> ホームの「試合を録画する」から、OBS と VRChat のカメラをまとめて動かして録画できます。")
         else:
             self.done_text.setText(f"あと {r.remaining} つで準備ができます。")
         self.b_launch.setEnabled(r.exe is not None)
+
+    def set_back(self, back: str) -> None:
+        """「戻る」の行き先を決める。「試合を録画する」から来たときだけそこへ戻し、
+        ホームやチュートリアルから来たときはホームへ戻す（いきなり録画の画面に出ても迷うため）。"""
+        self._back = "capture" if back == "capture" else "home"
+        self.b_back.setText("←  試合を録画するへ戻る" if self._back == "capture" else "←  ホームへ")
+
+    def _go_back(self) -> None:
+        if self._back == "capture":
+            self.win.show_capture()
+        else:
+            self.win.show_home()
 
     def _refresh_check(self) -> None:
         r = self.r

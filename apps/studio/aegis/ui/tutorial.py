@@ -5,7 +5,9 @@
 場面は自動では進めず、「次へ」で 1 つずつ進む（その人のペースで読めるように。自動で進むスライドは
 読み終える前に変わって慌てさせるため）。動画の場面だけは、その場で繰り返し流れる。
 チュートリアルの中には別の画面へ移るボタンを置かない（移ると戻ってきにくいため）。
-終えると（スキップしても）ホームへ戻り、「チュートリアル」ボタンを吹き出しで指して、もう一度見る場所を知らせる。
+最後まで見終えると、撮影の準備が済んでいなければ「撮影の準備」へ、済んでいればホームへ進む。
+とばしたときはボタンの名前どおりホームへ戻る。どちらも、ホームに来たときに「使い方」ボタンを吹き出しで指して、
+もう一度見る場所を知らせる。
 """
 from __future__ import annotations
 
@@ -14,9 +16,9 @@ import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
-from .. import settings
+from .. import obs, settings
 from .. import tutorial as content
 from . import theme
 from .components import Card, button, label
@@ -237,7 +239,7 @@ class TutorialPage(QWidget):
         head = QHBoxLayout()
         head.addWidget(label("使い方", "title"))
         head.addStretch()
-        self.skip = button("とばしてホームへ", "ghost", self._finish, tip="使い方は、ホームの「使い方」からいつでも見られます")
+        self.skip = button("とばしてホームへ", "ghost", self._skip, tip="使い方は、ホームの「使い方」からいつでも見られます")
         head.addWidget(self.skip)
         root.addLayout(head)
         root.addSpacing(6)
@@ -272,15 +274,21 @@ class TutorialPage(QWidget):
         self.caption.setMinimumHeight(48)
         cl.addWidget(self.caption)
 
-        nav = QHBoxLayout()
+        # 丸（いまのページ）は、左右のボタンの有無や長さに関係なく常にまん中に置く。
+        # 1 ページ目で「戻る」を隠すと丸が左へずれて見えていたため、左右を同じ幅の列にし、隠しても場所は残す
+        nav = QGridLayout()
+        nav.setContentsMargins(0, 0, 0, 0)
         self.back = button("← 戻る", None, self._back)
-        nav.addWidget(self.back)
-        nav.addStretch()
+        keep = self.back.sizePolicy()
+        keep.setRetainSizeWhenHidden(True)
+        self.back.setSizePolicy(keep)
+        nav.addWidget(self.back, 0, 0, Qt.AlignmentFlag.AlignLeft)
         self.dots = label("")
-        nav.addWidget(self.dots)
-        nav.addStretch()
+        nav.addWidget(self.dots, 0, 1, Qt.AlignmentFlag.AlignCenter)
         self.next = button("次へ →", "primary", self._next)
-        nav.addWidget(self.next)
+        nav.addWidget(self.next, 0, 2, Qt.AlignmentFlag.AlignRight)
+        nav.setColumnStretch(0, 1)
+        nav.setColumnStretch(2, 1)
         cl.addLayout(nav)
 
         row = QHBoxLayout()
@@ -313,7 +321,7 @@ class TutorialPage(QWidget):
         first = self.index == 0 and i == 0
         last = self.index == len(content.PAGES) - 1 and i >= len(shots) - 1
         self.back.setVisible(not first)
-        self.next.setText("ホームへ進む" if last else "次へ →")
+        self.next.setText(self._finish_text() if last else "次へ →")
 
     def _next(self) -> None:
         """今のページに次の場面があればそこへ、無ければ次のページへ。最後まで来たら終える。"""
@@ -330,8 +338,17 @@ class TutorialPage(QWidget):
         elif self.index > 0:
             self._go(self.index - 1, shot=-1)
 
+    @staticmethod
+    def _finish_text() -> str:
+        return "撮影の準備へ進む" if obs.readiness().remaining else "ホームへ進む"
+
     def _finish(self) -> None:
-        """終える・スキップする。ホームへ戻り、もう一度見る場所（「使い方」ボタン）を指して知らせる。"""
+        """最後まで見終えた。撮影の準備が済んでいなければその画面へ、済んでいればホームへ進む。"""
+        settings.set_flag(content.SEEN_FLAG, True)
+        self.win.finish_tutorial()
+
+    def _skip(self) -> None:
+        """とばす。ボタンの名前どおりホームへ戻り、もう一度見る場所（「使い方」ボタン）を指して知らせる。"""
         settings.set_flag(content.SEEN_FLAG, True)
         self.win.show_home()
         self.win.home.show_tutorial_hint()
@@ -342,6 +359,6 @@ class TutorialPage(QWidget):
         elif e.key() == Qt.Key.Key_Left:
             self._back()
         elif e.key() == Qt.Key.Key_Escape:
-            self._finish()
+            self._skip()
         else:
             super().keyPressEvent(e)

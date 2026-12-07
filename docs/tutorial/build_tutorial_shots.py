@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import shutil
@@ -202,10 +203,10 @@ class Shooter:
         win = self.win
         # 手順が 6 つあり、W×H では一番下のカードが切れるので、この画面だけ縦を伸ばして全体を撮る
         win.resize(W, H + 130)
-        win.show_setup()
+        win.show_setup("capture")  # チュートリアルでは「試合を録画する」から来た流れで見せる
         s = win.setup_page
         self.shot("setup.png", setup_obs=s.s_obs, setup_spout=s.s_spout, setup_profile=s.s_profile,
-                  setup_vrc=s.s_vrc, setup_folder=s.s_folder, setup_check=s.s_check)
+                  setup_vrc=s.s_vrc, setup_folder=s.s_folder, setup_check=s.s_check, setup_back=s.b_back)
         win.resize(W, H)
         self.wait(200)
 
@@ -219,6 +220,13 @@ class Shooter:
         win.show_capture()
         c._status = capture.Status(False, False, False)
         c._render()
+        # 準備がまだのときに出る案内。撮ったあとは、準備が済んだ人の見え方にする
+        c.refresh_setup()
+        self.shot("capture_need_setup.png", capture_setup=c.need_setup, capture_setup_button=c.b_setup)
+        not_ready = self.ready
+        self.ready = dataclasses.replace(self.ready, spout=True, installed=True, record_dir=self.rec.parent,
+                                         encoder="obs_x264", camera_path=True)
+        c.refresh_setup()
         from PySide6.QtWidgets import QLabel
 
         before = next(w for w in c.findChildren(type(c.prep))
@@ -235,6 +243,7 @@ class Shooter:
         c._status = capture.Status(True, True, False)
         c._render()
         self.shot("capture_saved.png", capture_import=c.b_import, capture_end=c.end)
+        self.ready = not_ready
 
     def import_pages(self) -> None:
         from PySide6.QtWidgets import QPushButton
