@@ -141,7 +141,8 @@ class Shooter:
         from PySide6.QtCore import QPoint
 
         p = w.mapTo(self.win, QPoint(0, 0))
-        return [round(p.x() / W, 4), round(p.y() / H, 4), round(w.width() / W, 4), round(w.height() / H, 4)]
+        ww, wh = self.win.width(), self.win.height()
+        return [round(p.x() / ww, 4), round(p.y() / wh, 4), round(w.width() / ww, 4), round(w.height() / wh, 4)]
 
     def shot(self, name: str, **targets) -> None:
         self.wait(250)
@@ -199,10 +200,14 @@ class Shooter:
 
     def setup(self) -> None:
         win = self.win
+        # 手順が 6 つあり、W×H では一番下のカードが切れるので、この画面だけ縦を伸ばして全体を撮る
+        win.resize(W, H + 130)
         win.show_setup()
         s = win.setup_page
         self.shot("setup.png", setup_obs=s.s_obs, setup_spout=s.s_spout, setup_profile=s.s_profile,
                   setup_vrc=s.s_vrc, setup_folder=s.s_folder, setup_check=s.s_check)
+        win.resize(W, H)
+        self.wait(200)
 
     def capture(self) -> None:
         from aegis import capture
@@ -270,9 +275,12 @@ class Shooter:
         win.open_match(m)
         r = win.review_page
         rallies = r.data["rallies"]
-        # 映える場面: プレーが多いラリー
-        i = max(range(len(rallies)), key=lambda k: (len(rallies[k].get("plays", [])), -k))
+        # 映える場面: 一覧の最初の画面に収まるラリーのうち、プレーが多いもの
+        i = max(range(min(8, len(rallies))), key=lambda k: (len(rallies[k].get("plays", [])), -k))
         r._select(i)
+        # 一覧はいちばん上から見せる（途中まで巻くと、上の行が半分で切れる）
+        self.wait(200)
+        r.list_scroll.verticalScrollBar().setValue(0)
         rally = rallies[i]
         s0 = int(rally.get("start") or 0)
         self.wait(until=lambda: r.cur == s0, timeout=30)
