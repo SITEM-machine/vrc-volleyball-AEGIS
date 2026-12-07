@@ -235,9 +235,9 @@ class TutorialPage(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(36, 22, 36, 22)
         head = QHBoxLayout()
-        head.addWidget(label("チュートリアル", "title"))
+        head.addWidget(label("使い方", "title"))
         head.addStretch()
-        self.skip = button("スキップ", "ghost", self._finish, tip="ホームへ戻ります。チュートリアルはホームからいつでも見られます")
+        self.skip = button("とばしてホームへ", "ghost", self._finish, tip="使い方は、ホームの「使い方」からいつでも見られます")
         head.addWidget(self.skip)
         root.addLayout(head)
         root.addSpacing(6)
@@ -331,7 +331,7 @@ class TutorialPage(QWidget):
             self._go(self.index - 1, shot=-1)
 
     def _finish(self) -> None:
-        """終える・スキップする。ホームへ戻り、もう一度見る場所（「チュートリアル」ボタン）を指して知らせる。"""
+        """終える・スキップする。ホームへ戻り、もう一度見る場所（「使い方」ボタン）を指して知らせる。"""
         settings.set_flag(content.SEEN_FLAG, True)
         self.win.show_home()
         self.win.home.show_tutorial_hint()

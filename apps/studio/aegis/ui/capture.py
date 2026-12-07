@@ -56,12 +56,12 @@ class CapturePage(QWidget):
         root.setContentsMargins(36, 28, 36, 20)
         head = QHBoxLayout()
         col = QVBoxLayout()
-        col.addWidget(label("撮影", "title"))
+        col.addWidget(label("試合を録画する", "title"))
         col.addWidget(label("OBS の録画と VRChat のカメラを、ここからまとめて操作します。"
                             "上から順に押してください。", "sub", wrap=True))
         head.addLayout(col, 1)
-        head.addWidget(button("撮影の準備（設定）", "ghost", win.show_setup))
-        head.addWidget(button("ホームへ", "ghost", win.show_home))
+        head.addWidget(button("撮影の準備", "ghost", win.show_setup))
+        head.addWidget(button("←  ホームへ", "ghost", win.show_home))
         root.addLayout(head)
         root.addSpacing(16)
 
@@ -93,13 +93,13 @@ class CapturePage(QWidget):
         pl = QHBoxLayout(self.prep)
         pl.setContentsMargins(22, 18, 22, 18)
         pc = QVBoxLayout()
-        pc.addWidget(label("① 撮影の準備をまとめて行う", "h2"))
+        pc.addWidget(label("① 録画できる状態にする", "h2"))
         self.prep_text = label("OBS を AEGIS の設定で開き、VRChat のカメラをストリームにして Spout を ON にし、"
                                "見下ろしと横の 2 視点のパスを読み込んで再生します。", "sub", wrap=True)
         self.prep_text.setTextFormat(Qt.TextFormat.RichText)
         pc.addWidget(self.prep_text)
         pl.addLayout(pc, 1)
-        self.b_prep = button("まとめて準備する", "primary", lambda: self._prepare(False))
+        self.b_prep = button("録画できる状態にする", "primary", lambda: self._prepare(False))
         pl.addWidget(self.b_prep, 0, Qt.AlignmentFlag.AlignVCenter)
         lay.addWidget(self.prep)
 
@@ -114,8 +114,8 @@ class CapturePage(QWidget):
         rc.addWidget(self.rec_state)
         rc.addWidget(self.rec_saved)
         rl.addLayout(rc, 1)
-        self.b_import = button("この録画を取り込む", None, self._import_last)
-        self.b_rec = button("録画開始", "primary", self._toggle_record)
+        self.b_import = button("この録画を解析する", None, self._import_last)
+        self.b_rec = button("録画をはじめる", "primary", self._toggle_record)
         self.b_rec.setMinimumWidth(150)
         rl.addWidget(self.b_import, 0, Qt.AlignmentFlag.AlignVCenter)
         rl.addWidget(self.b_rec, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -131,7 +131,7 @@ class CapturePage(QWidget):
         self.end_text.setTextFormat(Qt.TextFormat.RichText)
         ec.addWidget(self.end_text)
         el.addLayout(ec, 1)
-        self.b_end = button("撮影を終える", None, self._finish)
+        self.b_end = button("OBS とカメラを閉じる", None, self._finish)
         el.addWidget(self.b_end, 0, Qt.AlignmentFlag.AlignVCenter)
         lay.addWidget(self.end)
 
@@ -164,7 +164,7 @@ class CapturePage(QWidget):
         if name != "poll":
             self._busy = None
         if isinstance(err, capture.ObsNeedsRestart) and name == "prepare":
-            if QMessageBox.question(self, "撮影", f"{err}\n\nOBS を閉じて開き直しますか？") == QMessageBox.StandardButton.Yes:
+            if QMessageBox.question(self, "試合を録画する", f"{err}\n\nOBS を閉じて開き直しますか？") == QMessageBox.StandardButton.Yes:
                 self._prepare(True)
             self._render()
             return
@@ -173,7 +173,7 @@ class CapturePage(QWidget):
                 log.warning("撮影の状態を読めません: %s", err)
             else:
                 log.warning("撮影の操作（%s）に失敗: %s", name, err)
-                QMessageBox.warning(self, "撮影", str(err) if isinstance(err, capture.CaptureError) else
+                QMessageBox.warning(self, "試合を録画する", str(err) if isinstance(err, capture.CaptureError) else
                                     f"うまくいきませんでした。\n{err}")
         elif name == "poll":
             self._status = result
@@ -208,7 +208,7 @@ class CapturePage(QWidget):
 
     def _finish(self) -> None:
         if self._status.recording and QMessageBox.question(
-                self, "撮影", "録画中です。録画を止めてから終えますか？") != QMessageBox.StandardButton.Yes:
+                self, "試合を録画する", "録画中です。録画を止めてから終えますか？") != QMessageBox.StandardButton.Yes:
             return
         self._run("finish", self.session.finish)
 
@@ -236,7 +236,7 @@ class CapturePage(QWidget):
         self.b_prep.setEnabled(busy is None and not st.recording)
         self.b_end.setEnabled(busy is None and (st.obs_running or bool(self._saved)))
         self.b_rec.setEnabled(busy is None and st.connected)
-        self.b_rec.setText("録画停止" if st.recording else "録画開始")
+        self.b_rec.setText("録画を止めて保存" if st.recording else "録画をはじめる")
         self.b_rec.setProperty("kind", "danger" if st.recording else "primary")
         self.b_rec.style().unpolish(self.b_rec)
         self.b_rec.style().polish(self.b_rec)
@@ -247,7 +247,7 @@ class CapturePage(QWidget):
             self.rec_state.setText(f"● 録画中　{fmt_duration(st.duration_ms)}")
             self.rec_state.setStyleSheet(f"color: {theme.RED}; font-weight: 800; font-size: 18px;")
         elif st.connected:
-            self.rec_state.setText("止まっています。「録画開始」で始まります。何度でも開始・停止できます")
+            self.rec_state.setText("止まっています。「録画をはじめる」で撮り始めます。何度でも撮り直せます")
             self.rec_state.setStyleSheet(f"color: {theme.TEXT}; font-weight: 700;")
         elif st.obs_running:
             self.rec_state.setText("OBS は開いていますが、まだつながっていません。① を押してください")

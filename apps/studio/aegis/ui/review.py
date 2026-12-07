@@ -38,13 +38,13 @@ class PlayersDialog(QDialog):
 
     def __init__(self, m: Match, players: np.ndarray | None, rallies: list[dict], parent=None):
         super().__init__(parent)
-        self.setWindowTitle("選手の名前")
+        self.setWindowTitle("選手に名前を付ける")
         self.setMinimumWidth(760)
         self.m = m
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 20, 24, 20)
         root.setSpacing(12)
-        root.addWidget(label("選手の名前", "title"))
+        root.addWidget(label("選手に名前を付ける", "title"))
         root.addWidget(label("画像のアバターに名前を付けると、ボードやラリーの一覧に出ます。空欄のままでもかまいません。", "sub", wrap=True))
         grid = QGridLayout()
         grid.setSpacing(12)
@@ -110,7 +110,7 @@ class PlayersDialog(QDialog):
     def _ok(self):
         names = [e.text().strip() for e in self.edits.values() if e.text().strip()]
         if len(names) != len(set(names)):
-            QMessageBox.warning(self, "選手の名前", "同じ名前を 2 人には付けられません。")
+            QMessageBox.warning(self, "選手に名前を付ける", "同じ名前を 2 人には付けられません。")
             return
         self.accept()
 
@@ -145,10 +145,10 @@ class SwapDialog(QDialog):
 
     def _ok(self):
         if not self.va or not self.vb or self.va == self.vb:
-            QMessageBox.information(self, "入れ替え", "違う 2 人を選んでください。")
+            QMessageBox.information(self, "選手を入れ替える", "違う 2 人を選んでください。")
             return
         if team_of(self.va) != team_of(self.vb):
-            QMessageBox.information(self, "入れ替え", "同じチームの 2 人を選んでください。")
+            QMessageBox.information(self, "選手を入れ替える", "同じチームの 2 人を選んでください。")
             return
         self.accept()
 
@@ -223,7 +223,7 @@ class ReviewPage(QWidget):
 
         # ---- 上の帯
         top = QHBoxLayout()
-        top.addWidget(button("←  試合", "ghost", self._back))
+        top.addWidget(button("←  ホームへ", "ghost", self._back))
         self.title = label("", "h2")
         self.title.setMinimumWidth(0)
         top.addWidget(self.title, 0)
@@ -232,7 +232,7 @@ class ReviewPage(QWidget):
         top.addStretch()
         self.status = label("", "sub")
         top.addWidget(self.status)
-        top.addWidget(button("選手の名前", None, self._edit_names))
+        top.addWidget(button("選手に名前を付ける", None, self._edit_names))
         more = button("⋯", "ghost", self._page_menu)
         more.setStyleSheet("font-size: 20px;")
         top.addWidget(more)
@@ -704,7 +704,7 @@ class ReviewPage(QWidget):
                 arrow.setStyleSheet(f"color: {theme.SUB}; font-size: 18px;")
                 self.plays_flow.addWidget(arrow)
         if not r.get("inferred") or r.get("start") is not None:
-            add = button("＋ この場面", "ghost", self._add_play, "いま映っている場面にプレーを足す")
+            add = button("＋ この場面にプレーを足す", "ghost", self._add_play, "いま映っている場面にプレーを足す")
             self.plays_flow.addWidget(add)
         self.plays_box.updateGeometry()
         if r.get("provisional"):
@@ -838,7 +838,7 @@ class ReviewPage(QWidget):
         self._save()
 
     def _delete_rally(self):
-        if QMessageBox.question(self, "ラリーを消す", f"ラリー {self.sel + 1} を消します。後ろのスコアは自動で付け直します。") != QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, "このラリーを消す", f"ラリー {self.sel + 1} を消します。後ろのスコアは自動で付け直します。") != QMessageBox.StandardButton.Yes:
             return
         del self.data["rallies"][self.sel]
         self.sel = min(self.sel, len(self.data["rallies"]) - 1) if self.data["rallies"] else None
@@ -847,7 +847,7 @@ class ReviewPage(QWidget):
     def _swap_players(self):
         r = self._rally()
         if r.get("start") is None or self.players is None:
-            QMessageBox.information(self, "入れ替え", "映像の場面がないラリーでは入れ替えられません。")
+            QMessageBox.information(self, "選手を入れ替える", "映像の場面がないラリーでは入れ替えられません。")
             return
         d = SwapDialog(self.m, self)
         if not d.exec():

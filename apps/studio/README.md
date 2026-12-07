@@ -23,15 +23,15 @@ python run_studio.py
 
 ## 流れ
 
-0. **撮影**: 録画は OBS Studio で撮る。初回起動ではチュートリアル（`aegis/tutorial.py`）が開き、ホームの「チュートリアル」からも見返せる。
+0. **撮影**: 録画は OBS Studio で撮る。初回起動ではチュートリアル（`aegis/tutorial.py`）が開き、ホームの「使い方」からも見返せる。
    チュートリアルは実際の画面の絵を見せて押す場所を示す（ADR 0207）。絵は Windows で `docs/tutorial/build_tutorial_shots.py <録画 mp4>` を実行して撮り直す（`--only=home` などで一部の画面だけも撮れる）。
-   ホームの右下には「問い合わせ」「更新を確認」と版を置く（ADR 0209）。
+   ホームの右下には「不具合・要望を送る」「最新版にする」と版を置く（ADR 0209）。
    ホームの「撮影の準備」で、OBS・Spout2 プラグイン・録画設定・VRChat のカメラパス・録画の保存先を上から順に済ませる。済んだ手順には ✓ が付く。
    VRChat の 2 視点は、同梱のカメラドリーのパス（リポジトリ直下の `vrchat/`）を `ドキュメント\VRChat\CameraPaths` に置き、VRChat の中でインポートする（ADR 0202、`aegis/vrchat.py`）。
    録画設定は同梱の `obs/` を OBS の設定フォルダへ入れ、PC のグラフィックスに合う録画方式（NVENC / AMF / QuickSync / x264）を選ぶ（ADR 0197・0199、`aegis/obs.py`）。
-   ホームの「撮影」では、OBS（obs-websocket）と VRChat（OSC の `/usercamera/*`・`/dolly/*`）をアプリから操作する。
-   「まとめて準備する」で OBS を開き、VRChat のカメラをストリーム・Spout ON にして同梱のパスを読み込み・再生する。
-   録画開始・停止は何度でも繰り返せ、「撮影を終える」で録画・ドリー・カメラ・OBS をまとめて閉じる（ADR 0206、`aegis/capture.py`）。
+   ホームの「試合を録画する」では、OBS（obs-websocket）と VRChat（OSC の `/usercamera/*`・`/dolly/*`）をアプリから操作する。
+   「録画できる状態にする」で OBS を開き、VRChat のカメラをストリーム・Spout ON にして同梱のパスを読み込み・再生する。
+   録画開始・停止は何度でも繰り返せ、「OBS とカメラを閉じる」で録画・ドリー・カメラ・OBS をまとめて閉じる（ADR 0206、`aegis/capture.py`）。
    最後に短いテスト録画を読ませると、解像度・fps・左右の並び・コートの位置・スコア表示を判定し、直し方を出す（ADR 0200、`aegis/recording_check.py`）。
 
 1. **取り込み**: mp4 を選び、並べプレビューで試合開始・終了のコマを決めて「取り込んで解析を始める」。
@@ -95,7 +95,7 @@ ffmpeg / ffprobe は `packaging/fetch_ffmpeg.ps1` が LGPL ビルドを固定 UR
 ## 自動更新
 
 アプリは起動 3 秒後に裏で `latest.json`（`aegis/update.py` の `MANIFEST_URL`）を読み、新しい版があれば知らせる。
-ホームの「更新を確認」でも確かめられる。ネットが無ければ起動時は黙って飛ばす。
+ホームの「最新版にする」でも確かめられる。ネットが無ければ起動時は黙って飛ばす。
 更新を選ぶとインストーラーを落として SHA-256 を照らし合わせ、解析を区切ってアプリを閉じ、
 インストーラー（`/UPDATE=1`）がアプリの終わりを待って入れ替え、開き直す。中断した解析は次の起動で続く。
 
@@ -127,7 +127,7 @@ ffmpeg / ffprobe は `packaging/fetch_ffmpeg.ps1` が LGPL ビルドを固定 UR
 
 ## 問い合わせ
 
-ホームの「問い合わせ」から、不具合の報告・要望・質問を送れる（`aegis/inquiry.py`、ADR 0204）。
+ホームの「不具合・要望を送る」から、不具合の報告・要望・質問を送れる（`aegis/inquiry.py`、ADR 0204）。
 中継（`services/inquiry-relay`）を通って本リポジトリの Issue（ラベル `inquiry`）になり、
 Claude が改修の要否を判断して PR まで自動で進める（ADR 0205、[docs/inquiry-autofix.md](../../docs/inquiry-autofix.md)）。
 中継の URL は `aegis/inquiry.py` の `INQUIRY_URL`（`https://aegis-inquiry-relay.vrc-volleyball-aegis.workers.dev/inquiry`、
