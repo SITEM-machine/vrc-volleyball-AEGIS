@@ -62,7 +62,7 @@ def test_set_shifts_linearly_toward_its_side():
 
 
 def test_toss_outside_court_counts_as_on_sideline():
-    assert targets(-1, -2.0) == pytest.approx(targets(-1, 0.0))
+    assert targets(-1, -2.0) == targets(-1, 0.0)
     assert zone(-1, 20.0) == zone(-1, 18.0)
 
 
