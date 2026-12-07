@@ -13,6 +13,7 @@ class FakeWs:
     def request(self, kind, data=None):
         s = self.state
         s["requests"].append(kind)
+        s["log"].append(("obs", kind))
         if kind == "GetRecordStatus":
             return {"outputActive": s["recording"], "outputDuration": 5000}
         if kind == "StartRecord":
@@ -52,7 +53,9 @@ class FakeListener:
 @pytest.fixture
 def env(monkeypatch, tmp_path):
     state = {"running": False, "recording": False, "profile": "Untitled", "requests": [], "vrchat": True,
-             "launched": 0, "ws_ok": True}
+             "launched": 0, "ws_ok": True, "log": [], "ws_enabled": True}
+    for name in ("OBS_START_TIMEOUT", "OBS_FIRST_START_TIMEOUT", "OBS_RECONNECT_TIMEOUT", "OBS_EXIT_TIMEOUT"):
+        monkeypatch.setattr(capture, name, 0.0)  # 待ちは sleep を差し替えても時計で回るので、0 にする
     monkeypatch.setattr(obs, "find_obs", lambda: tmp_path / "obs64.exe")
     monkeypatch.setattr(obs, "is_installed", lambda cfg=None: True)
     monkeypatch.setattr(obs, "is_running", lambda: state["running"])
@@ -67,7 +70,7 @@ def env(monkeypatch, tmp_path):
         state["running"] = False
         return True
     monkeypatch.setattr(obs, "close", close)
-    monkeypatch.setattr(obs, "websocket", lambda cfg=None: obs.Websocket(True, 4455, "pw"))
+    monkeypatch.setattr(obs, "websocket", lambda cfg=None: obs.Websocket(state["ws_enabled"], 4455, "pw"))
 
     def connect(port, password, timeout=5.0):
         if not (state["running"] and state["ws_ok"]):
@@ -78,7 +81,10 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(osc, "Listener", FakeListener)
     FakeListener.reply = [True]
     client = osc.Client()
-    monkeypatch.setattr(client, "send", lambda a, *args: client.sent.append((a, args)))
+    def send(a, *args):
+        client.sent.append((a, args))
+        state["log"].append(("osc", a, args))
+    monkeypatch.setattr(client, "send", send)
     return state, capture.Session(client=client, sleep=lambda s: None)
 
 
@@ -99,7 +105,7 @@ def test_record_start_stop_repeats(env):
     state, s = env
     s.prepare()
     for _ in range(3):
-        s.start()
+        assert s.start().ok
         assert s.status().recording
         assert s.stop().name == "a.mp4"
         assert not s.status().recording
@@ -147,3 +153,45 @@ def test_dolly_json_is_compact_bundled_path():
     text = capture.dolly_json()
     assert " " not in text and len(text.encode()) < 8000  # UDP 1 通に収まる
     assert json.loads(text) == vrchat.load_paths(vrchat.source_dir() / vrchat.PATH_FILE)
+
+
+def test_start_plays_dolly_before_recording(env):
+    state, s = env
+    s.prepare()
+    state["log"].clear()
+    r = s.start()
+    assert r.ok, r.lines
+    steps = [x for x in state["log"] if x[0] == "osc" or x[1] == "StartRecord"]
+    assert steps == [("osc", "/dolly/Play", (False,)), ("osc", "/dolly/Play", (True,)), ("obs", "StartRecord")]
+
+
+def test_start_warns_when_dolly_is_silent(env):
+    state, s = env
+    s.prepare()
+    FakeListener.reply = None
+    r = s.start()
+    assert state["recording"] and not r.ok
+
+
+def test_first_launch_blocked_by_windows_permission_then_retry(env, monkeypatch):
+    state, s = env
+    real_launch = obs.launch
+
+    def blocked_launch(exe, cfg=None):  # 開いたが、許可の確認に答えるまでつながらない
+        real_launch(exe, cfg)
+        state["ws_ok"] = False
+    monkeypatch.setattr(obs, "launch", blocked_launch)
+    monkeypatch.setattr(obs, "enable_websocket", lambda cfg=None: True)
+    with pytest.raises(capture.ObsNotReady, match="許可"):
+        s.prepare()
+    assert state["running"] and s.osc.sent == []
+    state["ws_ok"] = True  # 人が「許可」を押した
+    r = s.prepare()
+    assert r.ok and state["launched"] == 1  # 開き直さずに続きから
+
+
+def test_running_obs_waits_before_asking_restart(env, monkeypatch):
+    state, s = env
+    state["running"], state["ws_ok"] = True, False
+    with pytest.raises(capture.ObsNeedsRestart, match="許可"):
+        s.prepare()

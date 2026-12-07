@@ -81,7 +81,8 @@ PAGES: list[Page] = [
         (
             Shot("capture_idle.png", "いちばん上に、VRChat の中で手ですることが書いてあります。OSC などの設定は最初の 1 回だけ、"
                  "カメラを開くのは録画のたびです", "capture_before"),
-            Shot("capture_idle.png", "①「録画できる状態にする」を押すと、OBS が開き、VRChat のカメラが見下ろしと横の 2 視点で動き出します",
+            Shot("capture_idle.png", "①「録画できる状態にする」を押すと、OBS が開き、VRChat のカメラが見下ろしと横の 2 視点で動き出します。"
+                 "初めてのときは Windows の「ネットワークへのアクセスを許可」の確認が出ることがあるので、「許可」を押します",
                  "capture_prep"),
             Shot("clip_recording", "OBS の左に見下ろし、右に横の映像が並び、スコアの表示まで見えていれば、録画できる状態です", clip=True),
         ),
@@ -90,7 +91,7 @@ PAGES: list[Page] = [
         "⏺", "4. 録画する",
         "OBS に 2 つの映像が並んだら、試合を録画します。",
         (
-            Shot("capture_recording.png", "②「録画をはじめる」で撮り始め、試合が終わったら「録画を止めて保存」を押します。何度でも繰り返せます", "capture_rec"),
+            Shot("capture_recording.png", "②「録画をはじめる」を押すと、VRChat のドリーを再生してから録画が始まります。試合が終わったら「録画を止めて保存」を押します。何度でも繰り返せます", "capture_rec"),
             Shot("capture_saved.png", "撮り終えたら ③ の「OBS とカメラを閉じる」で、まとめて閉じます", "capture_end"),
             Shot("setup.png", "初めて撮ったときは、「撮影の準備」の「テスト録画で確かめる」で、正しく撮れたかを確かめられます。録画があれば「最新の録画が使えるか確かめる」を押すだけです",
                  "setup_check"),
