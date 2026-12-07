@@ -1,11 +1,11 @@
 """チュートリアルで流す絵を、本物の画面から撮る（aegis/assets/tutorial/ に書き出す）。
 
-使い方（リポジトリのどこからでも）:
-    python docs/tutorial/build_tutorial_shots.py <解析済みの AEGIS_HOME> <2 画面並列の録画 mp4>
+使い方（リポジトリのどこからでも。絵はアプリの実際の見え方に揃えるため、Windows で撮る）:
+    python docs/tutorial/build_tutorial_shots.py <2 画面並列の録画 mp4> [--home <解析済みの AEGIS_HOME>]
 
-- 1 つ目の引数は、試合を 1 つ以上取り込んで解析まで済ませたデータの場所（AEGIS_HOME と同じ形）。
-  中身は書き換えないよう、作業用の写しを作って使う。
-- 2 つ目の引数は、取り込み画面と「録画の見え方」の絵に使う録画。
+- 録画は、取り込み画面・見直し画面・「録画の見え方」の絵に使う（リポジトリの tests/sample_videos のもの等）。
+- --home を付けないときは、録画を作業用の場所に取り込んで解析まで済ませてから撮る（数分かかる）。
+  付けたときは、その場所の試合を写して使う（元は書き換えない）。
 画面は画面外（offscreen）で開くので、ウィンドウは出ない。OBS・VRChat の状態は撮影用に差し替える。
 押す場所の枠は、画面の部品の位置から targets.json に書き出す。画面を変えたら撮り直すこと。
 """
@@ -29,21 +29,28 @@ CLIP_FRAMES = 32          # 動画のように流す絵のコマ数（aegis.tuto
 
 
 def main() -> None:
-    if len(sys.argv) != 3:
-        sys.exit(__doc__)
-    src_home, video = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+    import argparse
+
+    ap = argparse.ArgumentParser(description="チュートリアルの絵を本物の画面から撮る")
+    ap.add_argument("video", type=Path, help="2 画面並列の録画 mp4")
+    ap.add_argument("--home", type=Path, help="解析済みの AEGIS_HOME（無ければ録画を取り込んで解析する）")
+    a = ap.parse_args()
+    video = a.video.resolve()
     work = Path(tempfile.mkdtemp(prefix="aegis-shots-"))
-    shutil.copytree(src_home / "matches", work / "home" / "matches")
     os.environ["AEGIS_HOME"] = str(work / "home")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     os.environ["QT_SCALE_FACTOR"] = SCALE
     sys.path.insert(0, str(STUDIO))
+    if a.home:
+        shutil.copytree(a.home.resolve() / "matches", work / "home" / "matches")
+    else:
+        analyze_into_home(video)
     rec_dir = work / "Videos"
     rec_dir.mkdir()
     rec = rec_dir / "2026-12-07 21-04-12.mp4"
     try:
         rec.symlink_to(video)
-    except OSError:
+    except OSError:  # Windows はふつう symlink を作れない
         shutil.copy2(video, rec)
     if OUT.exists():
         shutil.rmtree(OUT)
@@ -52,6 +59,24 @@ def main() -> None:
         Shooter(rec).run()
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def analyze_into_home(video: Path) -> None:
+    """録画を丸ごと 1 試合として取り込み、位置取りと提案まで済ませる（AEGIS_HOME の中へ）。"""
+    import multiprocessing
+
+    from aegis.analyze import analyze
+    from aegis.detect import probe, run_detection
+    from aegis.project import Match
+
+    multiprocessing.set_start_method("spawn", force=True)  # Linux の fork だと OpenCV の検出が止まることがある
+    info = probe(video)
+    m = Match.create("2026-10-11 練習試合", str(video), 0, info.frames - 1, info.fps, info.width, info.height)
+    print("解析しています（数分かかります）…", flush=True)
+    det = run_detection(m.video, m.start_frame, m.end_frame, m.work_dir)
+    res = analyze(det, m.tracks_path, m.frame_count, m.fps)
+    m.save_rallies(res)
+    m.set_analysis("done", 1.0, f"{len(res['rallies'])} ラリー")
 
 
 class Shooter:
@@ -246,12 +271,13 @@ class Shooter:
         r.close_reader()
         win.show_home()
         self.review_start = m.start_frame + first
+        self.fps = m.fps
 
     def recording(self) -> None:
         """2 画面並列の録画そのもの（OBS に映る形）。"""
         from aegis.detect import ffmpeg_exe
 
-        t0 = self.review_start / 30.0
+        t0 = self.review_start / self.fps
         clip = OUT / "clip_recording"
         clip.mkdir()
         subprocess.run([ffmpeg_exe(), "-v", "error", "-ss", f"{t0:.3f}", "-i", str(self.rec), "-frames:v", str(CLIP_FRAMES),

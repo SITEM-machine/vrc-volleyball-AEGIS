@@ -24,7 +24,7 @@ python run_studio.py
 ## 流れ
 
 0. **撮影**: 録画は OBS Studio で撮る。初回起動ではチュートリアル（`aegis/tutorial.py`）が開き、ホームの「チュートリアル」からも見返せる。
-   チュートリアルは実際の画面の絵を流して押す場所を示す（ADR 0207）。絵は `docs/tutorial/build_tutorial_shots.py` で撮り直す。
+   チュートリアルは実際の画面の絵を流して押す場所を示す（ADR 0207）。絵は Windows で `docs/tutorial/build_tutorial_shots.py <録画 mp4>` を実行して撮り直す。
    ホームの「撮影の準備」で、OBS・Spout2 プラグイン・録画設定・VRChat のカメラパス・録画の保存先を上から順に済ませる。済んだ手順には ✓ が付く。
    VRChat の 2 視点は、同梱のカメラドリーのパス（リポジトリ直下の `vrchat/`）を `ドキュメント\VRChat\CameraPaths` に置き、VRChat の中でインポートする（ADR 0202、`aegis/vrchat.py`）。
    録画設定は同梱の `obs/` を OBS の設定フォルダへ入れ、PC のグラフィックスに合う録画方式（NVENC / AMF / QuickSync / x264）を選ぶ（ADR 0197・0199、`aegis/obs.py`）。
