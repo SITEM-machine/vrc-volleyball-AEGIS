@@ -78,3 +78,12 @@ def test_nothing_is_explained_before_its_page():
     assert first_use(["録画をはじめる", "使えるか確かめる"]) >= page_of("4. 録画する")
     assert first_use(["この録画を選ぶ", "この録画を解析する", "解析をはじめる"]) >= page_of("解析する")
     assert first_use(["確認OK", "ラリーの一覧"]) >= page_of("見直す")
+
+
+def test_home_has_no_setup_entry():
+    """撮影の準備はホームから入らない（「試合を録画する」画面から入る）。チュートリアルもホームのそのボタンを指さない。"""
+    for p in tutorial.PAGES:
+        for s in p.shots:
+            assert s.target != "setup_button", s.caption
+            if s.image.startswith("home"):
+                assert "撮影の準備" not in s.caption, s.caption

@@ -11,7 +11,7 @@ OBS や VRChat に詳しくない人でも、インストールしてから最�
 3. AEGIS の録画設定を OBS に入れる（ADR 0197 のやり方のまま）
 4. 録画の保存先を決める（AEGIS 用プロファイルの `SimpleOutput.FilePath` に書く）
 
-録画設定を入れるときは、PC のグラフィックスの名前（`Win32_VideoController`）から録画方式を選び、プロファイルの `RecEncoder` / `StreamEncoder` に書く。NVIDIA → NVENC、AMD → AMF、Intel → QuickSync、どれも無ければソフトウェア (x264)。両方あるときは外付けの NVIDIA / AMD を選ぶ。ホームのボタンは、済んでいない手順が残っているあいだ「撮影の準備（あと N つ）」と目立たせる。
+録画設定を入れるときは、PC のグラフィックスの名前（`Win32_VideoController`）から録画方式を選び、プロファイルの `RecEncoder` / `StreamEncoder` に書く。NVIDIA → NVENC、AMD → AMF、Intel → QuickSync、どれも無ければソフトウェア (x264)。両方あるときは外付けの NVIDIA / AMD を選ぶ。ホームのボタンは、済んでいない手順が残っているあいだ「撮影の準備（あと N つ）」と目立たせる（のちに ADR 0207 でホームのボタンはやめ、「試合を録画する」画面の案内から入るようにした）。
 
 ## Considered Options
 

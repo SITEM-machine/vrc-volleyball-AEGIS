@@ -194,11 +194,10 @@ class HomePage(QWidget):
         col.addWidget(label("試合の録画を解析すると、ラリー・得点・選手の動きを自動でまとめます。", "sub"))
         head.addLayout(col)
         head.addStretch()
-        # 使い方の紹介と撮影の準備（OBS・Spout2・録画設定）はそれぞれの画面にまとめる（ADR 0199）
-        self.tutorial_button = button("使い方", "ghost", win.show_tutorial, tip="撮影の準備から見直しまでの流れを、実際の画面で紹介します")
+        # 使い方の紹介は専用の画面にまとめる（ADR 0199）。撮影の準備はホームに置かず、
+        # 「試合を録画する」画面（準備がまだなら案内が出る）とチュートリアルのあとから入る（ADR 0207）
+        self.tutorial_button = button("使い方", "ghost", win.show_tutorial, tip="録画から見直しまでの流れを、実際の画面で紹介します")
         head.addWidget(self.tutorial_button)
-        self.setup_button = button("撮影の準備", "ghost", lambda: win.show_setup(), tip="試合を録画できるように、OBS と VRChat を整えます（最初の 1 回だけ）")
-        head.addWidget(self.setup_button)
         # OBS の録画と VRChat のカメラをまとめて操作する（ADR 0206）
         self.capture_button = button("試合を録画する", "ghost", win.show_capture, tip="OBS の録画と VRChat のカメラをまとめて操作します")
         head.addWidget(self.capture_button)
@@ -283,16 +282,7 @@ class HomePage(QWidget):
     def show_tutorial_hint(self) -> None:
         self.hint.point_at(self.tutorial_button)
 
-    # ------------------------------------------------------------------ OBS
-    def refresh_obs(self) -> None:
-        left = obs.readiness().remaining
-        self.setup_button.setText(f"撮影の準備（あと {left} つ）" if left else "撮影の準備 ✓")
-        # 済んでいないあいだは目立たせる。取り込みのボタン（primary）とは並ばないよう枠線で示す
-        self.setup_button.setStyleSheet(
-            f"color: {theme.ACCENT}; font-weight: 700; border: 1px solid {theme.ACCENT}; border-radius: 8px;" if left else "")
-
     def refresh(self) -> None:
-        self.refresh_obs()
         matches = sorted(list_matches(), key=lambda m: m.created, reverse=True)
         while self.grid.count():
             w = self.grid.takeAt(0).widget()
@@ -863,8 +853,8 @@ class MainWindow(QMainWindow):
     def changeEvent(self, e):
         # OBS やプラグインを入れて戻ってきたときに、済んだ手順へ ✓ を付け直す
         if e.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
-            if self.stack.currentWidget() is self.home:
-                self.home.refresh_obs()
+            if self.stack.currentWidget() is self.capture_page:
+                self.capture_page.refresh_setup()
             elif self.stack.currentWidget() is self.setup_page:
                 self.setup_page.refresh()
         super().changeEvent(e)
