@@ -5,7 +5,7 @@ from aegis import tutorial
 def test_pages_cover_the_flow():
     titles = [p.title for p in tutorial.PAGES]
     assert len(titles) >= 6
-    for word in ("準備", "撮影", "録画", "取り込む", "見直す", "困った"):
+    for word in ("準備", "録画できる", "録画する", "解析する", "見直す", "困った"):
         assert any(word in t for t in titles), word
 
 
@@ -40,7 +40,7 @@ def test_tutorial_does_not_jump_to_other_screens():
 
 def test_last_page_tells_where_to_reopen():
     last = tutorial.PAGES[-1]
-    assert "チュートリアル" in last.body
+    assert "使い方" in last.body
     assert any(s.target == "tutorial_button" for s in last.shots)
 
 
@@ -62,8 +62,8 @@ def test_nothing_is_explained_before_its_page():
                 return i
         return None
 
-    # 「撮影」画面の操作・VRChat の手順・テスト録画・取り込み画面の操作は、それぞれのページより前に出さない
-    assert first_use(["「撮影」を押", "まとめて準備する", "VRChat の中で"]) >= page_of("撮影を始める")
-    assert first_use(["録画開始", "テスト録画"]) >= page_of("録画する")
-    assert first_use(["これを取り込む", "この録画を取り込む", "解析をはじめる"]) >= page_of("取り込む")
+    # 録画の画面の操作・VRChat の手順・テスト録画・解析の画面の操作は、それぞれのページより前に出さない
+    assert first_use(["「試合を録画する」を押", "録画できる状態にする」を押", "VRChat の中で"]) >= page_of("録画できる状態")
+    assert first_use(["録画をはじめる", "使えるか確かめる"]) >= page_of("3. 録画する")
+    assert first_use(["この録画を選ぶ", "この録画を解析する", "解析をはじめる"]) >= page_of("解析する")
     assert first_use(["確認OK", "ラリーの一覧"]) >= page_of("見直す")
