@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import uuid
+from dataclasses import dataclass
 
 import numpy as np
 from PySide6.QtCore import Qt, Signal
@@ -26,7 +27,43 @@ TRAIL_SEC = 0.5
 PATH_FLAG = "review_ball_path"  # プレーごとのボール軌道を出すか（設定に残す）
 BLOCK_FLAG = "review_ideal_block"  # スパイクの理想ブロック位置を出すか（設定に残す。初期は出す）
 DIG_FLAG = "review_ideal_dig"  # スパイクの理想レシーブ位置を出すか（設定に残す。初期は出す）
+OVERLAY_FLAG = "review_overlay"  # 映像に選手とボールの印を重ねるか（設定に残す。初期は出す）
 SPEEDS = [1.0, 0.5, 0.25]
+
+
+@dataclass(frozen=True)
+class ViewToggle:
+    """見直し画面の「表示」プルダウンの 1 項目（ON/OFF を設定に残す）。"""
+    key: str
+    label: str
+    flag: str
+    default: bool
+    shortcut: str = ""
+    tip: str = ""
+
+
+# 表示の ON/OFF。新しい重ね表示はここに 1 行足して、_render で self.shown[key] を見る
+VIEW_TOGGLES = [
+    ViewToggle("path", "ボール軌道", PATH_FLAG, False, "T",
+               "作戦ボードに、いまのプレーから次のプレー（最後は得点）までのボールの通り道を出す"),
+    ViewToggle("block", "理想ブロック", BLOCK_FLAG, True, "B",
+               "スパイクの前後、作戦ボードと映像にクロスブロックの理想の位置（ストレートを 1 マス空けた横 2.5 マス）を出す"),
+    ViewToggle("dig", "理想レシーブ", DIG_FLAG, True, "D",
+               "スパイクの前後、作戦ボードと映像に、ディグ担当（逆サイド前衛・対角後衛・ストレート）それぞれの理想位置を出す"),
+    ViewToggle("overlay", "映像に選手とボールの印", OVERLAY_FLAG, True, "",
+               "映像の上に、見分けた選手とボールの印を重ねる"),
+]
+
+
+class StayOpenMenu(QMenu):
+    """押しても閉じないメニュー（ON/OFF をまとめて切り替えられるように）。"""
+
+    def mouseReleaseEvent(self, e):
+        a = self.activeAction()
+        if a is not None and a.isEnabled() and a.isCheckable():
+            a.trigger()
+            return
+        super().mouseReleaseEvent(e)
 OUTCOME_CHOICES = [("スパイク", "attack"), ("ブロック", "block"), ("サーブ", "serve"), ("ミス", "miss"), ("わからない", "unknown")]
 
 
@@ -281,6 +318,11 @@ class ReviewPage(QWidget):
         self.view.clicked.connect(self._toggle_play)
         main.addWidget(self.view, 5)
 
+        # 再生位置の帯は、並んだ 2 画面の映像のすぐ下に横幅いっぱいで置く
+        self.timeline = Timeline()
+        self.timeline.seek.connect(self._seek)
+        main.addWidget(self.timeline)
+
         ctl = QHBoxLayout()
         ctl.setSpacing(10)
         ctl.addWidget(button("‹  前のラリー", "nav", self._prev_rally, "前のラリー（↑）"))
@@ -290,28 +332,17 @@ class ReviewPage(QWidget):
         ctl.addWidget(button("次のラリー  ›", "nav", self._next_rally, "次のラリー（↓）"))
         self.speed_btn = button("1×", "nav", self._cycle_speed, "再生の速さ")
         ctl.addWidget(self.speed_btn)
-        self.show_path = settings.flag(PATH_FLAG)
-        self.path_btn = button("", "nav", self._toggle_path,
-                               "作戦ボードに、いまのプレーから次のプレー（最後は得点）までのボールの通り道を出す（T）")
-        self._style_path_btn()
-        ctl.addWidget(self.path_btn)
-        self.show_block = settings.flag(BLOCK_FLAG, True)
-        self.block_btn = button("", "nav", self._toggle_block,
-                                "スパイクの前後、作戦ボードと映像にクロスブロックの理想の位置（ストレートを 1 マス空けた横 2.5 マス）を出す（B）")
-        self._style_block_btn()
-        ctl.addWidget(self.block_btn)
-        self.show_dig = settings.flag(DIG_FLAG, True)
-        self.dig_btn = button("", "nav", self._toggle_dig,
-                              "スパイクの前後、作戦ボードと映像に、ディグ担当（逆サイド前衛・対角後衛・ストレート）"
-                              "それぞれの理想位置を出す（D）")
-        self._style_dig_btn()
-        ctl.addWidget(self.dig_btn)
+        # ON/OFF の表示はまとめて 1 つのプルダウンに入れる（項目は VIEW_TOGGLES に足すだけで増やせる）
+        self.shown = {t.key: settings.flag(t.flag, t.default) for t in VIEW_TOGGLES}
+        self.view.show_overlay = self.shown["overlay"]
+        self.view_btn = button("", "nav", self._view_menu, "映像と作戦ボードに重ねて出すものを選ぶ")
+        self._style_view_btn()
+        ctl.addWidget(self.view_btn)
+        ctl.addStretch()
         self.time_label = label("", "sub")
         self.time_label.setMinimumWidth(110)
+        self.time_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         ctl.addWidget(self.time_label)
-        self.timeline = Timeline()
-        self.timeline.seek.connect(self._seek)
-        ctl.addWidget(self.timeline, 1)
         main.addLayout(ctl)
 
         lower = QHBoxLayout()
@@ -394,9 +425,9 @@ class ReviewPage(QWidget):
         QShortcut(QKeySequence(Qt.Key.Key_Down), self, self._next_rally)
         QShortcut(QKeySequence(Qt.Key.Key_Return), self, self._toggle_done)
         QShortcut(QKeySequence(Qt.Key.Key_R), self, self._replay)
-        QShortcut(QKeySequence(Qt.Key.Key_T), self, self._toggle_path)
-        QShortcut(QKeySequence(Qt.Key.Key_B), self, self._toggle_block)
-        QShortcut(QKeySequence(Qt.Key.Key_D), self, self._toggle_dig)
+        for t in VIEW_TOGGLES:
+            if t.shortcut:
+                QShortcut(QKeySequence(t.shortcut), self, lambda k=t.key: self._set_view(k, not self.shown[k]))
 
     # ================================================================ 読み込み
     def load(self, m: Match) -> None:
@@ -505,41 +536,33 @@ class ReviewPage(QWidget):
             self.reader.pause()
             self._toggle_play()
 
-    def _toggle_path(self):
-        self.show_path = not self.show_path
-        settings.set_flag(PATH_FLAG, self.show_path)
-        self._style_path_btn()
+    def _set_view(self, key: str, on: bool) -> None:
+        t = next(t for t in VIEW_TOGGLES if t.key == key)
+        self.shown[key] = bool(on)
+        settings.set_flag(t.flag, self.shown[key])
+        self.view.show_overlay = self.shown["overlay"]
+        self._style_view_btn()
         if self.m:
             self._render()
+        else:
+            self.view.update()
 
-    def _style_path_btn(self):
-        self.path_btn.setText("ボール軌道  ON" if self.show_path else "ボール軌道  OFF")
-        self.path_btn.setProperty("kind", "primary" if self.show_path else "nav")
-        restyle(self.path_btn)
+    def _style_view_btn(self):
+        n = sum(1 for t in VIEW_TOGGLES if self.shown[t.key])
+        self.view_btn.setText(f"表示  {n}/{len(VIEW_TOGGLES)}  ▾")
+        on = [t.label for t in VIEW_TOGGLES if self.shown[t.key]]
+        self.view_btn.setToolTip("映像と作戦ボードに重ねて出すものを選ぶ\nいま ON: " + ("、".join(on) if on else "なし"))
 
-    def _toggle_block(self):
-        self.show_block = not self.show_block
-        settings.set_flag(BLOCK_FLAG, self.show_block)
-        self._style_block_btn()
-        if self.m:
-            self._render()
-
-    def _style_block_btn(self):
-        self.block_btn.setText("理想ブロック  ON" if self.show_block else "理想ブロック  OFF")
-        self.block_btn.setProperty("kind", "primary" if self.show_block else "nav")
-        restyle(self.block_btn)
-
-    def _toggle_dig(self):
-        self.show_dig = not self.show_dig
-        settings.set_flag(DIG_FLAG, self.show_dig)
-        self._style_dig_btn()
-        if self.m:
-            self._render()
-
-    def _style_dig_btn(self):
-        self.dig_btn.setText("理想レシーブ  ON" if self.show_dig else "理想レシーブ  OFF")
-        self.dig_btn.setProperty("kind", "primary" if self.show_dig else "nav")
-        restyle(self.dig_btn)
+    def _view_menu(self):
+        menu = StayOpenMenu(self)
+        for t in VIEW_TOGGLES:
+            a = menu.addAction(t.label + (f"\t{t.shortcut}" if t.shortcut else ""))
+            a.setCheckable(True)
+            a.setChecked(self.shown[t.key])
+            a.setToolTip(t.tip)
+            a.toggled.connect(lambda on, k=t.key: self._set_view(k, on))
+        menu.setToolTipsVisible(True)
+        menu.exec(self.view_btn.mapToGlobal(self.view_btn.rect().bottomLeft()))
 
     @staticmethod
     def _plays_key(r: dict) -> tuple:
@@ -618,11 +641,6 @@ class ReviewPage(QWidget):
 
     def _page_menu(self):
         menu = QMenu(self)
-        a = menu.addAction("映像に選手とボールの印を重ねる")
-        a.setCheckable(True)
-        a.setChecked(self.view.show_overlay)
-        a.toggled.connect(lambda on: (setattr(self.view, "show_overlay", on), self.view.update()))
-        menu.addSeparator()
         menu.addAction("キー操作: スペース=再生、R=ラリーをはじめから、T=ボール軌道の表示、B=理想ブロックの表示、D=理想レシーブの表示、←→=1コマ、Shift+←→=1秒、↑↓=前後のラリー、Enter=確認OK").setEnabled(False)
         menu.exec(self.cursor().pos())
 
@@ -663,9 +681,9 @@ class ReviewPage(QWidget):
                     for p in r.get("plays", []):
                         if abs(p["frame"] - f) <= 3 and p.get("x") is not None:
                             self.board.play_mark = (p["x"], p["y"], f"{PLAY_LABEL[p['kind']]}  {m.player_label(p['player'])}")
-                    if self.show_path:
+                    if self.shown["path"]:
                         self.board.segment = self._segment(r, f)
-                    if self.show_block:
+                    if self.shown["block"]:
                         it = block.current(self._blocks(r), f)
                         if it is not None:
                             self.board.block = {
@@ -674,7 +692,7 @@ class ReviewPage(QWidget):
                                 "text": self._block_text(it),
                             }
                             self.view.overlay["block"] = {"zone": it["zone"], "team": it["defend"]}
-                    if self.show_dig:
+                    if self.shown["dig"]:
                         it = dig.current(self._digs(r), f)
                         if it is not None:
                             self.board.digs = {
