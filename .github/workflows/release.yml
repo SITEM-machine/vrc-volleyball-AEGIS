@@ -1,7 +1,9 @@
-# AEGIS の配布版を作って GitHub Releases に出す（ADR 0193・0203）。
+# AEGIS の配布版を作って GitHub Releases に出す（ADR 0193・0203・0208）。
+# - PR が main にマージされたとき: auto-release が版を上げ、このワークフローを呼んで出す（workflow_call）。
 # - main で aegis/__init__.py の __version__ が上がったとき: タグ v<版> がまだ無ければ、
 #   ビルドしてから Actions がタグを作り、インストーラーと latest.json を載せたリリースを作る（latest にする）。
 #   更新の案内は、版上げコミットの本文の 1 行目（無ければ「AEGIS <版>」）。
+#   auto-release が積んだ版上げコミット（Release-Via: auto-release）は auto-release が出すので、ここでは出さない。
 # - タグ v<版> の push（手でタグを打つ従来の出し方）: タグは __version__ と同じでなければ止める。注釈付きタグの 1 行目が更新の案内になる。
 # - 手で実行（workflow_dispatch）: 既定はビルドだけして成果物を Actions に残す。
 #   「release」を選ぶと、今の __version__ でタグとリリースを作る（案内は「notes」）。
@@ -22,6 +24,18 @@ on:
         description: "更新の案内（アプリの更新通知に出る 1 行）"
         type: string
         default: ""
+  workflow_call:
+    inputs:
+      ref:
+        description: "ビルドするコミット"
+        type: string
+        required: true
+      release:
+        type: boolean
+        default: true
+      notes:
+        type: string
+        default: ""
 
 permissions:
   contents: write
@@ -40,6 +54,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.ref || '' }}
           fetch-depth: 2  # 版上げコミットで __version__ が変わったかを見る
 
       - uses: actions/setup-python@v7
@@ -71,18 +86,20 @@ jobs:
             $release = "true"
           } else {
             $exists = [bool](git ls-remote --tags origin "refs/tags/v$v")
-            if ($env:GITHUB_EVENT_NAME -eq "push") {
+            if ($env:INPUT_RELEASE -eq "true") {
+              # 手で実行して「release」をオンにした、または auto-release から呼ばれた
+              if ($exists) { throw "v$v はもうあります。__version__ を上げてから実行してください" }
+              $release = "true"; $makeTag = "true"
+              $notes = $env:INPUT_NOTES
+            } elseif ($env:GITHUB_EVENT_NAME -eq "push") {
               $prev = Get-Version ((git show HEAD~1:apps/studio/aegis/__init__.py 2>$null) -join "`n")
               if ($prev -eq $v) { Write-Host "__version__ は $v のまま。リリースしません" }
               elseif ($exists) { Write-Host "v$v はもうあります。リリースしません" }
+              elseif ((git log -1 --format=%B) -match '(?m)^Release-Via: auto-release') { Write-Host "auto-release の版上げなので、auto-release が出します" }
               else {
                 $release = "true"; $makeTag = "true"
                 $notes = ((git log -1 --format=%b) -split "`n" | Where-Object { $_.Trim() -and $_ -notmatch '^[A-Za-z-]+: ' } | Select-Object -First 1)
               }
-            } elseif ($env:INPUT_RELEASE -eq "true") {
-              if ($exists) { throw "v$v はもうあります。__version__ を上げてから実行してください" }
-              $release = "true"; $makeTag = "true"
-              $notes = $env:INPUT_NOTES
             }
             if ($release -eq "true" -and -not "$notes".Trim()) { $notes = "AEGIS $v" }
           }

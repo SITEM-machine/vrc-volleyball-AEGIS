@@ -98,7 +98,14 @@ ffmpeg / ffprobe は `packaging/fetch_ffmpeg.ps1` が LGPL ビルドを固定 UR
 更新を選ぶとインストーラーを落として SHA-256 を照らし合わせ、解析を区切ってアプリを閉じ、
 インストーラー（`/UPDATE=1`）がアプリの終わりを待って入れ替え、開き直す。中断した解析は次の起動で続く。
 
-リリースの手順（GitHub Actions の `release` が自動で行う、ADR 0203）:
+リリースの手順（GitHub Actions の `auto-release` と `release` が自動で行う、ADR 0208）:
+1. PR を main にマージする。配布版に入る場所（`apps/studio/` のテストと `.md` 以外、`obs/`、`vrchat/`）が変わっていれば、
+   `auto-release` がパッチ版を上げるコミットを main に積む。上げ幅は PR のラベル `release:minor`・`release:major`、出さないときは `release:skip`。
+   更新の案内は PR 本文の「## 更新の案内」。空なら Claude が PR から書き、それも無ければ PR のタイトル。
+2. 続けて `release` がテスト → PyInstaller → インストーラー → `latest.json` を作り、タグ `v<版>` を打って、リリース（latest）に載せる。
+3. 出しそこねたマージ済みの PR は、Actions の画面から `auto-release` を PR 番号を入れて手で実行すれば出せる。
+
+自分で版を上げるとき（ADR 0203）:
 1. `aegis/__init__.py` の `__version__` を上げてコミットし、main に push する。
    コミットの本文の 1 行目が更新の案内（latest.json の notes）になる（無ければ「AEGIS <版>」）。
    ```
