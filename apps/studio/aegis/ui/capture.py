@@ -12,7 +12,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import QHBoxLayout, QMessageBox, QScrollArea, QVBoxLayout, QWidget
 
-from .. import capture
+from .. import capture, obs
 from . import theme
 from .components import Card, button, label
 from .setup import GREEN, VRC_PLUS_NOTE
@@ -60,7 +60,7 @@ class CapturePage(QWidget):
         col.addWidget(label("OBS の録画と VRChat のカメラを、ここからまとめて操作します。"
                             "上から順に押してください。", "sub", wrap=True))
         head.addLayout(col, 1)
-        head.addWidget(button("撮影の準備", "ghost", win.show_setup))
+        head.addWidget(button("撮影の準備", "ghost", lambda: win.show_setup("capture")))
         head.addWidget(button("←  ホームへ", "ghost", win.show_home))
         root.addLayout(head)
         root.addSpacing(16)
@@ -72,6 +72,20 @@ class CapturePage(QWidget):
         lay = QVBoxLayout(inner)
         lay.setSpacing(14)
         lay.setContentsMargins(0, 0, 0, 0)
+
+        # 撮影の準備がまだのとき（初めての人）は、まずそちらへ案内する
+        self.need_setup = Card()
+        nl = QHBoxLayout(self.need_setup)
+        nl.setContentsMargins(22, 18, 22, 18)
+        nc = QVBoxLayout()
+        nc.addWidget(label("先に、撮影の準備が要ります（最初の 1 回だけ）", "h2"))
+        self.need_setup_text = label("", "sub", wrap=True)
+        nc.addWidget(self.need_setup_text)
+        nl.addLayout(nc, 1)
+        self.b_setup = button("撮影の準備をする", "primary", lambda: win.show_setup("capture"))
+        nl.addWidget(self.b_setup, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.need_setup.set_selected(True)  # オレンジの枠で目立たせる
+        lay.addWidget(self.need_setup)
 
         # 先に VRChat の中でしておくこと（OSC には無い操作）
         before = Card()
@@ -261,7 +275,16 @@ class CapturePage(QWidget):
         self.rec_saved.setVisible(bool(self._saved))
         self.b_import.setVisible(bool(self._saved) and not st.recording and busy is None)
 
+    def refresh_setup(self) -> None:
+        """撮影の準備が済んでいなければ、いちばん上にその案内を出す。"""
+        left = obs.readiness().remaining
+        self.need_setup_text.setText(
+            f"録画には OBS Studio と、AEGIS 用の設定が要ります。あと {left} つの手順で準備ができます。"
+            "済んだら、ここへ戻って録画を始めます。")
+        self.need_setup.setVisible(left > 0)
+
     def showEvent(self, e):
+        self.refresh_setup()
         self._poll()
         self._timer.start()
         super().showEvent(e)
