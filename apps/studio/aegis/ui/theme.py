@@ -201,7 +201,9 @@ def apply(app: QApplication) -> None:
     app.setStyle("Fusion")
     app.setPalette(_light_palette())
     f = QFont()
-    f.setFamilies(["Yu Gothic UI", "Meiryo UI", "Segoe UI"])
+    # 絵文字（💬 など）は最後の Segoe UI Emoji で描く。並べておかないと、OS の代わりの字が
+    # 見つからない環境（チュートリアルの絵を撮る offscreen など）で豆腐（□）になる
+    f.setFamilies(["Yu Gothic UI", "Meiryo UI", "Segoe UI", "Segoe UI Emoji"])
     f.setPointSizeF(10.5)
     app.setFont(f)
     app.setStyleSheet(QSS)
