@@ -110,8 +110,8 @@ class SetupPage(QWidget):
         col.addWidget(label("上から順に進めると、AEGIS に取り込める形で試合を録画できるようになります。"
                             "済んだ手順には ✓ が付きます。", "sub", wrap=True))
         head.addLayout(col, 1)
-        head.addWidget(button("終えた手順に ✓ を付ける", "ghost", self.refresh,
-                              tip="OBS や Spout2 を入れ終えたら押してください。済んだ手順に ✓ が付きます"))
+        head.addWidget(button("↻ 再チェック", "ghost", self.refresh,
+                              tip="OBS や Spout2 を入れ終えたら押してください。手順の状態を調べ直し、済んだ手順に ✓ を付けます"))
         self.b_back = button("←  ホームへ", "ghost", self._go_back)
         head.addWidget(self.b_back)
         self._back = "home"
