@@ -194,8 +194,6 @@ class HomePage(QWidget):
         col.addWidget(label("録画を取り込むと、ラリー・得点・選手の動きを自動でまとめます。", "sub"))
         head.addLayout(col)
         head.addStretch()
-        head.addWidget(label(f"v{__version__}", "sub"))
-        head.addWidget(button("更新を確認", "ghost", lambda: win.check_update(manual=True)))
         # 使い方の紹介と撮影の準備（OBS・Spout2・録画設定）はそれぞれの画面にまとめる（ADR 0199）
         self.tutorial_button = button("チュートリアル", "ghost", win.show_tutorial, tip="使い方を最初から紹介します")
         head.addWidget(self.tutorial_button)
@@ -204,9 +202,6 @@ class HomePage(QWidget):
         # OBS の録画と VRChat のカメラをまとめて操作する（ADR 0206）
         self.capture_button = button("撮影", "ghost", win.show_capture, tip="OBS の録画と VRChat のカメラをまとめて操作します")
         head.addWidget(self.capture_button)
-        # 不具合や要望は GitHub の Issue になる（ADR 0204）
-        self.inquiry_button = button("問い合わせ", "ghost", win.show_inquiry, tip="不具合の報告や要望を送ります")
-        head.addWidget(self.inquiry_button)
         self.import_button = button("＋  試合を取り込む", "primary", win.show_import)
         head.addWidget(self.import_button)
         root.addLayout(head)
@@ -240,6 +235,22 @@ class HomePage(QWidget):
         el.addWidget(s)
         root.addWidget(self.empty)
         root.addStretch()
+
+        # 右下: 問い合わせ・更新の確認・版（ADR 0209）。版はいちばん右下に置き、更新の確認はその隣
+        foot = QHBoxLayout()
+        foot.setContentsMargins(0, 10, 0, 0)
+        foot.setSpacing(6)
+        foot.addStretch()
+        # 不具合や要望は GitHub の Issue になる（ADR 0204）。ほかのボタンと見分けやすいよう、アイコン付きの丸いボタンにする
+        self.inquiry_button = button("💬  問い合わせ", "help", win.show_inquiry, tip="不具合の報告や要望を送ります")
+        foot.addWidget(self.inquiry_button)
+        foot.addSpacing(14)
+        self.update_button = button("↻ 更新を確認", "ghost", lambda: win.check_update(manual=True),
+                                    tip="新しい版が出ていないか確かめます")
+        foot.addWidget(self.update_button)
+        self.version_label = label(f"v{__version__}", "sub")
+        foot.addWidget(self.version_label)
+        root.addLayout(foot)
 
         # チュートリアルを終えたあと、もう一度見る場所を指して知らせる
         self.hint = Callout(self, tutorial.REOPEN_HINT)

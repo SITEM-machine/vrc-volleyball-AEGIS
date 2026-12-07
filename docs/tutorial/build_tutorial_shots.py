@@ -1,13 +1,15 @@
 """チュートリアルで流す絵を、本物の画面から撮る（aegis/assets/tutorial/ に書き出す）。
 
 使い方（リポジトリのどこからでも）:
-    python docs/tutorial/build_tutorial_shots.py <解析済みの AEGIS_HOME> <2 画面並列の録画 mp4>
+    python docs/tutorial/build_tutorial_shots.py <解析済みの AEGIS_HOME> <2 画面並列の録画 mp4> [--only=home,inquiry]
 
 - 1 つ目の引数は、試合を 1 つ以上取り込んで解析まで済ませたデータの場所（AEGIS_HOME と同じ形）。
   中身は書き換えないよう、作業用の写しを作って使う。
 - 2 つ目の引数は、取り込み画面と「録画の見え方」の絵に使う録画。
 画面は画面外（offscreen）で開くので、ウィンドウは出ない。OBS・VRChat の状態は撮影用に差し替える。
 押す場所の枠は、画面の部品の位置から targets.json に書き出す。画面を変えたら撮り直すこと。
+--only を付けると、その画面の絵だけを撮り直し、ほかの絵と枠はそのまま残す
+（選べるもの: home, setup, capture, import, inquiry, review。recording は review と一緒に撮る）。
 """
 from __future__ import annotations
 
@@ -26,12 +28,15 @@ OUT = STUDIO / "aegis" / "assets" / "tutorial"
 W, H = 1440, 900          # 撮るときの画面の大きさ（論理ピクセル）
 SCALE = "1.25"            # 寄ったときも文字が読めるよう、少し細かく撮る
 CLIP_FRAMES = 32          # 動画のように流す絵のコマ数（aegis.tutorial.CLIP_FPS で流す）
+SECTIONS = ("home", "setup", "capture", "import", "inquiry", "review")
 
 
 def main() -> None:
-    if len(sys.argv) != 3:
+    args = [a for a in sys.argv[1:] if not a.startswith("--only=")]
+    only = [o for a in sys.argv[1:] if a.startswith("--only=") for o in a[len("--only="):].split(",") if o]
+    if len(args) != 2 or any(o not in SECTIONS for o in only):
         sys.exit(__doc__)
-    src_home, video = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+    src_home, video = Path(args[0]).resolve(), Path(args[1]).resolve()
     work = Path(tempfile.mkdtemp(prefix="aegis-shots-"))
     shutil.copytree(src_home / "matches", work / "home" / "matches")
     os.environ["AEGIS_HOME"] = str(work / "home")
@@ -45,11 +50,14 @@ def main() -> None:
         rec.symlink_to(video)
     except OSError:
         shutil.copy2(video, rec)
-    if OUT.exists():
-        shutil.rmtree(OUT)
-    OUT.mkdir(parents=True)
+    if only:
+        OUT.mkdir(parents=True, exist_ok=True)
+    else:
+        if OUT.exists():
+            shutil.rmtree(OUT)
+        OUT.mkdir(parents=True)
     try:
-        Shooter(rec).run()
+        Shooter(rec).run(only or SECTIONS)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -102,20 +110,22 @@ class Shooter:
         print("shot", name)
 
     # ------------------------------------------------------------------ 撮る
-    def run(self) -> None:
+    def run(self, sections=SECTIONS) -> None:
         from aegis.ui.app import MainWindow
 
+        tj = OUT / "targets.json"
+        if set(sections) != set(SECTIONS) and tj.exists():
+            self.targets = json.loads(tj.read_text(encoding="utf-8"))
         self.win = MainWindow()
         self.win.resize(W, H)
         self.win.show()
         self.wait(500)
-        self.home()
-        self.setup()
-        self.capture()
-        self.import_pages()
-        self.inquiry()
-        self.review()
-        self.recording()
+        steps = {"home": [self.home], "setup": [self.setup], "capture": [self.capture],
+                 "import": [self.import_pages], "inquiry": [self.inquiry], "review": [self.review, self.recording]}
+        for name in SECTIONS:
+            if name in sections:
+                for step in steps[name]:
+                    step()
         (OUT / "targets.json").write_text(json.dumps(self.targets, ensure_ascii=False, indent=1), encoding="utf-8")
         self.win.queue.shutdown()
         self.win.close()
@@ -131,7 +141,8 @@ class Shooter:
         h = win.home
         card = next(iter(h.cards.values()))
         self.shot("home_matches.png", match_card=card, setup_button=h.setup_button, capture_button=h.capture_button,
-                  inquiry_button=h.inquiry_button, import_button=h.import_button, tutorial_button=h.tutorial_button)
+                  inquiry_button=h.inquiry_button, import_button=h.import_button, tutorial_button=h.tutorial_button,
+                  update_button=h.update_button)
         # 解析中の見え方
         m = card.m
         m.set_analysis("detecting", 0.42, "")
@@ -230,7 +241,7 @@ class Shooter:
                   review_board=r.board, review_detail=r.detail, review_done=r.done_btn)
         # 再生のようす: 映像と作戦ボードを含む範囲を、少しずつ進めながら撮る
         clip = OUT / "clip_review"
-        clip.mkdir()
+        clip.mkdir(exist_ok=True)
         tl = r.view.mapTo(win, r.view.rect().topLeft())
         area = QRect(tl.x(), tl.y(), r.view.width(), r.board.mapTo(win, r.board.rect().bottomLeft()).y() - tl.y())
         step = max(1, int(round(m.fps / 8)))
@@ -253,7 +264,7 @@ class Shooter:
 
         t0 = self.review_start / 30.0
         clip = OUT / "clip_recording"
-        clip.mkdir()
+        clip.mkdir(exist_ok=True)
         subprocess.run([ffmpeg_exe(), "-v", "error", "-ss", f"{t0:.3f}", "-i", str(self.rec), "-frames:v", str(CLIP_FRAMES),
                         "-vf", "fps=8,scale=1280:-2", "-q:v", "5", str(clip / "%03d.jpg")], check=True)
         subprocess.run([ffmpeg_exe(), "-v", "error", "-ss", f"{t0:.3f}", "-i", str(self.rec), "-frames:v", "1",
