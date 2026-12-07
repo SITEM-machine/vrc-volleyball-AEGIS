@@ -650,9 +650,7 @@ class ReviewPage(QWidget):
 
     def _initial_lines(self, it: dict) -> list[str]:
         out = []
-        b = it["block"]
-        rows = [("ブロック", court.mas_label(*b["ideal"]), b.get("who"), block.advice(b) if b.get("who") else "")]
-        rows += [(sp["name"], court.mas_label(*sp["ideal"]), sp.get("who"), dig.advice(sp)) for sp in it["spots"]]
+        rows = [(sp["name"], court.mas_label(*sp["ideal"]), sp.get("who"), dig.advice(sp)) for sp in it["spots"]]
         for name, where, who, adv in rows:
             if who is None:
                 out.append(f"初期 {name}　{where}")
@@ -814,11 +812,10 @@ class ReviewPage(QWidget):
                         it = initial.current(self._initials(r), f)
                         if it is not None:
                             self.board.initial = {
-                                "team": it["defend"], "spots": it["spots"], "block": it["block"],
+                                "team": it["defend"], "spots": it["spots"],
                                 "toss": (it["toss"]["x"], it["toss"]["y"]), "lines": self._initial_lines(it),
                             }
-                            self.view.overlay["initial"] = {"team": it["defend"], "spots": it["spots"],
-                                                            "zone": it["block"]["zone"]}
+                            self.view.overlay["initial"] = {"team": it["defend"], "spots": it["spots"]}
                     break
         self.board.caption = caption
         self.board.update()
@@ -1028,9 +1025,7 @@ class ReviewPage(QWidget):
             team = it["defend"]
             head = f"{PLAY_LABEL['toss']} {m.player_label(it['toss'].get('player'))}" \
                    f"（セット位置 {court.mas_label(it['toss']['x'], it['toss']['y'])}）"
-            b = it["block"]
-            rows = [f"・ブロック　{self.m.player_label(b['who']) + '：' + block.advice(b) if b.get('who') else '写っていません'}"]
-            rows += [f"・{sp['name']}　{self.m.player_label(sp['who']) + '：' if sp.get('who') else ''}{dig.advice(sp)}"
+            rows = [f"・{sp['name']}　{self.m.player_label(sp['who']) + '：' if sp.get('who') else ''}{dig.advice(sp)}"
                      for sp in it["spots"]]
             chip = QPushButton("\n".join([head] + rows))
             chip.setCursor(Qt.CursorShape.PointingHandCursor)
