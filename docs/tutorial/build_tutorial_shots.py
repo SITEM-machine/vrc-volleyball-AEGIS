@@ -243,7 +243,7 @@ class Shooter:
         win.show_import()
         p = win.import_page
         p.latest_label.setText(f"{self.rec.name}　・　12/07 21:04 に録画　・　0.4 GB　（C:\\Users\\あなた\\Videos\\AEGIS）")
-        latest_btn = next(b for b in p.latest_card.findChildren(QPushButton) if b.text() == "これを取り込む")
+        latest_btn = next(b for b in p.latest_card.findChildren(QPushButton) if b.text() == "この録画を選ぶ")
         self.shot("import_pick.png", import_latest=latest_btn)
         p._load(str(self.rec))
         p.reader.seek(1800)

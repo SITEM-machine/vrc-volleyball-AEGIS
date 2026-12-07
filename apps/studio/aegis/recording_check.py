@@ -114,7 +114,7 @@ def check_frames(frames: list[np.ndarray]) -> list[Finding]:
         if abs(dx) > MAX_SHIFT_PX or abs(dy) > MAX_SHIFT_PX or not (SCALE_RANGE[0] <= sc <= SCALE_RANGE[1]):
             out.append(Finding(
                 NG, f"コートの位置がずれています（横 {dx:+.0f}・縦 {dy:+.0f} px、大きさ {sc * 100:.0f}%）",
-                "OBS の映像ソースの位置や大きさが変わっています。「撮影の準備」で録画設定を入れ直し、"
+                "OBS の映像ソースの位置や大きさが変わっています。「撮影の準備」で「設定をやり直す」を押し、"
                 "VRChat の見下ろしカメラも既定の位置に戻してください。"))
         else:
             out.append(Finding(OK, "左（見下ろし）: コートが正しい位置に映っています"))
@@ -142,19 +142,19 @@ def check_format(width: int, height: int, fps: float, path: Path | None = None) 
     out = []
     if path is not None and path.suffix.lower() != ".mp4":
         out.append(Finding(NG, f"mp4 ではありません（{path.suffix}）",
-                           "「撮影の準備」で録画設定を入れ直すと、mp4 で録画されます。"))
+                           "「撮影の準備」で「設定をやり直す」を押すと、mp4 で録画されます。"))
     if (width, height) in SIZES:
         out.append(Finding(OK, f"解像度: {width}×{height}"))
     else:
         out.append(Finding(NG, f"解像度が {width}×{height} です（3840×1080 が必要）",
                            "OBS を AEGIS 用プロファイルで開いているかを確かめてください。"
-                           "「撮影の準備」で録画設定を入れ直すと直ります。"))
+                           "「撮影の準備」で「設定をやり直す」を押すと直ります。"))
     near = min(FPS, key=lambda f: abs(f - fps))
     if abs(near - fps) < 0.5:
         out.append(Finding(OK, f"fps: {near}"))
     else:
         out.append(Finding(NG, f"fps が {fps:.1f} です（30 か 60 が必要）",
-                           "「撮影の準備」で録画設定を入れ直すと 60fps になります。"))
+                           "「撮影の準備」で「設定をやり直す」を押すと 60fps になります。"))
     return out
 
 
