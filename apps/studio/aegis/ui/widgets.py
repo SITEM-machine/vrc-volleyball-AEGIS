@@ -100,6 +100,20 @@ class VideoView(QWidget):
                 p.drawEllipse(QPointF(t.left() + x * sx, t.top() + y * sy), rx, ry)
             p.setPen(QColor(255, 255, 255))
             p.drawText(QPointF(t.left() + x * sx + rx + 4, t.top() + y * sy + ry), "理想ブロック")
+        digs = self.overlay.get("digs")
+        if digs is not None:
+            # 理想レシーブ位置（担当ごとに 1.5 マスの輪）
+            c = TEAM_COLOR.get(digs.get("team") or "", QColor(255, 255, 255))
+            rx, ry = 1.5 * court.MAS_X * sx, 1.5 * court.MAS_Y * sy
+            for spot in digs["spots"]:
+                x, y = spot["ideal"]
+                pt = QPointF(t.left() + x * sx, t.top() + y * sy)
+                for pen in (QPen(QColor(255, 255, 255), 3), QPen(c, 2, Qt.PenStyle.DashLine)):
+                    p.setPen(pen)
+                    p.drawEllipse(pt, rx, ry)
+                name = spot.get("short", spot["name"])
+                p.setPen(QColor(255, 255, 255))
+                p.drawText(QPointF(pt.x() - p.fontMetrics().horizontalAdvance(name) / 2, pt.y() - ry - 3), name)
         ball = self.overlay.get("ball")
         if ball is not None:
             p.setPen(QPen(BALL_COLOR, 2))
@@ -122,6 +136,11 @@ class TacticsBoard(QWidget):
         # スパイクの理想ブロック位置。{"ideal": (x, y), "net": (x, y), "actual": (x, y)|None,
         #   "team": 守るチーム, "reached": bool, "text": str}
         self.block: dict | None = None
+        # スパイクの理想レシーブ位置（ディグ担当ごと）。{"team": 守るチーム, "side": 攻める側 -1/+1,
+        #   "area": ((x, y), (x, y)), "spiker": (x, y), "lines": [str],
+        #   "spots": [{"name", "ideal": (x, y), "actual": (x, y)|None, "reached", "lateral"}]}
+        self.digs: dict | None = None
+        self._block_label_h = 0.0
         self.caption = ""
         self.setMinimumSize(320, 180)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -169,6 +188,9 @@ class TacticsBoard(QWidget):
         if self.segment is not None:
             self._paint_segment(p, s)
 
+        if self.digs is not None:
+            self._paint_digs(p, s)
+
         if self.block is not None:
             self._paint_block(p, s)
 
@@ -213,6 +235,8 @@ class TacticsBoard(QWidget):
             self._paint_segment_label(p)
         if self.block is not None:
             self._paint_block_label(p)
+        if self.digs is not None:
+            self._paint_digs_label(p)
 
         if self.caption:
             cf = QFont(self.font())
@@ -311,12 +335,101 @@ class TacticsBoard(QWidget):
         fm = p.fontMetrics()
         tw = fm.horizontalAdvance(text) + 20
         rect = QRectF(self.width() - tw - 10, self.height() - fm.height() - 18, tw, fm.height() + 8)
+        self._block_label_h = rect.height()
         color = TEAM_COLOR.get(b.get("team") or "", QColor(60, 60, 60))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QBrush(QColor(255, 255, 255, 225)))
         p.drawRoundedRect(rect, 8, 8)
         p.setPen(color)
         p.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+
+    def _paint_digs(self, p: QPainter, s: float) -> None:
+        """理想レシーブ位置: 守る範囲（1/4）を薄く塗り、担当ごとに点線の輪・壁・動ける向きの矢印を出す。"""
+        d = self.digs
+        color = TEAM_COLOR.get(d.get("team") or "", QColor(60, 60, 60))
+        a, b = self._pt(*d["area"][0]), self._pt(*d["area"][1])
+        rect = QRectF(a, b).normalized()
+        fill = QColor(255, 240, 120, 60)
+        p.setPen(QPen(QColor(255, 250, 200, 200), max(1.0, s * 0.12), Qt.PenStyle.DashLine))
+        p.setBrush(QBrush(fill))
+        p.drawRect(rect)
+        f = QFont(self.font())
+        f.setPointSizeF(max(6.5, s * 0.45))
+        f.setBold(True)
+        p.setFont(f)
+        r = max(6.0, s * 1.5)
+        back = -float(d.get("side", 1))  # 守る側で、ネットから離れる向き（画面の左右）
+        sp = self._pt(*d["spiker"]) if d.get("spiker") else None
+        for spot in d["spots"]:
+            c = self._pt(*spot["ideal"])
+            if spot.get("actual") is not None and not spot.get("reached"):
+                p.setPen(QPen(color, max(1.5, s * 0.18), Qt.PenStyle.DashLine))
+                p.drawLine(self._pt(*spot["actual"]), c)
+            soft = QColor(color)
+            soft.setAlpha(45)
+            p.setBrush(QBrush(soft))
+            for pen in (QPen(QColor(255, 255, 255), max(2.5, s * 0.28)),
+                        QPen(color, max(1.5, s * 0.18), Qt.PenStyle.DashLine)):
+                p.setPen(pen)
+                p.drawEllipse(c, r, r)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+            # 動ける向き（横と後ろ。前へは動かない）
+            dirs = [(back, 0.0)] + ([(0.0, 1.0), (0.0, -1.0)] if spot.get("lateral") else [])
+            L = s * 2.4
+            for dx, dy in dirs:
+                end = QPointF(c.x() + dx * L, c.y() + dy * L)
+                self._arrow(p, c, end, color, max(1.5, s * 0.16))
+            # 壁: スパイカーから見て横向きの短い板
+            if sp is not None:
+                vx, vy = c.x() - sp.x(), c.y() - sp.y()
+                n = math.hypot(vx, vy)
+                if n > 1e-6:
+                    hx, hy = -vy / n * s * 0.9, vx / n * s * 0.9
+                    for pen in (QPen(QColor(255, 255, 255), max(4.0, s * 0.42)),
+                                QPen(color.lighter(130), max(2.5, s * 0.28))):
+                        pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+                        p.setPen(pen)
+                        p.drawLine(QPointF(c.x() - hx, c.y() - hy), QPointF(c.x() + hx, c.y() + hy))
+            name = spot.get("short", spot["name"])
+            p.setPen(QColor(20, 20, 20))
+            p.drawText(QPointF(c.x() - p.fontMetrics().horizontalAdvance(name) / 2, c.y() - r - 3), name)
+
+    def _arrow(self, p: QPainter, a: QPointF, b: QPointF, color: QColor, w: float) -> None:
+        p.setPen(QPen(color, w))
+        p.drawLine(a, b)
+        ang = math.atan2(b.y() - a.y(), b.x() - a.x())
+        L = w * 3.5
+        head = [b] + [QPointF(b.x() - L * math.cos(ang + t), b.y() - L * math.sin(ang + t)) for t in (0.5, -0.5)]
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(color))
+        p.drawPolygon(head)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+
+    def _paint_digs_label(self, p: QPainter) -> None:
+        """左下に、担当ごとの「逆サイド前衛　右 1-6　｜　あかね：下へ 2 マス」を並べる。"""
+        lines = [t for t in self.digs.get("lines", []) if t]
+        if not lines:
+            return
+        f = QFont(self.font())
+        f.setPointSizeF(10.0)
+        f.setBold(True)
+        p.setFont(f)
+        fm = p.fontMetrics()
+        lh = fm.height() + 2
+        tw = max(fm.horizontalAdvance(t) for t in lines) + 20
+        h = lh * len(lines) + 8
+        bottom = self.height() - 10
+        if self.block is not None and self.block.get("text"):
+            bottom -= self._block_label_h + 6  # 理想ブロックの札の上に積む
+        rect = QRectF(10, bottom - h, tw, h)
+        color = TEAM_COLOR.get(self.digs.get("team") or "", QColor(60, 60, 60))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(QColor(255, 255, 255, 225)))
+        p.drawRoundedRect(rect, 8, 8)
+        p.setPen(color)
+        for i, t in enumerate(lines):
+            p.drawText(QRectF(rect.left() + 10, rect.top() + 4 + i * lh, tw - 20, lh),
+                       Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, t)
 
 
 def nan_to_none(a: np.ndarray) -> tuple[float, float] | None:

@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QVBoxLayout, QWidget,
 )
 
-from .. import block, court, settings
+from .. import block, court, dig, settings
 from ..analyze import ball_path, play_segment, score_after
 from ..project import OUTCOME_LABEL, PLAY_KINDS, PLAY_LABEL, PLAYER_IDS, Match
 from . import theme
@@ -24,6 +24,7 @@ from .widgets import TacticsBoard, VideoView, fmt_time, nan_to_none
 TRAIL_SEC = 0.5
 PATH_FLAG = "review_ball_path"  # プレーごとのボール軌道を出すか（設定に残す）
 BLOCK_FLAG = "review_ideal_block"  # スパイクの理想ブロック位置を出すか（設定に残す。初期は出す）
+DIG_FLAG = "review_ideal_dig"  # スパイクの理想レシーブ位置を出すか（設定に残す。初期は出す）
 SPEEDS = [1.0, 0.5, 0.25]
 OUTCOME_CHOICES = [("スパイク", "attack"), ("ブロック", "block"), ("サーブ", "serve"), ("ミス", "miss"), ("わからない", "unknown")]
 
@@ -211,6 +212,7 @@ class ReviewPage(QWidget):
         self.players: np.ndarray | None = None
         self.ball: np.ndarray | None = None
         self._block_cache: dict = {}  # ラリーの id → (プレーの中身, 理想ブロック位置)
+        self._dig_cache: dict = {}  # ラリーの id → (プレーの中身, 理想レシーブ位置)
         self.data: dict | None = None
         self.cur = 0
         self.sel: int | None = None
@@ -297,6 +299,12 @@ class ReviewPage(QWidget):
                                 "スパイクのあいだ、作戦ボードと映像に「ここにいればブロックできた」位置を出す（B）")
         self._style_block_btn()
         ctl.addWidget(self.block_btn)
+        self.show_dig = settings.flag(DIG_FLAG, True)
+        self.dig_btn = button("", "nav", self._toggle_dig,
+                              "スパイクの前後、作戦ボードと映像に、ディグ担当（逆サイド前衛・対角後衛・ストレート）"
+                              "それぞれの理想位置を出す（D）")
+        self._style_dig_btn()
+        ctl.addWidget(self.dig_btn)
         self.time_label = label("", "sub")
         self.time_label.setMinimumWidth(110)
         ctl.addWidget(self.time_label)
@@ -364,6 +372,11 @@ class ReviewPage(QWidget):
         self.blocks_box = QWidget()
         self.blocks_flow = FlowLayout(self.blocks_box, spacing=6)
         dl.addWidget(self.blocks_box)
+        self.dig_title = label("理想レシーブ位置（スパイクごと・押すとスパイクの場面へ）", "sub", wrap=True)
+        dl.addWidget(self.dig_title)
+        self.digs_box = QWidget()
+        self.digs_flow = FlowLayout(self.digs_box, spacing=6)
+        dl.addWidget(self.digs_box)
         dl.addStretch()
         self.done_btn = button("✓  確認OK、次のラリーへ", "primary", self._toggle_done)
         self.detail.layout().addWidget(self.done_btn)
@@ -382,6 +395,7 @@ class ReviewPage(QWidget):
         QShortcut(QKeySequence(Qt.Key.Key_R), self, self._replay)
         QShortcut(QKeySequence(Qt.Key.Key_T), self, self._toggle_path)
         QShortcut(QKeySequence(Qt.Key.Key_B), self, self._toggle_block)
+        QShortcut(QKeySequence(Qt.Key.Key_D), self, self._toggle_dig)
 
     # ================================================================ 読み込み
     def load(self, m: Match) -> None:
@@ -409,6 +423,7 @@ class ReviewPage(QWidget):
         self.players = tr["players"] if tr else None
         self.ball = tr["ball"] if tr else None
         self._block_cache = {}
+        self._dig_cache = {}
         self.data = m.load_rallies()
         a = m.analysis
         self.status.setText({
@@ -513,10 +528,47 @@ class ReviewPage(QWidget):
         self.block_btn.setProperty("kind", "primary" if self.show_block else "nav")
         restyle(self.block_btn)
 
+    def _toggle_dig(self):
+        self.show_dig = not self.show_dig
+        settings.set_flag(DIG_FLAG, self.show_dig)
+        self._style_dig_btn()
+        if self.m:
+            self._render()
+
+    def _style_dig_btn(self):
+        self.dig_btn.setText("理想レシーブ  ON" if self.show_dig else "理想レシーブ  OFF")
+        self.dig_btn.setProperty("kind", "primary" if self.show_dig else "nav")
+        restyle(self.dig_btn)
+
+    @staticmethod
+    def _plays_key(r: dict) -> tuple:
+        return (r.get("start"), r.get("end"),
+                tuple((p["frame"], p["kind"], p.get("player"), p.get("team"), p.get("x"), p.get("y"))
+                      for p in r.get("plays", [])))
+
+    def _digs(self, r: dict) -> list[dict]:
+        """そのラリーのスパイクごとの理想レシーブ位置。プレーが変わるまで覚えておく。"""
+        key = self._plays_key(r)
+        hit = self._dig_cache.get(r.get("id"))
+        if hit is not None and hit[0] == key:
+            return hit[1]
+        items = dig.ideal_digs(r, self.players, PLAYER_IDS, self.m.fps if self.m else 30.0)
+        self._dig_cache[r.get("id")] = (key, items)
+        return items
+
+    def _dig_lines(self, it: dict) -> list[str]:
+        out = []
+        for sp in it["spots"]:
+            where = court.mas_label(*sp["ideal"])
+            if sp.get("who") is None:
+                out.append(f"{sp['name']}　{where}")
+            else:
+                out.append(f"{sp['name']}　{where}　｜　{self.m.player_label(sp['who'])}：{dig.advice(sp)}")
+        return out
+
     def _blocks(self, r: dict) -> list[dict]:
         """そのラリーのスパイクごとの理想ブロック位置。プレーが変わるまで覚えておく。"""
-        key = (r.get("start"), r.get("end"),
-               tuple((p["frame"], p["kind"], p.get("player"), p.get("x"), p.get("y")) for p in r.get("plays", [])))
+        key = self._plays_key(r)
         hit = self._block_cache.get(r.get("id"))
         if hit is not None and hit[0] == key:
             return hit[1]
@@ -560,7 +612,7 @@ class ReviewPage(QWidget):
         a.setChecked(self.view.show_overlay)
         a.toggled.connect(lambda on: (setattr(self.view, "show_overlay", on), self.view.update()))
         menu.addSeparator()
-        menu.addAction("キー操作: スペース=再生、R=ラリーをはじめから、T=ボール軌道の表示、B=理想ブロックの表示、←→=1コマ、Shift+←→=1秒、↑↓=前後のラリー、Enter=確認OK").setEnabled(False)
+        menu.addAction("キー操作: スペース=再生、R=ラリーをはじめから、T=ボール軌道の表示、B=理想ブロックの表示、D=理想レシーブの表示、←→=1コマ、Shift+←→=1秒、↑↓=前後のラリー、Enter=確認OK").setEnabled(False)
         menu.exec(self.cursor().pos())
 
     def _render(self) -> None:
@@ -588,6 +640,7 @@ class ReviewPage(QWidget):
         self.board.play_mark = None
         self.board.segment = None
         self.board.block = None
+        self.board.digs = None
         caption = ""
         if self.data:
             rallies = self.data["rallies"]
@@ -609,6 +662,14 @@ class ReviewPage(QWidget):
                                 "team": it["defend"], "reached": it["reached"], "text": self._block_text(it),
                             }
                             self.view.overlay["block"] = {"ideal": it["ideal"], "team": it["defend"]}
+                    if self.show_dig:
+                        it = dig.current(self._digs(r), f)
+                        if it is not None:
+                            self.board.digs = {
+                                "team": it["defend"], "side": it["side"], "area": it["area"], "spiker": it["spiker"],
+                                "spots": it["spots"], "lines": self._dig_lines(it),
+                            }
+                            self.view.overlay["digs"] = {"team": it["defend"], "spots": it["spots"]}
                     break
         self.board.caption = caption
         self.board.update()
@@ -715,6 +776,8 @@ class ReviewPage(QWidget):
         self.plays_flow.clear()
         self.blocks_flow.clear()
         self.block_title.setVisible(False)
+        self.digs_flow.clear()
+        self.dig_title.setVisible(False)
         if r is None:
             self.d_title.setText("ラリーを選んでください")
             self.d_score.setText("")
@@ -780,6 +843,28 @@ class ReviewPage(QWidget):
             chip.clicked.connect(lambda _=False, f=it["cross_frame"]: self._seek(f))
             self.blocks_flow.addWidget(chip)
         self.blocks_box.updateGeometry()
+        items = self._digs(r)
+        self.dig_title.setVisible(bool(items))
+        for it in items:
+            team = it["defend"]
+            head = f"{PLAY_LABEL['attack']} {m.player_label(it['attack'].get('player'))}" \
+                   f"（{'上' if it['sideline'] == 0 else '下'}のサイドから）"
+            rows = [f"・{sp['name']}　{self.m.player_label(sp['who']) + '：' if sp.get('who') else ''}{dig.advice(sp)}"
+                    for sp in it["spots"]]
+            chip = QPushButton("\n".join([head] + rows))
+            chip.setCursor(Qt.CursorShape.PointingHandCursor)
+            chip.setStyleSheet(
+                f"QPushButton {{ background: {theme.TEAM_SOFT.get(team, theme.BG)}; color: {theme.TEXT};"
+                f" border: 1px dashed {theme.TEAM.get(team, theme.LINE)}; border-radius: 12px; padding: 6px 12px;"
+                f" font-size: 13px; text-align: left; }}"
+                f"QPushButton:hover {{ border-width: 2px; }}"
+            )
+            blocker = self.m.player_label(it["blocker"]) if it.get("blocker") else "—"
+            chip.setToolTip(f"{fmt_time(it['frame'], m.fps)}　スパイクの瞬間の位置で比べています（ブロック担当: {blocker}）。"
+                            "ディグは横か後ろへだけ動くので、理想位置より後ろにいたら「下がりすぎ」です")
+            chip.clicked.connect(lambda _=False, f=it["frame"]: self._seek(f))
+            self.digs_flow.addWidget(chip)
+        self.digs_box.updateGeometry()
         if r.get("provisional"):
             self.done_btn.setText("✓  確認OK、次のラリーへ（Enter）")
             self.done_btn.setProperty("kind", "primary")
@@ -933,6 +1018,7 @@ class ReviewPage(QWidget):
         self.players[s:e, ib] = tmp
         np.savez_compressed(self.m.tracks_path, players=self.players, ball=self.ball)
         self._block_cache.clear()  # 一番近かった人が変わる
+        self._dig_cache.clear()
         swap = {a: b, b: a}
         for p in r["plays"]:
             if p.get("player") in swap:
