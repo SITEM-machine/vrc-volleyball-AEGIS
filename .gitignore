@@ -1,11 +1,13 @@
 *.log
 .DS_Store
+# 手元だけで使う検出の参照画像と、試し用の録画
 .tmp-ref-frame/
 tests/sample_videos/
 
 # AEGIS
 __pycache__/
 .pytest_cache/
+apps/studio/.venv-dev/
 
 # 配布版のビルド
 apps/studio/.venv-build/

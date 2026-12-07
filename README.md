@@ -18,9 +18,14 @@ VRC Volleyball の試合録画から、ラリー・スコア・選手とボー�
 
 ## ソースから動かす
 
-必要なもの: Python 3.10 以上、ffmpeg / ffprobe（PATH）。
+必要なもの: Python 3.10〜3.13、ffmpeg / ffprobe（PATH）。
 
-リポジトリ直下の `run_studio.bat` をダブルクリックするか、次を実行する。
+動作確認には、リポジトリ直下の `test_launch.bat` をダブルクリックする。
+メニューから「起動」「テストしてから起動」「テストだけ」「依存の入れ直し」「配布版のビルド」を選べる。
+依存は `apps/studio/.venv-dev` に CI と同じ固定版で入れ、試合や設定はテスト用の `%LOCALAPPDATA%\AEGIS-dev` に置く（ふだんのデータには触れない）。
+ffmpeg が PATH に無ければ、ビルド用に取った写しやインストール版の同梱物を使う。
+
+手で動かすときは次のとおり。
 
 ```powershell
 cd apps/studio
