@@ -1,9 +1,10 @@
-"""スパイクごとの「ここにいればブロックできた」位置（理想ブロック位置）の推定。
+"""スパイクごとの「ここにいればブロックできた」位置（理想ブロック位置）。クロスブロックを基準にする。
 
-見下ろしは正射影なので、スパイクから次の接触までのボールは画面上ほぼ直線で動く。
-その線がネット（縦軸 u = 0）を通る点を「ネット通過点」とし、守る側の半面のネット際で、
-横軸をその点に合わせた所を理想ブロック位置とする。
-ボールの高さは使わない（見下ろしからは読めないため）。ブロックの手が届く高さかどうかは見ない。
+6月バレー部の防衛方針 Ver 0.8 に従う。ブロックはスパイカー側のサイドラインから内側へ 1 マス〜3.5 マス
+（サイドライン沿いの 1 マスはストレートとして空け、横 2.5 マスで締める）の、ネット際（中ジャンプは張り付き、
+小ジャンプは 1 マス離れる）で跳ぶ。スパイカー側は、スパイクの接触点の横軸がどちらのサイドラインに近いかで決める。
+実際のボールの行き先には合わせない（方針の位置をそのまま出す）。ボールの線がネットを通った点は、
+ブロック範囲の中を通ったかを見るためだけに使う。
 
 座標はすべて court の内部座標 (u, v)（マス単位）。u はネットから右が正、v は上端 0〜下端 18。
 """
@@ -16,11 +17,14 @@ import numpy as np
 from . import court
 from .timebase import BASE_FPS, frames
 
-IDEAL_U = 0.5  # 理想ブロック位置の、ネットからの距離（マス）。ネット際の 1 マス目の真ん中
-REACH_MAS = 1.5  # 足元円の中心がこの距離（マス）以内なら、手が届いた（間に合った）とみなす
+BLOCK_NEAR = 1.0  # ブロック範囲の、スパイカー側サイドラインからの内側の端（マス）。ストレートを 1 マス空ける
+BLOCK_FAR = 3.5  # 同じく外側の端。横移動ジャンプで動ける 2.5 マス
+BLOCK_DEPTH = 2.0  # ブロック範囲の、ネットからの奥行き（マス）。張り付き（中ジャンプ）〜1 マス離れる（小ジャンプ）
+BLOCK_U = BLOCK_DEPTH / 2  # 理想ブロック位置（範囲の真ん中）のネットからの距離
+BLOCK_V = (BLOCK_NEAR + BLOCK_FAR) / 2  # 同じく、スパイカー側サイドラインからの距離
+REACH_MAS = 0.5  # 足元円の中心が範囲からこの距離以内なら、位置どおりとする
 EXTEND_MAX = 4.0  # ボールがネットを越えて見えないとき、ネットまで延ばしてよい距離（マス）
-NET_SLACK = 1.5  # ネット際の 2 マス目までにいれば、ネットへ寄れとは言わない
-LOOK_AROUND = 5  # 守る側の足元円が通過のコマに写っていないとき、前後にさがすコマ数（30fps）
+LOOK_AROUND = 5  # 守る側の足元円がスパイクのコマに写っていないとき、前後にさがすコマ数（30fps）
 
 
 def _team(pid: str | None) -> str | None:
@@ -75,86 +79,125 @@ def _foot(players: np.ndarray, f: int, slot: int) -> tuple[float, float] | None:
     return court.to_court(float(xy[0]), float(xy[1]))
 
 
+def attack_side(players: np.ndarray | None, player_ids: list[str], team: str | None, f: int,
+                su: float, fps: float = BASE_FPS) -> int | None:
+    """攻めるチームがいる半面（-1 左 / +1 右）。スパイクのコマ（写っていなければ近いコマ）の、
+    そのチームの足元円の縦軸の中央値で決める。スパイクの接触点はネット真上で符号が揺れるので、
+    足元円が無いときだけ使う。決められなければ None。"""
+    if players is not None and team:
+        look = frames(LOOK_AROUND, fps)
+        us = []
+        for k, pid in enumerate(player_ids):
+            if _team(pid) != team:
+                continue
+            for d in sorted(range(-look, look + 1), key=abs):
+                uv = _foot(players, f + d, k)
+                if uv is not None:
+                    us.append(uv[0])
+                    break
+        if us:
+            m = float(np.median(us))
+            if m != 0:
+                return -1 if m < 0 else 1
+    if su == 0:
+        return None
+    return -1 if su < 0 else 1
+
+
+def zone(side: int, sideline: float) -> tuple[tuple[float, float], tuple[float, float]]:
+    """攻める側が side、スパイカー側サイドラインが sideline のときのブロック範囲。(u の範囲, v の範囲)。"""
+    inward = 1.0 if sideline == 0.0 else -1.0
+    us = sorted((0.0, -side * BLOCK_DEPTH))
+    vs = sorted((sideline + inward * BLOCK_NEAR, sideline + inward * BLOCK_FAR))
+    return (us[0], us[1]), (vs[0], vs[1])
+
+
+def _clamp(x: float, lo: float, hi: float) -> float:
+    return min(max(x, lo), hi)
+
+
 def ideal_blocks(rally: dict, players: np.ndarray | None, ball: np.ndarray | None,
                  player_ids: list[str], fps: float = BASE_FPS) -> list[dict]:
-    """ラリーの中のスパイクごとに、理想ブロック位置と、そのとき一番近かった守る側の人。
+    """ラリーの中のスパイクごとに、クロスブロックの理想ブロック位置と、ブロック担当の人のずれ。
 
     返す各要素:
-      attack: スパイクのプレー, frame: スパイクのフレーム, until: 次のプレー（なければ得点）のフレーム,
-      cross_frame: ネット通過のフレーム, seen: ネット通過を見えたボールで決めたか,
-      defend: 守るチーム, ideal: 理想ブロック位置 (x, y)（見下ろし FHD ピクセル）, net: ネット通過点 (x, y),
-      nearest: 一番近かった守る側の人の ID（いなければ None）, actual: その人の位置 (x, y),
-      dist: 理想ブロック位置までのマス, du: ネットへ近づくべきマス（正 = ネットへ）,
-      dv: 横軸で動くべきマス（正 = 下へ）, reached: 間に合っていたか
-    スパイクの向きが分からない・ネットへ向かわないものは入れない。
+      attack: スパイクのプレー, frame: スパイクのフレーム, since: 表示を始めるフレーム（スパイクの前のプレー）,
+      until: 次のプレー（なければ得点）のフレーム, defend: 守るチーム, side: 攻める側 (-1/+1),
+      sideline: スパイカー側サイドライン (0/18), zone: ブロック範囲の対角 2 点（ピクセル）,
+      ideal: 範囲の真ん中（ピクセル）, net: ボールの線がネットを通った点（ピクセル。分からなければ None）,
+      net_in: その点がブロック範囲の横幅に入っていたか（分からなければ None）, seen: 見えた線で決めたか,
+      cross_frame: ネットを通ったフレーム（分からなければ None）,
+      nearest: ブロック担当にした人の ID（いなければ None）, actual: その人の位置（ピクセル）,
+      dist: 範囲までのマス, du: ネットへ近づくべきマス（正 = ネットへ、負 = 自分のコートへ戻る）,
+      dv: 横軸で動くべきマス（正 = 下へ）, reached: 範囲に入っていたか
+    スパイクの接触点が分からないもの、ネット上（縦軸 0）のものは入れない。
+    ブロック担当は、理想レシーブ位置（dig）と同じ割り当てで決める。
     """
+    from . import dig  # dig が block を読むので、ここで読む
+
     start, end = rally.get("start"), rally.get("end")
-    if ball is None or start is None or end is None:
+    if start is None or end is None:
         return []
     plays = sorted((p for p in rally.get("plays", []) if start <= p["frame"] <= end), key=lambda p: p["frame"])
     out = []
     for i, a in enumerate(plays):
-        if a.get("kind") != "attack":
+        if a.get("kind") != "attack" or a.get("x") is None or a.get("y") is None:
             continue
-        nxt = plays[i + 1] if i + 1 < len(plays) else None
-        f0, f1 = int(a["frame"]), int(nxt["frame"]) if nxt else int(end)
-        pts = _points(ball, a, f0, f1)
-        if not pts:
-            continue
-        side = -1 if pts[0][1] < 0 else 1
-        if pts[0][1] == 0:
-            continue
-        cr = net_crossing(pts, side)
-        if cr is None:
-            continue
-        cf, v, seen = cr
-        v = min(max(v, 0.0), 18.0)
+        su, sv = court.to_court(a["x"], a["y"])
         attack_team = a.get("team") or _team(a.get("player"))
         defend = {"blue": "red", "red": "blue"}.get(attack_team or "")
-        iu = -side * IDEAL_U
+        side = attack_side(players, player_ids, attack_team, int(a["frame"]), su, fps)
+        if defend is None or side is None:
+            continue
+        sideline = dig.spiker_sideline(sv)
+        (u0, u1), (v0, v1) = zone(side, sideline)
+        iu, iv = -side * BLOCK_U, (v0 + v1) / 2
+        prev = plays[i - 1] if i > 0 else None
+        nxt = plays[i + 1] if i + 1 < len(plays) else None
+        f0, f1 = int(a["frame"]), int(nxt["frame"]) if nxt else int(end)
         item = {
-            "attack": a, "frame": f0, "until": f1, "cross_frame": int(round(cf)), "seen": seen,
-            "defend": defend, "ideal": court.to_pixel(iu, v), "net": court.to_pixel(0.0, v),
+            "attack": a, "frame": f0, "since": int(prev["frame"]) if prev else f0, "until": f1,
+            "defend": defend, "side": side, "sideline": sideline,
+            "zone": (court.to_pixel(u0, v0), court.to_pixel(u1, v1)), "ideal": court.to_pixel(iu, iv),
+            "net": None, "net_in": None, "seen": False, "cross_frame": None,
             "nearest": None, "actual": None, "dist": None, "du": None, "dv": None, "reached": False,
         }
-        if players is not None and defend:
-            item.update(_nearest(players, player_ids, defend, item["cross_frame"], iu, v, fps))
+        if ball is not None:
+            cr = net_crossing(_points(ball, a, f0, f1), side)
+            if cr is not None:
+                cf, cv, seen = cr
+                cv = _clamp(cv, 0.0, 18.0)
+                item.update({"net": court.to_pixel(0.0, cv), "net_in": v0 <= cv <= v1, "seen": seen,
+                             "cross_frame": int(round(cf))})
+        if players is not None:
+            feet = dig._feet(players, player_ids, defend, f0, fps)
+            pid = dig.assign(feet, dig.targets(side, sideline)).get("block")
+            if pid is not None:
+                u, v = feet[pid]
+                du_out = u - _clamp(u, u0, u1)
+                dv_out = v - _clamp(v, v0, v1)
+                dist = math.hypot(du_out, dv_out)
+                depth = u * (-side)  # 守る側の半面での、ネットからの距離（相手の半面にいたら負）
+                item.update({
+                    "nearest": pid, "actual": court.to_pixel(u, v), "dist": dist,
+                    "du": depth - BLOCK_DEPTH if depth > BLOCK_DEPTH else (depth if depth < 0 else 0.0),
+                    "dv": -dv_out, "reached": dist <= REACH_MAS,
+                })
         out.append(item)
     return out
-
-
-def _nearest(players: np.ndarray, player_ids: list[str], defend: str, f: int,
-             iu: float, iv: float, fps: float) -> dict:
-    """ネット通過のコマ（写っていなければ近いコマ）で、理想ブロック位置に一番近い守る側の人。"""
-    slots = [k for k, pid in enumerate(player_ids) if _team(pid) == defend]
-    look = frames(LOOK_AROUND, fps)
-    for d in sorted(range(-look, look + 1), key=abs):
-        feet = [(k, _foot(players, f + d, k)) for k in slots]
-        feet = [(k, uv) for k, uv in feet if uv is not None]
-        if not feet:
-            continue
-        k, (u, v) = min(feet, key=lambda t: math.hypot(t[1][0] - iu, t[1][1] - iv))
-        dist = math.hypot(u - iu, v - iv)
-        return {
-            "nearest": player_ids[k], "actual": court.to_pixel(u, v), "dist": dist,
-            # ネットへ近づく向きを正にする（守る側の半面で、ネットからの距離が縮む向き）
-            "du": abs(u) - abs(iu) if u * iu > 0 else -(abs(u) + abs(iu)),
-            "dv": iv - v, "reached": dist <= REACH_MAS,
-        }
-    return {}
 
 
 def advice(item: dict) -> str:
     """「下へ 3 マス・ネットへ 2 マス」のような、理想ブロック位置までの動き。"""
     if item.get("dist") is None:
-        return "守る側の人が写っていません"
+        return "ブロックの人が写っていません"
     if item["reached"]:
-        return "間に合っています"
+        return "位置どおり"
     parts = []
     dv, du = _round(item["dv"]), _round(item["du"])
     if dv:
         parts.append(f"{'下' if dv > 0 else '上'}へ {abs(dv)} マス")
-    if item["du"] >= NET_SLACK:
+    if du > 0:
         parts.append(f"ネットへ {du} マス")
     elif du < 0:
         parts.append(f"自分のコートへ {-du} マス")  # 相手の半面へ出ていた
@@ -167,8 +210,12 @@ def _round(x: float) -> int:
 
 
 def current(items: list[dict], f: int) -> dict | None:
-    """フレーム f がスパイクから次のプレー（または得点）までに入っている理想ブロック位置。"""
+    """フレーム f が、スパイクの前のプレーから次のプレー（または得点）までに入っている理想ブロック位置。
+    スパイクのあと（スパイク〜次のプレー）に入っているものを先に採る。"""
     for it in items:
         if it["frame"] <= f <= it["until"]:
+            return it
+    for it in items:
+        if it["since"] <= f < it["frame"]:
             return it
     return None

@@ -1,6 +1,7 @@
 """見直し画面: 映像・作戦ボード・ラリーのカード一覧・かんたんな直し。"""
 from __future__ import annotations
 
+import math
 import uuid
 
 import numpy as np
@@ -296,7 +297,7 @@ class ReviewPage(QWidget):
         ctl.addWidget(self.path_btn)
         self.show_block = settings.flag(BLOCK_FLAG, True)
         self.block_btn = button("", "nav", self._toggle_block,
-                                "スパイクのあいだ、作戦ボードと映像に「ここにいればブロックできた」位置を出す（B）")
+                                "スパイクの前後、作戦ボードと映像にクロスブロックの理想の位置（ストレートを 1 マス空けた横 2.5 マス）を出す（B）")
         self._style_block_btn()
         ctl.addWidget(self.block_btn)
         self.show_dig = settings.flag(DIG_FLAG, True)
@@ -367,7 +368,7 @@ class ReviewPage(QWidget):
         self.plays_box = QWidget()
         self.plays_flow = FlowLayout(self.plays_box, spacing=6)
         dl.addWidget(self.plays_box)
-        self.block_title = label("理想ブロック位置（スパイクごと・押すとネットを通った場面へ）", "sub", wrap=True)
+        self.block_title = label("理想ブロック位置（クロスブロック・スパイクごと・押すとスパイクの場面へ）", "sub", wrap=True)
         dl.addWidget(self.block_title)
         self.blocks_box = QWidget()
         self.blocks_flow = FlowLayout(self.blocks_box, spacing=6)
@@ -576,11 +577,21 @@ class ReviewPage(QWidget):
         self._block_cache[r.get("id")] = (key, items)
         return items
 
+    @staticmethod
+    def _block_where(it: dict) -> str:
+        """「右 ネット際 横2〜4」。守る側の半面と、ブロック範囲の横のマス番号。"""
+        half = "左" if it["side"] > 0 else "右"
+        (_x0, y0), (_x1, y1) = it["zone"]
+        v0, v1 = sorted((court.to_court(0, y0)[1], court.to_court(0, y1)[1]))
+        return f"{half} ネット際 横{int(v0 + 1e-6) + 1}〜{int(math.ceil(v1 - 1e-6))}"
+
     def _block_text(self, it: dict) -> str:
-        where = court.mas_label(*it["ideal"])
-        if it.get("nearest") is None:
-            return f"理想ブロック　{where}"
-        return f"理想ブロック　{where}　｜　{self.m.player_label(it['nearest'])}：{block.advice(it)}"
+        text = f"理想ブロック（クロス）　{self._block_where(it)}"
+        if it.get("nearest") is not None:
+            text += f"\n{self.m.player_label(it['nearest'])}：{block.advice(it)}"
+        if it.get("net_in") is not None:
+            text += ("　｜　" if it.get("nearest") is not None else "\n") + "スパイクは範囲の" + ("中" if it["net_in"] else "外")
+        return text
 
     def _segment(self, r: dict, f: int) -> dict | None:
         """いまのフレームが入っている、プレーから次のプレー（または得点）までの軌道。"""
@@ -658,10 +669,11 @@ class ReviewPage(QWidget):
                         it = block.current(self._blocks(r), f)
                         if it is not None:
                             self.board.block = {
-                                "ideal": it["ideal"], "net": it["net"], "actual": it["actual"],
-                                "team": it["defend"], "reached": it["reached"], "text": self._block_text(it),
+                                "zone": it["zone"], "ideal": it["ideal"], "net": it["net"], "net_in": it["net_in"],
+                                "actual": it["actual"], "team": it["defend"], "reached": it["reached"],
+                                "text": self._block_text(it),
                             }
-                            self.view.overlay["block"] = {"ideal": it["ideal"], "team": it["defend"]}
+                            self.view.overlay["block"] = {"zone": it["zone"], "team": it["defend"]}
                     if self.show_dig:
                         it = dig.current(self._digs(r), f)
                         if it is not None:
@@ -829,18 +841,20 @@ class ReviewPage(QWidget):
         for it in items:
             team = it["defend"]
             who = self.m.player_label(it["nearest"]) if it.get("nearest") else ""
+            passed = "" if it.get("net_in") is None else ("（スパイクは範囲の中）" if it["net_in"] else "（スパイクは範囲の外）")
             chip = QPushButton(f"{PLAY_LABEL['attack']} {m.player_label(it['attack'].get('player'))}"
-                               f"  →  {court.mas_label(*it['ideal'])}\n{(who + '：') if who else ''}{block.advice(it)}")
+                               f"  →  {self._block_where(it)}\n{(who + '：') if who else ''}{block.advice(it)}{passed}")
             chip.setCursor(Qt.CursorShape.PointingHandCursor)
             chip.setStyleSheet(
                 f"QPushButton {{ background: {theme.TEAM_SOFT.get(team, theme.BG)}; color: {theme.TEXT};"
                 f" border: 1px dashed {theme.TEAM.get(team, theme.LINE)}; border-radius: 12px; padding: 6px 12px; font-size: 13px; }}"
                 f"QPushButton:hover {{ border-width: 2px; }}"
             )
-            tip = "ボールがネットを通った所から推定しています" if it["seen"] else \
-                "ボールがネットの手前で見えなくなったので、向きからネットまで延ばして推定しています"
-            chip.setToolTip(f"{fmt_time(it['cross_frame'], m.fps)}　{tip}")
-            chip.clicked.connect(lambda _=False, f=it["cross_frame"]: self._seek(f))
+            tip = "スパイカー側のサイドラインから内側 1〜3.5 マス、ネット際（張り付き〜1 マス離れ）がクロスブロックの位置です"
+            if it.get("net_in") is not None and not it["seen"]:
+                tip += "。ボールがネットの手前で見えなくなったので、通った所は向きから延ばして推定しています"
+            chip.setToolTip(f"{fmt_time(it['frame'], m.fps)}　{tip}")
+            chip.clicked.connect(lambda _=False, f=it["frame"]: self._seek(f))
             self.blocks_flow.addWidget(chip)
         self.blocks_box.updateGeometry()
         items = self._digs(r)

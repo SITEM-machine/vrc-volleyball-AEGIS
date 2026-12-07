@@ -35,7 +35,7 @@ def test_targets_follow_defense_policy_for_spike_from_top_side():
     assert t["inner"] == pytest.approx((3.0, 9.0))  # 横の真ん中、ネットとアタックラインの中央
     assert t["cross"] == pytest.approx((7.0, 9.0))  # 横の真ん中、アタックラインの 1 マス後ろ
     assert t["straight"] == pytest.approx((5.5, 0.5))  # スパイカー側サイドラインの 1 マス、アタックラインの 1 マス前
-    assert t["block"][0] == pytest.approx(0.5) and 1.0 <= t["block"][1] <= 3.5
+    assert t["block"][0] == pytest.approx(1.0) and 1.0 <= t["block"][1] <= 3.5  # ネット張り付き〜1 マス離れの真ん中
 
 
 def test_targets_mirror_for_other_side_and_sideline():

@@ -20,7 +20,7 @@ import math
 import numpy as np
 
 from . import court
-from .block import _foot, _round, _team
+from .block import BLOCK_U, BLOCK_V, _foot, _round, _team, attack_side
 from .timebase import BASE_FPS, frames
 
 ATTACK_LINE = 6.0  # ネットからアタックラインまで（マス）
@@ -28,8 +28,6 @@ CENTER_V = 9.0  # 横の真ん中（コートセンターライン）
 HALF_DEPTH = 9.0  # 4 分割の前衛エリアの奥行き（マス）
 REACH_MAS = 1.5  # 足元円の中心がこの距離以内なら、位置どおりとする
 LOOK_AROUND = 5  # スパイクのコマに写っていないとき、前後にさがすコマ数（30fps）
-BLOCK_U = 0.5  # 担当の割り当てに使うブロックの位置: ネット際 1 マス目
-BLOCK_V = 2.25  # 同じく、スパイカー側のサイドラインから 1〜3.5 マスの真ん中
 
 # (担当, 表示名, 輪に添える短い名前, ネットからの距離, 横の位置（None = 真ん中、数字 = スパイカー側サイドラインから）, 横にも動くか)
 ROLES = [
@@ -116,11 +114,11 @@ def ideal_digs(rally: dict, players: np.ndarray | None, player_ids: list[str],
         if a.get("kind") != "attack" or a.get("x") is None or a.get("y") is None:
             continue
         su, sv = court.to_court(a["x"], a["y"])
-        if su == 0:
-            continue
-        side = -1 if su < 0 else 1
         attack_team = a.get("team") or _team(a.get("player"))
         defend = {"blue": "red", "red": "blue"}.get(attack_team or "")
+        side = attack_side(players, player_ids, attack_team, int(a["frame"]), su, fps)
+        if side is None:
+            continue
         if defend is None:
             continue
         sideline = spiker_sideline(sv)
