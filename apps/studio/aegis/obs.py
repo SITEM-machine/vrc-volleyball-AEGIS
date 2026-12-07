@@ -10,7 +10,9 @@ OBS は終わるときに設定を書き戻すので、OBS が開いているあ
 from __future__ import annotations
 
 import configparser
+import json
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -261,6 +263,77 @@ def install(src: Path | None = None, cfg: Path | None = None, encoder: str | Non
     except OSError as e:
         raise ObsError(f"OBS の設定フォルダに書き込めませんでした。\n場所: {cfg}\n{e}") from e
     return Installed(profile, collection, backups)
+
+
+# ------------------------------------------------------------------ obs-websocket（ADR 0206）
+
+WEBSOCKET_PORT = 4455
+
+
+@dataclass(frozen=True)
+class Websocket:
+    enabled: bool
+    port: int
+    password: str | None  # パスワードを掛けていなければ None
+
+
+def websocket_config(cfg: Path | None = None) -> Path:
+    """obs-websocket（OBS 同梱）の設定。OBS 30 以降はここに置く。"""
+    return (cfg or config_dir()) / "plugin_config" / "obs-websocket" / "config.json"
+
+
+def _read_websocket(path: Path) -> dict:
+    try:
+        d = json.loads(path.read_text(encoding="utf-8-sig"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def websocket(cfg: Path | None = None) -> Websocket:
+    d = _read_websocket(websocket_config(cfg))
+    port = d.get("server_port")
+    password = d.get("server_password") if d.get("auth_required", True) else None
+    return Websocket(
+        enabled=d.get("server_enabled") is True,
+        port=port if isinstance(port, int) and 0 < port < 65536 else WEBSOCKET_PORT,
+        password=password or None,
+    )
+
+
+def enable_websocket(cfg: Path | None = None) -> bool:
+    """OBS から録画を操作できるよう、WebSocket サーバーを有効にする。OBS が閉じているときだけ呼ぶ。
+
+    その人が決めたポートとパスワードはそのまま使う。パスワードが無ければ作って掛ける
+    （サーバーは PC の外からも届くので、掛けずには開けない）。書き換えたら True。
+    """
+    path = websocket_config(cfg)
+    d = _read_websocket(path)
+    want = dict(d)
+    want["server_enabled"] = True
+    want["first_load"] = False
+    want.setdefault("alerts_enabled", False)
+    if not d.get("server_password"):
+        want["server_password"] = secrets.token_urlsafe(18)
+        want["auth_required"] = True
+    if want == d:
+        return False
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(want, indent=4), encoding="utf-8")
+    except OSError as e:
+        raise ObsError(f"OBS の WebSocket の設定を書けませんでした。\n場所: {path}\n{e}") from e
+    return True
+
+
+def close() -> bool:
+    """開いている OBS を、OBS 自身の「終了」と同じ形で閉じる（強制終了はしない）。閉じる指示を出せたら True。"""
+    if sys.platform != "win32" or not is_running():
+        return False
+    # /F を付けない taskkill は窓に WM_CLOSE を送る。OBS は設定を書き戻してから終わる。
+    r = subprocess.run(["taskkill", "/IM", "obs64.exe"], capture_output=True, text=True,
+                       creationflags=subprocess.CREATE_NO_WINDOW)
+    return r.returncode == 0
 
 
 def launch(exe: Path, cfg: Path | None = None) -> None:

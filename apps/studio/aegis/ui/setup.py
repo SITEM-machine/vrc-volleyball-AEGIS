@@ -202,12 +202,11 @@ class SetupPage(QWidget):
             self.s_vrc.set_state(
                 True, "用意できています。あとは VRChat の中で読み込みます",
                 "<ol style='margin:4px 0 0 -20px;'>"
-                "<li>VRC Volleyball のワールドに入る</li>"
-                "<li>VRChat の設定で <b>OSC</b> を有効にする</li>"
-                "<li>カメラを開き、ストリームカメラの設定で <b>Spout ストリーム</b> を ON にする</li>"
-                "<li>カメラドリーのメニューで <b>ストリーミング</b> を <b>複数</b> にする</li>"
-                "<li>カメラの <b>アンカー</b> を <b>ワールド</b> にする</li>"
-                "<li>カメラドリーの <b>Advanced</b> → <b>インポート</b> を開き、右の「場所をコピー」で入れた場所を貼り付けて <b>インポート</b></li>"
+                "<li>VRChat の設定で <b>OSC</b> を有効にする（最初の 1 回だけ）</li>"
+                "<li>カメラドリーのメニューで <b>ストリーミング</b> を <b>複数</b>、カメラの <b>アンカー</b> を <b>ワールド</b> にする（最初の 1 回だけ）</li>"
+                "<li>VRC Volleyball のワールドに入ってカメラを開き、ホームの <b>撮影</b> で「まとめて準備する」を押す。"
+                "ストリームと Spout の ON、パスの読み込みと再生はアプリが行います</li>"
+                "<li>手で読み込むときは、カメラドリーの <b>Advanced</b> → <b>インポート</b> に、右の「場所をコピー」で入れた場所を貼り付けます</li>"
                 "<li>ドリーを動かすと、見下ろしが VRCSender1、横が VRCSender2 として OBS に届きます</li>"
                 "</ol>" + VRC_PLUS_NOTE)
         else:
@@ -229,7 +228,7 @@ class SetupPage(QWidget):
         self._refresh_check()
 
         if r.remaining == 0:
-            self.done_text.setText("<b>準備ができました。</b> OBS を開き、VRChat で映像を 2 本送ってから録画を始めてください。")
+            self.done_text.setText("<b>準備ができました。</b> ホームの「撮影」から、OBS と VRChat のカメラをまとめて動かして録画できます。")
         else:
             self.done_text.setText(f"あと {r.remaining} つで準備ができます。")
         self.b_launch.setEnabled(r.exe is not None)

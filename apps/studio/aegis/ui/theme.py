@@ -51,6 +51,11 @@ _CONTROLS = """
 @P QPushButton[kind="primary"]:hover { background: @ACCENT_DARK; }
 @P QPushButton[kind="primary"]:pressed { background: #CC5612; }
 @P QPushButton[kind="primary"]:disabled { background: #F6C3A6; color: white; }
+@P QPushButton[kind="danger"] {
+    background: @RED; color: white; border: none; font-weight: 700; font-size: 15px; padding: 12px 22px;
+}
+@P QPushButton[kind="danger"]:hover { background: #D63A31; }
+@P QPushButton[kind="danger"]:disabled { background: #F7B5B0; color: white; }
 @P QPushButton[kind="ghost"] { background: transparent; border: none; color: @SUB; padding: 6px 10px; }
 @P QPushButton[kind="ghost"]:hover { color: @TEXT; background: @LINE; border-radius: 8px; }
 @P QPushButton[kind="ghost"]:disabled { color: #C3C7D1; background: transparent; }

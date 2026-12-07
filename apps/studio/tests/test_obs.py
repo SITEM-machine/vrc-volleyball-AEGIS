@@ -132,3 +132,28 @@ def test_readiness_counts_missing_steps(src, tmp_path, monkeypatch):
     cfg = tmp_path / "obs-studio"
     obs.install(src, cfg)
     assert obs.readiness(cfg).remaining == 0
+
+
+# ------------------------------------------------------------------ obs-websocket（ADR 0206）
+
+def test_enable_websocket_sets_password_once(tmp_path):
+    cfg = tmp_path / "obs-studio"
+    assert obs.websocket(cfg).enabled is False
+    assert obs.enable_websocket(cfg) is True
+    ws = obs.websocket(cfg)
+    assert ws.enabled and ws.port == obs.WEBSOCKET_PORT and ws.password
+    assert obs.enable_websocket(cfg) is False  # もう有効なら書かない
+    assert obs.websocket(cfg).password == ws.password
+
+
+def test_enable_websocket_keeps_users_port_and_password(tmp_path):
+    cfg = tmp_path / "obs-studio"
+    path = obs.websocket_config(cfg)
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"server_enabled": False, "server_port": 4460, "auth_required": False,
+                                "server_password": "mine", "first_load": False}), encoding="utf-8")
+    assert obs.websocket(cfg).password is None  # パスワードを掛けていない
+    obs.enable_websocket(cfg)
+    d = json.loads(path.read_text(encoding="utf-8"))
+    assert d["server_enabled"] is True and d["server_port"] == 4460 and d["server_password"] == "mine"
+    assert d["auth_required"] is False
