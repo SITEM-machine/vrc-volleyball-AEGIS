@@ -89,6 +89,17 @@ class VideoView(QWidget):
             label = self.overlay.get("labels", {}).get(pid, pid)
             p.setPen(QColor(255, 255, 255))
             p.drawText(QPointF(cx + 30 * sx, cy - 30 * sy), label)
+        blk = self.overlay.get("block")
+        if blk is not None:
+            # 理想ブロック位置（1.5 マスの輪）。守るチームの色の点線
+            c = TEAM_COLOR.get(blk.get("team") or "", QColor(255, 255, 255))
+            x, y = blk["ideal"]
+            rx, ry = 1.5 * court.MAS_X * sx, 1.5 * court.MAS_Y * sy
+            for pen in (QPen(QColor(255, 255, 255), 4), QPen(c, 2.5, Qt.PenStyle.DashLine)):
+                p.setPen(pen)
+                p.drawEllipse(QPointF(t.left() + x * sx, t.top() + y * sy), rx, ry)
+            p.setPen(QColor(255, 255, 255))
+            p.drawText(QPointF(t.left() + x * sx + rx + 4, t.top() + y * sy + ry), "理想ブロック")
         ball = self.overlay.get("ball")
         if ball is not None:
             p.setPen(QPen(BALL_COLOR, 2))
@@ -108,6 +119,9 @@ class TacticsBoard(QWidget):
         # プレーから次のプレー（または得点）までのボール軌道。
         # {"paths": [[(x, y), ...], ...], "team": "blue"|"red"|None, "from": str, "to": str}
         self.segment: dict | None = None
+        # スパイクの理想ブロック位置。{"ideal": (x, y), "net": (x, y), "actual": (x, y)|None,
+        #   "team": 守るチーム, "reached": bool, "text": str}
+        self.block: dict | None = None
         self.caption = ""
         self.setMinimumSize(320, 180)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -155,6 +169,9 @@ class TacticsBoard(QWidget):
         if self.segment is not None:
             self._paint_segment(p, s)
 
+        if self.block is not None:
+            self._paint_block(p, s)
+
         # ボール軌跡
         if len(self.trail) >= 2:
             for i in range(1, len(self.trail)):
@@ -194,6 +211,8 @@ class TacticsBoard(QWidget):
 
         if self.segment is not None:
             self._paint_segment_label(p)
+        if self.block is not None:
+            self._paint_block_label(p)
 
         if self.caption:
             cf = QFont(self.font())
@@ -248,6 +267,51 @@ class TacticsBoard(QWidget):
         tw = fm.horizontalAdvance(text) + 20
         rect = QRectF(self.width() - tw - 10, 8, tw, fm.height() + 8)
         color = TEAM_COLOR.get(seg.get("team") or "", QColor(60, 60, 60))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(QColor(255, 255, 255, 225)))
+        p.drawRoundedRect(rect, 8, 8)
+        p.setPen(color)
+        p.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+
+    def _paint_block(self, p: QPainter, s: float) -> None:
+        """理想ブロック位置: 守るチームの色の点線の輪。ネット通過点に印、一番近かった人から点線を引く。"""
+        b = self.block
+        color = TEAM_COLOR.get(b.get("team") or "", QColor(60, 60, 60))
+        ideal = self._pt(*b["ideal"])
+        net = self._pt(*b["net"])
+        r = max(6.0, s * 1.5)  # 手が届く広さ（1.5 マス）
+        # ネット通過点（×）
+        p.setPen(QPen(QColor(255, 255, 255), max(2.0, s * 0.25)))
+        d = max(3.0, s * 0.45)
+        p.drawLine(QPointF(net.x() - d, net.y() - d), QPointF(net.x() + d, net.y() + d))
+        p.drawLine(QPointF(net.x() - d, net.y() + d), QPointF(net.x() + d, net.y() - d))
+        if b.get("actual") is not None and not b.get("reached"):
+            a = self._pt(*b["actual"])
+            pen = QPen(color, max(1.5, s * 0.2), Qt.PenStyle.DashLine)
+            p.setPen(pen)
+            p.drawLine(a, ideal)
+        fill = QColor(color)
+        fill.setAlpha(70)
+        p.setBrush(QBrush(fill))
+        for pen in (QPen(QColor(255, 255, 255), max(3.0, s * 0.35)),
+                    QPen(color, max(2.0, s * 0.22), Qt.PenStyle.DashLine)):
+            p.setPen(pen)
+            p.drawEllipse(ideal, r, r)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+
+    def _paint_block_label(self, p: QPainter) -> None:
+        b = self.block
+        text = b.get("text", "")
+        if not text:
+            return
+        f = QFont(self.font())
+        f.setPointSizeF(10.5)
+        f.setBold(True)
+        p.setFont(f)
+        fm = p.fontMetrics()
+        tw = fm.horizontalAdvance(text) + 20
+        rect = QRectF(self.width() - tw - 10, self.height() - fm.height() - 18, tw, fm.height() + 8)
+        color = TEAM_COLOR.get(b.get("team") or "", QColor(60, 60, 60))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QBrush(QColor(255, 255, 255, 225)))
         p.drawRoundedRect(rect, 8, 8)
