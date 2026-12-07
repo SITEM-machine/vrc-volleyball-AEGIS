@@ -187,7 +187,7 @@ class Shooter:
         win.show_home()
         h = win.home
         card = next(iter(h.cards.values()))
-        self.shot("home_matches.png", match_card=card, setup_button=h.setup_button, capture_button=h.capture_button,
+        self.shot("home_matches.png", match_card=card, capture_button=h.capture_button,
                   inquiry_button=h.inquiry_button, import_button=h.import_button, tutorial_button=h.tutorial_button,
                   update_button=h.update_button)
         # 解析中の見え方
