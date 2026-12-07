@@ -9,7 +9,7 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit, QMainWindow,
+    QApplication, QFileDialog, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit, QMainWindow,
     QMenu, QMessageBox, QProgressBar, QProgressDialog, QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
 )
 
@@ -235,29 +235,42 @@ class HomePage(QWidget):
         root.addWidget(self.empty)
         root.addStretch()
 
-        # 右下: 問い合わせ・更新の確認・版（ADR 0209）。版はいちばん右下に置き、更新の確認はその隣
+        # 右下: 更新の確認・版（ADR 0209）。版はいちばん右下に置き、更新の確認はその隣
         foot = QHBoxLayout()
         foot.setContentsMargins(0, 10, 0, 0)
         foot.setSpacing(6)
         foot.addStretch()
-        # 不具合や要望は GitHub の Issue になる（ADR 0204）。ほかのボタンと見分けやすいよう、アイコン付きの丸いボタンにする
-        self.inquiry_button = button("💬  不具合・要望を送る", "help", win.show_inquiry, tip="不具合の報告や要望を送ります")
-        foot.addWidget(self.inquiry_button)
-        foot.addSpacing(14)
         # 新しい版が見つかって「あとで」にしたときは、ここを「更新する」に変えて残す（閉じたら消える通知にしない）
         self.update_button = button("↻ 最新版にする", "ghost", win.on_update_button)
         foot.addWidget(self.update_button)
         self.version_label = label(f"v{__version__}", "sub")
-        # 問い合わせに書けるよう、版は選んで写せるようにする
+        # お問い合わせに書けるよう、版は選んで写せるようにする
         self.version_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.version_label.setToolTip("今の版")
         foot.addWidget(self.version_label)
-        # 文字が「新しい版を探しています…」「⬇ v0.x.y に更新」に変わっても、問い合わせボタンの位置が動かないよう幅を取っておく
+        # 文字が「新しい版を探しています…」「⬇ v0.x.y に更新」に変わっても、版の位置が揺れないよう幅を取っておく
         self.update_button.setText("⬇ v00.00.00 に更新")
         self.update_button.setStyleSheet("font-weight: 700;")
         self.update_button.setMinimumWidth(self.update_button.sizeHint().width())
         self.set_update_state("idle")
         root.addLayout(foot)
+
+        # お問い合わせ・ご提案（ADR 0204）は GitHub の Issue になる。試合の一覧の上に浮かせて、
+        # 版の真上・右端そろえに固定する（一覧をスクロールしても動かない。ADR 0209）。
+        # ほかのボタンと見分けやすいよう、アイコン付きの丸いボタンにして影を付ける
+        self.inquiry_button = button("💬  お問い合わせ・ご提案", "help", win.show_inquiry,
+                                     tip="不具合の報告やご提案を送ります")
+        self.inquiry_button.setParent(self)
+        shadow = QGraphicsDropShadowEffect(self.inquiry_button)
+        shadow.setBlurRadius(18)
+        shadow.setOffset(0, 3)
+        shadow.setColor(theme.qcolor(theme.TEXT, 60))
+        self.inquiry_button.setGraphicsEffect(shadow)
+        self.inquiry_button.adjustSize()
+        # 一覧のいちばん下のカードがボタンに隠れたままにならないよう、下に余白を足してスクロールで出せるようにする
+        self.grid.setContentsMargins(0, 0, 0, self.inquiry_button.sizeHint().height() + self.INQUIRY_GAP)
+        self.version_label.installEventFilter(self)
+        self._place_inquiry()
 
         # チュートリアルを終えたあと、もう一度見る場所を指して知らせる
         self.hint = Callout(self, tutorial.REOPEN_HINT)
@@ -278,6 +291,24 @@ class HomePage(QWidget):
             b.setToolTip("新しい版が出ていないか探し、あれば更新します")
             b.setStyleSheet("text-align: right;")  # 版のすぐ隣に寄せる
         b.setEnabled(state != "checking")
+
+    INQUIRY_GAP = 12  # 浮かせたボタンと版のあいだ
+
+    def _place_inquiry(self) -> None:
+        """お問い合わせ・ご提案のボタンを、版の真上・右端そろえに置く。"""
+        b, v = self.inquiry_button, self.version_label
+        b.adjustSize()
+        b.move(v.geometry().right() + 1 - b.width(), v.geometry().top() - self.INQUIRY_GAP - b.height())
+        b.raise_()
+        # 一覧の縦のスクロールバーがボタンの下に潜らないよう、ボタンと重なる分だけバーの下端を上げる
+        under = max(2, self.scroll.geometry().bottom() - b.geometry().top() + 8)
+        if under != getattr(self, "_bar_under", None):
+            self._bar_under = under
+            self.scroll.setStyleSheet(f"QScrollBar:vertical {{ margin: 2px 2px {under}px 2px; }}")
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._place_inquiry()
 
     def show_tutorial_hint(self) -> None:
         self.hint.point_at(self.tutorial_button)
@@ -319,6 +350,8 @@ class HomePage(QWidget):
             self.grid.addWidget(c, i // cols, i % cols)
 
     def eventFilter(self, obj, e):
+        if obj is getattr(self, "version_label", None) and e.type() in (QEvent.Type.Move, QEvent.Type.Resize):
+            self._place_inquiry()
         if obj is self.scroll.viewport() and e.type() == QEvent.Type.Resize:
             self._relayout()
         return super().eventFilter(obj, e)
