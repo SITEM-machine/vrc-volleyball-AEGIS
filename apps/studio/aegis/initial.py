@@ -5,9 +5,14 @@
 横の位置で線形に混ぜる。サイドライン上のトスならそちら側の理想位置そのもの、横の真ん中（9 マス）なら
 ちょうど中間。コートの外からのトスはサイドライン上とみなす。
 
-- 逆サイド前衛・対角後衛は、どちらのサイドでも横の真ん中なので動かない。
-- ストレートは、サイドライン沿い（横 0.5 / 17.5 マス）のあいだを動く。センターセットでは横の真ん中。
+- 逆サイド前衛は、どちらのサイドでも横の真ん中なので動かない。
 - ブロックは、クロスブロックの範囲（横幅 2.5 マス、ネットから 0〜2 マス）ごと寄せる。
+
+後衛 2 人（対角後衛・ストレート）だけは混ぜずに、それぞれラリー開始時に立っていた側の半面（上なら横 0〜9、
+下なら 9〜18 マス）の真ん中（横 4.5 / 13.5 マス）で、アタックラインから 1.5 マス後ろ（ネットから 7.5 マス）に置く。
+ディグの開始位置より逆サイドへ行く意味は無いので、センターは越えない。2 人が同じ側にいたら、サイドラインに
+近い方がその側、もう 1 人は逆側。ラリー開始時の位置が分からない人は、もう 1 人の逆側（2 人とも分からなければ、
+ストレートがトスの側、対角後衛が逆側）。
 
 判定はトスの接触フレームの 0.2 秒前。対象は、次のプレーが同じチームのスパイクになるトスだけ。
 担当は、そのスパイクで理想レシーブ位置が割り当てた担当をそのまま使う（同じ人を「初期 → スパイク時」と追える）。
@@ -24,6 +29,8 @@ from .timebase import BASE_FPS, frames
 
 JUDGE_BEFORE = 6  # トスの接触フレームの何コマ前で判定するか（30fps で 0.2 秒）
 TOP, BOTTOM = 0.0, 18.0  # 横軸の上端・下端（サイドライン）
+BACK_ROLES = ("cross", "straight")  # 後衛 2 人
+BACK_DEPTH = dig.ATTACK_LINE + 1.5  # 後衛の理想初期位置の、ネットからの距離（アタックラインから 1〜2 マス後ろの真ん中）
 
 
 def _weight(toss_v: float) -> float:
@@ -31,12 +38,45 @@ def _weight(toss_v: float) -> float:
     return min(max(toss_v, TOP), BOTTOM) / BOTTOM
 
 
-def targets(side: int, toss_v: float) -> dict[str, tuple[float, float]]:
-    """攻める側が side（-1 左 / +1 右）、トスの接触点の横軸が toss_v のときの、ディグ担当 3 人の理想初期位置 (u, v)。"""
+def _half(v: float) -> float:
+    """横軸 v がどちらの半面か（上 = TOP / 下 = BOTTOM）。真ん中ちょうどは上とみなす。"""
+    return TOP if v <= dig.CENTER_V else BOTTOM
+
+
+def _other(half: float) -> float:
+    return BOTTOM if half == TOP else TOP
+
+
+def back_halves(spawn: dict[str, float | None], toss_v: float) -> dict[str, float]:
+    """後衛 2 人それぞれが受け持つ半面（TOP / BOTTOM）。spawn はラリー開始時の横軸（分からなければ None）。"""
+    known = {r: spawn[r] for r in BACK_ROLES if spawn.get(r) is not None}
+    if len(known) == 2:
+        (r0, v0), (r1, v1) = known.items()
+        h0, h1 = _half(v0), _half(v1)
+        if h0 != h1:
+            return {r0: h0, r1: h1}
+        # 同じ側にいたら、サイドラインに近い方がその側
+        near, far = (r0, r1) if abs(v0 - h0) <= abs(v1 - h1) else (r1, r0)
+        return {near: h0, far: _other(h0)}
+    if len(known) == 1:
+        (r, v), = known.items()
+        other = BACK_ROLES[1] if r == BACK_ROLES[0] else BACK_ROLES[0]
+        return {r: _half(v), other: _other(_half(v))}
+    h = _half(min(max(toss_v, TOP), BOTTOM))
+    return {"straight": h, "cross": _other(h)}
+
+
+def targets(side: int, toss_v: float, halves: dict[str, float] | None = None) -> dict[str, tuple[float, float]]:
+    """攻める側が side（-1 左 / +1 右）、トスの接触点の横軸が toss_v、後衛 2 人の受け持つ半面が halves のときの、
+    ディグ担当 3 人の理想初期位置 (u, v)。halves を省くと、ラリー開始時の位置が分からないときの決め方になる。"""
     w = _weight(toss_v)
     top, bottom = dig.targets(side, TOP), dig.targets(side, BOTTOM)
-    return {role: ((1 - w) * top[role][0] + w * bottom[role][0], (1 - w) * top[role][1] + w * bottom[role][1])
-            for role, *_ in dig.ROLES}
+    out = {role: ((1 - w) * top[role][0] + w * bottom[role][0], (1 - w) * top[role][1] + w * bottom[role][1])
+           for role, *_ in dig.ROLES}
+    halves = halves or back_halves({}, toss_v)
+    for role in BACK_ROLES:
+        out[role] = (-side * BACK_DEPTH, (halves[role] + dig.CENTER_V) / 2)
+    return out
 
 
 def zone(side: int, toss_v: float) -> tuple[tuple[float, float], tuple[float, float]]:
@@ -82,7 +122,13 @@ def ideal_initials(rally: dict, players: np.ndarray | None, player_ids: list[str
         since = int(plays[i - 1]["frame"]) if i > 0 else judge
         toss_v = court.to_court(t["x"], t["y"])[1]
         feet = dig._feet(players, player_ids, defend, judge, fps) if players is not None else {}
-        spots_uv = targets(side, toss_v)
+        spawn = {}
+        if players is not None:
+            at_start = dig._feet(players, player_ids, defend, int(start), fps)
+            for row, sp in zip(dig.ROLES, d["spots"]):
+                if row[0] in BACK_ROLES and sp.get("who") in at_start:
+                    spawn[row[0]] = at_start[sp["who"]][1]
+        spots_uv = targets(side, toss_v, back_halves(spawn, toss_v))
         spots = []
         for row, sp in zip(dig.ROLES, d["spots"]):
             pid = sp.get("who")
