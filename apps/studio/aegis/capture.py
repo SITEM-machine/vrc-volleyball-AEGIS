@@ -2,7 +2,8 @@
 
 - prepare(): OBS を AEGIS の設定で開き（WebSocket を有効にして）、VRChat のカメラを
   ストリームにして Spout を ON、カメラドリーに同梱のパスを読み込んで再生する。
-- start() / stop(): OBS の録画を始める・止める。何度でも繰り返せる。
+- start(): VRChat のドリーを再生してから、OBS の録画を始める（ドリーが動く前のコマを撮らない）。
+- stop(): OBS の録画を止める。start() と何度でも繰り返せる。
 - finish(): 録画を止め、ドリーとカメラを閉じ、OBS を終える。
 
 VRChat の中でアプリからできないこと（カメラを最初に開く、OSC を有効にする、ストリーミングを
@@ -24,6 +25,12 @@ from . import obs, obs_ws, osc, vrchat
 
 OK, WARN, NG = "ok", "warn", "ng"
 OBS_START_TIMEOUT = 45.0
+# 初めて WebSocket を開いた OBS には、Windows が「ネットワークへのアクセスを許可しますか」と聞くことがある。
+# 人が答えるまでつながらないことがあるので、そのときは長めに待つ
+OBS_FIRST_START_TIMEOUT = 120.0
+OBS_RECONNECT_TIMEOUT = 20.0
+# ドリーを再生してから、Spout の映像が OBS に届くまで少し待ってから録画を始める
+DOLLY_SETTLE = 1.0
 OBS_EXIT_TIMEOUT = 20.0
 # VRChat はモードを変えた直後の指示を落とすことがあるので、少し待ってから次を送る
 MODE_SETTLE = 0.6
@@ -36,6 +43,14 @@ class CaptureError(Exception):
 
 class ObsNeedsRestart(CaptureError):
     """OBS は開いているが WebSocket が使えない。閉じて開き直せば使えるようになる。"""
+
+
+class ObsNotReady(CaptureError):
+    """OBS は開いたが、待ってもつながらない。Windows の許可の確認が出ていることが多い。もう一度押せば続きから進む。"""
+
+
+FIREWALL_HINT = ("Windows の「ネットワークへのアクセスを許可しますか」（Windows セキュリティの警告）が出ていたら、"
+                 "「許可」を押してください。OBS の画面や、タスクバーの裏に隠れていることもあります。")
 
 
 @dataclass
@@ -106,18 +121,20 @@ class Session:
             self._drop()
             raise
 
-    def _wait_obs(self, timeout: float) -> None:
+    def _wait_obs(self, timeout: float) -> bool:
+        """WebSocket につながるまで待つ。つながれば True。"""
         end = time.monotonic() + timeout
-        last: Exception | None = None
-        while time.monotonic() < end:
+        while True:
             try:
                 self._connect(timeout=2.0)
-                return
+                return True
             except obs_ws.WsError as e:
-                last = e
                 self._drop()
+                if "パスワード" in str(e):
+                    raise CaptureError(str(e)) from e
+                if time.monotonic() >= end:
+                    return False
                 self.sleep(1.0)
-        raise CaptureError(f"OBS は開きましたが、操作できる状態になりませんでした。\n{last}")
 
     def _open_obs(self, report: Report, restart: bool) -> None:
         exe = obs.find_obs()
@@ -127,19 +144,25 @@ class Session:
             raise CaptureError("AEGIS の録画設定が OBS に入っていません。「撮影の準備」から入れてください。")
 
         if obs.is_running():
-            try:
-                self._connect()
-            except obs_ws.WsError as e:
-                self._drop()
+            # 前に開いた OBS が Windows の許可待ちのこともあるので、設定が有効ならしばらく待つ
+            wait = OBS_RECONNECT_TIMEOUT if obs.websocket().enabled else 0.0
+            if not self._wait_obs(wait):
                 if not restart:
                     raise ObsNeedsRestart(
-                        "OBS が開いていますが、アプリから操作できる設定（WebSocket）になっていません。\n"
-                        "OBS を閉じて開き直すと使えるようになります。") from e
+                        "OBS が開いていますが、アプリから操作できません。\n"
+                        "・OBS が、アプリから操作できる設定（WebSocket）になる前に開かれていた\n"
+                        f"・{FIREWALL_HINT}\n\n"
+                        "許可の確認が出ていたら「許可」を押してから、「いいえ」を選んでもう一度押してください。"
+                        "確認が出ていなければ、OBS を閉じて開き直すと使えるようになります。")
                 self._quit_obs()
         if not obs.is_running():
-            obs.enable_websocket()
+            first = obs.enable_websocket()
             obs.launch(exe)
-            self._wait_obs(OBS_START_TIMEOUT)
+            if not self._wait_obs(OBS_FIRST_START_TIMEOUT if first else OBS_START_TIMEOUT):
+                raise ObsNotReady(
+                    "OBS は開きましたが、アプリからつながりませんでした。\n\n"
+                    f"{FIREWALL_HINT}\n\n"
+                    "許可したら、もう一度「録画できる状態にする」を押してください（OBS は開いたままで大丈夫です）。")
             report.add(OK, "OBS を AEGIS の設定で開きました")
         else:
             report.add(OK, "開いている OBS につなぎました")
@@ -158,11 +181,11 @@ class Session:
         if not obs.close():
             return not obs.is_running()
         end = time.monotonic() + OBS_EXIT_TIMEOUT
-        while time.monotonic() < end:
-            if not obs.is_running():
-                return True
+        while obs.is_running():
+            if time.monotonic() >= end:
+                return False
             self.sleep(0.5)
-        return False
+        return True
 
     # -------------------------------------------------------------- VRChat
     def _start_camera(self, report: Report) -> None:
@@ -228,13 +251,41 @@ class Session:
                 return Status(True, False, False)
             return Status(True, True, bool(r.get("outputActive")), int(r.get("outputDuration") or 0))
 
-    def start(self) -> None:
+    def _play_dolly(self, report: Report) -> None:
+        """ドリーを頭から再生する。録画の前に呼ぶ。"""
+        if not vrchat_running():
+            report.add(WARN, "VRChat が開いていないので、ドリーは再生していません")
+            return
+        with osc.Listener() as heard:
+            self.osc.send("/dolly/Play", False)  # 再生中・止まった後のどちらでも、頭から再生し直す
+            self.sleep(STEP_GAP)
+            self.osc.send("/dolly/Play", True)
+            playing = heard.wait_for("/dolly/Play", True, timeout=3.0)
+        if playing is not None:
+            report.add(OK, "VRChat のドリーを再生しました")
+        elif heard.available:
+            report.add(WARN, "VRChat のドリーから返事がありませんでした。VRChat でカメラが開いているか確かめてください")
+        else:
+            report.add(WARN, "VRChat のドリーに再生を送りました（動いたかは確かめられません）")
+        self.sleep(DOLLY_SETTLE)
+
+    def start(self) -> Report:
+        """VRChat のドリーを再生してから、OBS の録画を始める。"""
         with self._lock:
+            report = Report()
             try:
-                if not self._call("GetRecordStatus").get("outputActive"):
-                    self._call("StartRecord")
+                if self._call("GetRecordStatus").get("outputActive"):
+                    report.add(OK, "もう録画しています")
+                    return report
             except obs_ws.WsError as e:
                 raise CaptureError(f"録画を始められませんでした。\n{e}") from e
+            self._play_dolly(report)
+            try:
+                self._call("StartRecord")
+            except obs_ws.WsError as e:
+                raise CaptureError(f"録画を始められませんでした。\n{e}") from e
+            report.add(OK, "OBS の録画を始めました")
+            return report
 
     def stop(self) -> Path | None:
         """録画を止め、保存されたファイルを返す（OBS が教えてくれなければ None）。"""

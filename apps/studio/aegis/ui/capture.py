@@ -127,6 +127,10 @@ class CapturePage(QWidget):
         self.rec_saved = label("", "sub", wrap=True)
         rc.addWidget(self.rec_state)
         rc.addWidget(self.rec_saved)
+        self.rec_note = label("", wrap=True)
+        self.rec_note.setStyleSheet("color: #D99A00;")
+        self.rec_note.setVisible(False)
+        rc.addWidget(self.rec_note)
         rl.addLayout(rc, 1)
         self.b_import = button("この録画を解析する", None, self._import_last)
         self.b_rec = button("録画をはじめる", "primary", self._toggle_record)
@@ -182,6 +186,14 @@ class CapturePage(QWidget):
                 self._prepare(True)
             self._render()
             return
+        if isinstance(err, capture.ObsNotReady) and name == "prepare":
+            # 初回は Windows の許可の確認でつながらないことがある。許可してもらってから続きを行う
+            log.warning("OBS につながりません（許可待ちの可能性）: %s", err)
+            self.prep_text.setText(f'<p style="color:#D99A00;"><b>!</b>　{capture.FIREWALL_HINT}</p>')
+            if QMessageBox.question(self, "試合を録画する", f"{err}\n\n今すぐもう一度つなぎますか？") == QMessageBox.StandardButton.Yes:
+                self._prepare(False)
+            self._render()
+            return
         if err is not None:
             if name == "poll":
                 log.warning("撮影の状態を読めません: %s", err)
@@ -196,6 +208,11 @@ class CapturePage(QWidget):
             self.prep_text.setText(report_html(result))
             self._poll()
         elif name in ("start", "stop"):
+            if name == "start":
+                log.info("録画をはじめる: %s", result.lines)
+                warns = [t for level, t in result.lines if level != capture.OK]
+                self.rec_note.setText("　".join(f"! {t}" for t in warns))
+                self.rec_note.setVisible(bool(warns))
             if name == "stop" and result is not None:
                 self._saved.append(result)
                 log.info("録画を保存: %s", result)
@@ -245,7 +262,9 @@ class CapturePage(QWidget):
     # ------------------------------------------------------------------ 表示
     def _render(self) -> None:
         st, busy = self._status, self._busy
-        doing = {"prepare": "準備しています…（OBS が開くまで少し待ちます）", "start": "録画を始めています…",
+        doing = {"prepare": "準備しています…（OBS が開くまで少し待ちます。初めてのときは、Windows の"
+                             "「ネットワークへのアクセスを許可」の確認が出たら「許可」を押してください）",
+                 "start": "VRChat のドリーを再生してから、録画を始めています…",
                  "stop": "録画を止めています…", "finish": "撮影を終えています…"}
         self.b_prep.setEnabled(busy is None and not st.recording)
         self.b_end.setEnabled(busy is None and (st.obs_running or bool(self._saved)))
