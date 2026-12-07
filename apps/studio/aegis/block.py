@@ -173,18 +173,25 @@ def ideal_blocks(rally: dict, players: np.ndarray | None, ball: np.ndarray | Non
             feet = dig._feet(players, player_ids, defend, f0, fps)
             pid = dig.assign(feet, dig.targets(side, sideline)).get("block")
             if pid is not None:
-                u, v = feet[pid]
-                du_out = u - _clamp(u, u0, u1)
-                dv_out = v - _clamp(v, v0, v1)
-                dist = math.hypot(du_out, dv_out)
-                depth = u * (-side)  # 守る側の半面での、ネットからの距離（相手の半面にいたら負）
-                item.update({
-                    "nearest": pid, "actual": court.to_pixel(u, v), "dist": dist,
-                    "du": depth - BLOCK_DEPTH if depth > BLOCK_DEPTH else (depth if depth < 0 else 0.0),
-                    "dv": -dv_out, "reached": dist <= REACH_MAS,
-                })
+                item.update({"nearest": pid, **measure(feet[pid], ((u0, u1), (v0, v1)), side)})
         out.append(item)
     return out
+
+
+def measure(at: tuple[float, float], zone_uv: tuple[tuple[float, float], tuple[float, float]], side: int) -> dict:
+    """足元円 at (u, v) の、ブロック範囲 zone_uv までのずれ。理想初期位置（initial）も同じ測り方で使う。
+    actual: 位置（ピクセル）, dist: 範囲までのマス, du: ネットへ近づくべきマス, dv: 横軸で動くべきマス, reached。"""
+    (u0, u1), (v0, v1) = zone_uv
+    u, v = at
+    du_out = u - _clamp(u, u0, u1)
+    dv_out = v - _clamp(v, v0, v1)
+    dist = math.hypot(du_out, dv_out)
+    depth = u * (-side)  # 守る側の半面での、ネットからの距離（相手の半面にいたら負）
+    return {
+        "actual": court.to_pixel(u, v), "dist": dist,
+        "du": depth - BLOCK_DEPTH if depth > BLOCK_DEPTH else (depth if depth < 0 else 0.0),
+        "dv": -dv_out, "reached": dist <= REACH_MAS,
+    }
 
 
 def advice(item: dict) -> str:

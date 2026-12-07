@@ -116,6 +116,29 @@ class VideoView(QWidget):
                 name = spot.get("short", spot["name"])
                 p.setPen(QColor(255, 255, 255))
                 p.drawText(QPointF(pt.x() - p.fontMetrics().horizontalAdvance(name) / 2, pt.y() - ry - 3), name)
+        ini = self.overlay.get("initial")
+        if ini is not None:
+            # 理想初期位置（トスの前）。細い実線の輪と枠に「初期」を添える
+            c = TEAM_COLOR.get(ini.get("team") or "", QColor(255, 255, 255))
+            rx, ry = 1.5 * court.MAS_X * sx, 1.5 * court.MAS_Y * sy
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            (x0, y0), (x1, y1) = ini["zone"]
+            rect = QRectF(QPointF(t.left() + min(x0, x1) * sx, t.top() + min(y0, y1) * sy),
+                          QPointF(t.left() + max(x0, x1) * sx, t.top() + max(y0, y1) * sy))
+            for pen in (QPen(QColor(255, 255, 255), 3), QPen(c, 1.5)):
+                p.setPen(pen)
+                p.drawRect(rect)
+            p.setPen(QColor(255, 255, 255))
+            p.drawText(QPointF(rect.right() + 4, rect.bottom()), "初期 ブロック")
+            for spot in ini["spots"]:
+                x, y = spot["ideal"]
+                pt = QPointF(t.left() + x * sx, t.top() + y * sy)
+                for pen in (QPen(QColor(255, 255, 255), 3), QPen(c, 1.5)):
+                    p.setPen(pen)
+                    p.drawEllipse(pt, rx, ry)
+                name = f"初期 {spot.get('short', spot['name'])}"
+                p.setPen(QColor(255, 255, 255))
+                p.drawText(QPointF(pt.x() - p.fontMetrics().horizontalAdvance(name) / 2, pt.y() - ry - 3), name)
         ball = self.overlay.get("ball")
         if ball is not None:
             p.setPen(QPen(BALL_COLOR, 2))
@@ -142,7 +165,11 @@ class TacticsBoard(QWidget):
         #   "area": ((x, y), (x, y)), "spiker": (x, y), "lines": [str],
         #   "spots": [{"name", "ideal": (x, y), "actual": (x, y)|None, "reached", "lateral"}]}
         self.digs: dict | None = None
+        # トスの前の理想初期位置。{"team": 守るチーム, "toss": (x, y), "lines": [str],
+        #   "spots": dig.spot の形のリスト, "block": {"zone", "ideal", "actual", "reached", ...}}
+        self.initial: dict | None = None
         self._block_label_h = 0.0
+        self._digs_label_h = 0.0
         self.caption = ""
         self.setMinimumSize(320, 180)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -193,6 +220,9 @@ class TacticsBoard(QWidget):
         if self.digs is not None:
             self._paint_digs(p, s)
 
+        if self.initial is not None:
+            self._paint_initial(p, s)
+
         if self.block is not None:
             self._paint_block(p, s)
 
@@ -237,8 +267,11 @@ class TacticsBoard(QWidget):
             self._paint_segment_label(p)
         if self.block is not None:
             self._paint_block_label(p)
+        self._digs_label_h = 0.0
         if self.digs is not None:
             self._paint_digs_label(p)
+        if self.initial is not None:
+            self._paint_initial_label(p)
 
         if self.caption:
             cf = QFont(self.font())
@@ -437,7 +470,85 @@ class TacticsBoard(QWidget):
         if self.block is not None and self.block.get("text"):
             bottom -= self._block_label_h + 6  # 理想ブロックの札の上に積む
         rect = QRectF(10, bottom - h, tw, h)
+        self._digs_label_h = (self.height() - 10) - rect.top()
         color = TEAM_COLOR.get(self.digs.get("team") or "", QColor(60, 60, 60))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(QColor(255, 255, 255, 225)))
+        p.drawRoundedRect(rect, 8, 8)
+        p.setPen(color)
+        for i, t in enumerate(lines):
+            p.drawText(QRectF(rect.left() + 10, rect.top() + 4 + i * lh, tw - 20, lh),
+                       Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, t)
+
+
+    def _paint_initial(self, p: QPainter, s: float) -> None:
+        """理想初期位置: ブロックの範囲を細い実線の枠、ディグ担当ごとに細い実線の輪で出し、輪に「初期」と添える
+        （ブロックの枠は狭く名前が輪の名前と重なるので、左下の一覧に任せる）。
+        理想レシーブ位置（点線）と見分けられるよう、線はすべて実線。トスの接触点に小さな印を付ける。"""
+        d = self.initial
+        color = TEAM_COLOR.get(d.get("team") or "", QColor(60, 60, 60))
+        f = QFont(self.font())
+        f.setPointSizeF(max(6.5, s * 0.45))
+        f.setBold(True)
+        p.setFont(f)
+        thin = max(1.2, s * 0.12)
+        b = d.get("block")
+        if b is not None:
+            ideal = self._pt(*b["ideal"])
+            if b.get("actual") is not None and not b.get("reached"):
+                p.setPen(QPen(color, thin, Qt.PenStyle.DashLine))
+                p.drawLine(self._pt(*b["actual"]), ideal)
+            a0, a1 = self._pt(*b["zone"][0]), self._pt(*b["zone"][1])
+            rect = QRectF(a0, a1).normalized()
+            soft = QColor(color)
+            soft.setAlpha(40)
+            p.setBrush(QBrush(soft))
+            for pen in (QPen(QColor(255, 255, 255), thin + 2), QPen(color, thin)):
+                p.setPen(pen)
+                p.drawRect(rect)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+        r = max(6.0, s * 1.5)
+        for spot in d["spots"]:
+            c = self._pt(*spot["ideal"])
+            if spot.get("actual") is not None and not spot.get("reached"):
+                p.setPen(QPen(color, thin, Qt.PenStyle.DashLine))
+                p.drawLine(self._pt(*spot["actual"]), c)
+            soft = QColor(color)
+            soft.setAlpha(35)
+            p.setBrush(QBrush(soft))
+            for pen in (QPen(QColor(255, 255, 255), thin + 2), QPen(color, thin)):
+                p.setPen(pen)
+                p.drawEllipse(c, r, r)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+            name = f"初期 {spot.get('short', spot['name'])}"
+            p.setPen(QColor(20, 20, 20))
+            p.drawText(QPointF(c.x() - p.fontMetrics().horizontalAdvance(name) / 2, c.y() - r - 3), name)
+        if d.get("toss") is not None:
+            # トスの接触点（セット位置）。白い菱形
+            c = self._pt(*d["toss"])
+            k = max(3.0, s * 0.5)
+            p.setPen(QPen(QColor(40, 40, 40), 1.2))
+            p.setBrush(QBrush(QColor(255, 255, 255)))
+            p.drawPolygon([QPointF(c.x(), c.y() - k), QPointF(c.x() + k, c.y()),
+                           QPointF(c.x(), c.y() + k), QPointF(c.x() - k, c.y())])
+            p.setBrush(Qt.BrushStyle.NoBrush)
+
+    def _paint_initial_label(self, p: QPainter) -> None:
+        """左下に、担当ごとの「初期 ストレート　右 6-5　｜　あかね：2 マス下がりすぎ」を並べる。"""
+        lines = [t for t in self.initial.get("lines", []) if t]
+        if not lines:
+            return
+        f = QFont(self.font())
+        f.setPointSizeF(10.0)
+        f.setBold(True)
+        p.setFont(f)
+        fm = p.fontMetrics()
+        lh = fm.height() + 2
+        tw = max(fm.horizontalAdvance(t) for t in lines) + 20
+        h = lh * len(lines) + 8
+        bottom = self.height() - 10 - (self._digs_label_h + 6 if self._digs_label_h else 0.0)
+        rect = QRectF(10, bottom - h, tw, h)
+        color = TEAM_COLOR.get(self.initial.get("team") or "", QColor(60, 60, 60))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QBrush(QColor(255, 255, 255, 225)))
         p.drawRoundedRect(rect, 8, 8)
