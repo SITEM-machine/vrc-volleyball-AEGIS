@@ -2,7 +2,8 @@
 
 各ページでは、実際の画面の絵を、アプリのウィンドウのままの見え方で 1 場面ずつゆっくり見せ、
 押す場所はそっと枠で囲んで示す（拡大や切り抜きはしない。説明の動画ではなく、案内に見えるように）。
-場面はゆっくり自動で進み、ページの最後の場面で止まる（繰り返さない）。急かさないため。
+場面は自動では進めず、「次へ」で 1 つずつ進む（その人のペースで読めるように。自動で進むスライドは
+読み終える前に変わって慌てさせるため）。動画の場面だけは、その場で繰り返し流れる。
 チュートリアルの中には別の画面へ移るボタンを置かない（移ると戻ってきにくいため）。
 終えると（スキップしても）ホームへ戻り、「チュートリアル」ボタンを吹き出しで指して、もう一度見る場所を知らせる。
 """
@@ -27,73 +28,52 @@ def _ease(x: float) -> float:
 
 
 class ShotPlayer(QWidget):
-    """1 ページ分の場面（Shot）を順に見せる。
+    """1 ページ分の場面（Shot）のうち、今の 1 つを見せる。進めるのは TutorialPage の「次へ」。
 
     絵はアプリのウィンドウの枠に入れて、縮めるだけで拡大も切り抜きもしない。押す場所は、場面が落ち着いてから
-    周りを少しだけ暗くして枠で囲み、ポインタをゆっくり寄せる。場面の切り替えはふわっと重ねる。
-    最後の場面まで進んだら止まる。下の帯を押すとその場面へ、絵を押すと止める・続ける。
+    周りを少しだけ暗くして枠で囲み、ポインタをそっと寄せる。場面の切り替えはふわっと重ねる。
+    下の帯で、ページの中のどの場面かが分かる。帯を押すとその場面へ移る。
     """
 
     shotChanged = Signal(int)          # 今の場面の番号
-    stateChanged = Signal()            # 止めた・続けた・最後まで進んだ
 
     BAR_H = 4
     TITLE_H = 30                       # ウィンドウの枠の上の帯
-    FADE = 0.6                         # 秒: 場面の切り替えで重ねる長さ
-    MARK_AT, MARK_LEN = 1.2, 1.2       # 秒: 場面の始まりから、押す場所を示し始めるまで・示し終えるまで
+    FADE = 0.45                        # 秒: 場面の切り替えで重ねる長さ
+    MARK_AT, MARK_LEN = 0.6, 0.9       # 秒: 場面の始まりから、押す場所を示し始めるまで・示し終えるまで
 
     def __init__(self):
         super().__init__()
         self.shots: list[content.Shot] = []
         self.index = 0
-        self.paused = False
-        self.ended = False             # 最後の場面を見せ終えた（もう自動では進まない）
-        self._elapsed = 0.0            # 今の場面で流れた秒（止めているあいだは進まない）
-        self._clock = 0.0              # 止めていても進む時計（動画のコマ送りと、枠のゆるい明滅に使う）
+        self._elapsed = 0.0            # 今の場面を出してからの秒（示し方の動きに使う）
+        self._clock = 0.0              # 動画のコマ送りと、枠のゆるい明滅に使う時計
         self._prev: QPixmap | None = None
         self._last = time.monotonic()
         self._cache: dict[str, QPixmap] = {}
         self.setMinimumHeight(360)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._timer = QTimer(self)
         self._timer.setInterval(33)
         self._timer.timeout.connect(self._tick)
 
-    # ------------------------------------------------------------------ 操作
-    def set_shots(self, shots) -> None:
+    def set_shots(self, shots, index: int = 0) -> None:
         self.shots = list(shots)
         self._prev = None
-        self.paused = False
-        self.go(0, fade=False)
+        self._show(index, fade=False)
 
-    def go(self, i: int, fade: bool = True) -> None:
+    def go(self, i: int) -> None:
+        self._show(i, fade=True)
+
+    def _show(self, i: int, fade: bool) -> None:
         if not self.shots:
             return
-        self._prev = self._current_pixmap() if fade and self.shots and self._elapsed > 0 else None
+        self._prev = self._current_pixmap() if fade else None
         self.index = max(0, min(i, len(self.shots) - 1))
-        self.ended = False
         self._elapsed = 0.0
         self._last = time.monotonic()
         self.shotChanged.emit(self.index)
-        self.stateChanged.emit()
         self.update()
-
-    def replay(self) -> None:
-        self.paused = False
-        self.go(0)
-
-    def set_paused(self, on: bool) -> None:
-        self.paused = on
-        self._last = time.monotonic()
-        self.stateChanged.emit()
-        self.update()
-
-    def toggle(self) -> None:
-        if self.ended:
-            self.replay()
-        else:
-            self.set_paused(not self.paused)
 
     def showEvent(self, e):
         self._last = time.monotonic()
@@ -104,37 +84,20 @@ class ShotPlayer(QWidget):
         self._timer.stop()
         super().hideEvent(e)
 
-    def duration(self, shot: content.Shot) -> float:
-        """場面を見せる秒。ゆっくり読み切れる長さにし、動画は少なくとも 1 周流す。"""
-        read = max(7.0, 3.5 + len(shot.caption) * 0.12)
-        if shot.clip:
-            return max(read, len(content.frames(shot)) / content.CLIP_FPS)
-        return read
-
     def _tick(self) -> None:
         now = time.monotonic()
         dt = now - self._last
         self._last = now
         self._clock += dt
-        if not self.paused and not self.ended and self.shots:
-            self._elapsed += dt
-            if self._elapsed >= self.duration(self.shots[self.index]):
-                if self.index + 1 < len(self.shots):
-                    self.go(self.index + 1)
-                else:  # 最後の場面で止まる
-                    self._elapsed = self.duration(self.shots[self.index])
-                    self.ended = True
-                    self.stateChanged.emit()
+        self._elapsed += dt
         self.update()
 
     def mouseReleaseEvent(self, e):
-        if e.button() != Qt.MouseButton.LeftButton or not self.shots:
+        if e.button() != Qt.MouseButton.LeftButton or len(self.shots) < 2:
             return
         if e.position().y() >= self.height() - self.BAR_H - 14:  # 下の帯: その場面へ
             seg = self.width() / len(self.shots)
             self.go(int(e.position().x() // seg))
-        else:
-            self.toggle()
 
     # ------------------------------------------------------------------ 描く
     def _pixmap(self, path) -> QPixmap:
@@ -171,13 +134,9 @@ class ShotPlayer(QWidget):
         if n > 1:
             gap = 6.0
             seg = (self.width() - gap * (n - 1)) / n
-            dur = self.duration(shot)
             for i in range(n):
                 r = QRectF(i * (seg + gap), self.height() - self.BAR_H, seg, self.BAR_H)
-                pa.fillRect(r, QColor(theme.LINE))
-                fill = 1.0 if i < self.index else (min(1.0, self._elapsed / dur) if i == self.index else 0.0)
-                if fill > 0:
-                    pa.fillRect(QRectF(r.x(), r.y(), r.width() * fill, r.height()), QColor(theme.ACCENT))
+                pa.fillRect(r, QColor(theme.ACCENT if i <= self.index else theme.LINE))
 
         if pm is None or pm.isNull():
             pa.setPen(QColor(theme.SUB))
@@ -230,8 +189,6 @@ class ShotPlayer(QWidget):
                     start = end + QPointF(70, 50)
                     self._draw_pointer(pa, start + (end - start) * m, m)
         pa.restore()
-        if self.paused:
-            self._draw_paused(pa, dest)
 
     def _draw_window(self, pa: QPainter, win: QRectF) -> None:
         """アプリのウィンドウの見え方（影・上の帯・タイトル・右上のボタン）。"""
@@ -268,16 +225,6 @@ class ShotPlayer(QWidget):
         pa.setBrush(QColor(theme.TEXT))
         pa.drawPolygon(poly)
         pa.setOpacity(1.0)
-
-    @staticmethod
-    def _draw_paused(pa: QPainter, dest: QRectF) -> None:
-        c = dest.center()
-        pa.setPen(Qt.PenStyle.NoPen)
-        pa.setBrush(QColor(20, 24, 36, 120))
-        pa.drawEllipse(c, 32, 32)
-        pa.setBrush(QColor("white"))
-        pa.drawRect(QRectF(c.x() - 11, c.y() - 12, 7, 24))
-        pa.drawRect(QRectF(c.x() + 4, c.y() - 12, 7, 24))
 
 
 class TutorialPage(QWidget):
@@ -318,28 +265,15 @@ class TutorialPage(QWidget):
 
         self.player = ShotPlayer()
         self.player.shotChanged.connect(self._shot_changed)
-        self.player.stateChanged.connect(self._state_changed)
         cl.addWidget(self.player, 1)
 
-        cap = QHBoxLayout()
-        cap.setSpacing(8)
-        self.prev_shot = button("‹", "ghost", lambda: self.player.go(self.player.index - 1), "前の場面")
-        self.pause = button("⏸", "ghost", self.player.toggle, "一時停止 / 再開（スペース）")
-        self.next_shot = button("›", "ghost", lambda: self.player.go(self.player.index + 1), "次の場面")
-        for b in (self.prev_shot, self.pause, self.next_shot):
-            b.setStyleSheet("font-size: 18px; padding: 2px 10px;")
         self.caption = label("", wrap=True)
         self.caption.setStyleSheet(f"font-size: 16px; font-weight: 700; color: {theme.TEXT};")
         self.caption.setMinimumHeight(48)
-        cap.addWidget(self.prev_shot, 0, Qt.AlignmentFlag.AlignVCenter)
-        cap.addWidget(self.pause, 0, Qt.AlignmentFlag.AlignVCenter)
-        cap.addWidget(self.next_shot, 0, Qt.AlignmentFlag.AlignVCenter)
-        cap.addSpacing(6)
-        cap.addWidget(self.caption, 1)
-        cl.addLayout(cap)
+        cl.addWidget(self.caption)
 
         nav = QHBoxLayout()
-        self.back = button("← 戻る", None, lambda: self._go(self.index - 1))
+        self.back = button("← 戻る", None, self._back)
         nav.addWidget(self.back)
         nav.addStretch()
         self.dots = label("")
@@ -358,7 +292,7 @@ class TutorialPage(QWidget):
     def start(self) -> None:
         self._go(0)
 
-    def _go(self, i: int) -> None:
+    def _go(self, i: int, shot: int = 0) -> None:
         pages = content.PAGES
         self.index = max(0, min(i, len(pages) - 1))
         p = pages[self.index]
@@ -366,50 +300,47 @@ class TutorialPage(QWidget):
         self.title.setText(p.title)
         self.body.setText(p.body)
         self.step.setText(f"{self.index + 1} / {len(pages)}")
-        self.player.set_shots(p.shots)
-        many = len(p.shots) > 1
-        for b in (self.prev_shot, self.next_shot):
-            b.setVisible(many)
-        self.back.setVisible(self.index > 0)
         self.dots.setText("  ".join(
             f'<span style="color:{theme.ACCENT if j == self.index else theme.LINE}; font-size:18px;">●</span>'
             for j in range(len(pages))))
-        last = self.index == len(pages) - 1
-        self.next.setText("ホームへ進む" if last else "次へ →")
+        self.player.set_shots(p.shots, shot if shot >= 0 else len(p.shots) - 1)
 
     def _shot_changed(self, i: int) -> None:
         shots = self.player.shots
         if shots:
             n = f'<span style="color:{theme.SUB}; font-weight:400;">{i + 1}/{len(shots)}　</span>' if len(shots) > 1 else ""
             self.caption.setText(n + shots[i].caption)
-
-    def _state_changed(self) -> None:
-        p = self.player
-        self.pause.setText("↺" if p.ended else ("▶" if p.paused else "⏸"))
-        self.pause.setToolTip("はじめからもう一度" if p.ended else "一時停止 / 再開（スペース）")
-        self.prev_shot.setEnabled(p.index > 0)
-        self.next_shot.setEnabled(p.index < len(p.shots) - 1)
+        first = self.index == 0 and i == 0
+        last = self.index == len(content.PAGES) - 1 and i >= len(shots) - 1
+        self.back.setVisible(not first)
+        self.next.setText("ホームへ進む" if last else "次へ →")
 
     def _next(self) -> None:
-        if self.index < len(content.PAGES) - 1:
+        """今のページに次の場面があればそこへ、無ければ次のページへ。最後まで来たら終える。"""
+        if self.player.index < len(self.player.shots) - 1:
+            self.player.go(self.player.index + 1)
+        elif self.index < len(content.PAGES) - 1:
             self._go(self.index + 1)
         else:
             self._finish()
 
+    def _back(self) -> None:
+        if self.player.index > 0:
+            self.player.go(self.player.index - 1)
+        elif self.index > 0:
+            self._go(self.index - 1, shot=-1)
+
     def _finish(self) -> None:
         """終える・スキップする。ホームへ戻り、もう一度見る場所（「チュートリアル」ボタン）を指して知らせる。"""
         settings.set_flag(content.SEEN_FLAG, True)
-        self.player.set_paused(True)
         self.win.show_home()
         self.win.home.show_tutorial_hint()
 
     def keyPressEvent(self, e):
-        if e.key() == Qt.Key.Key_Right:
+        if e.key() in (Qt.Key.Key_Right, Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
             self._next()
         elif e.key() == Qt.Key.Key_Left:
-            self._go(self.index - 1)
-        elif e.key() == Qt.Key.Key_Space:
-            self.player.toggle()
+            self._back()
         elif e.key() == Qt.Key.Key_Escape:
             self._finish()
         else:
