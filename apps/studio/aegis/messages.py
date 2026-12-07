@@ -17,7 +17,7 @@ def _log_hint() -> str:
 def explain(e: BaseException) -> str:
     """例外を「原因。次にやること。」の 1〜2 文にする。"""
     if isinstance(e, MemoryError):
-        return "メモリが足りませんでした。ほかのアプリを閉じてから、メニューの「解析し直す」を押してください。"
+        return "メモリが足りませんでした。ほかのアプリを閉じてから、メニューの「最初から解析し直す」を押してください。"
     if isinstance(e, OSError) and e.errno == errno.ENOSPC:
         return "ディスクの空き容量が足りません。不要なファイルや古い試合を消してから、もう一度試してください。"
     if isinstance(e, PermissionError):

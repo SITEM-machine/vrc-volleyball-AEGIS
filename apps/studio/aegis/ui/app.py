@@ -126,7 +126,7 @@ class MatchCard(Card):
         if st in ("stopped", "error"):
             menu.addAction("解析を再開する", lambda: self.win.queue.enqueue(m, front=True))
         if (m.work_dir / "detections.npz").exists():
-            menu.addAction("ラリーの提案を作り直す", self._redo_proposal)
+            menu.addAction("ラリーと得点の判定だけやり直す", self._redo_proposal)
         menu.addAction("最初から解析し直す", self._redo_all)
         menu.addSeparator()
         menu.addAction("試合を削除", self._delete)
@@ -147,7 +147,7 @@ class MatchCard(Card):
 
     def _redo_proposal(self):
         m = self.m
-        if QMessageBox.question(self, "提案を作り直す", "ラリー・プレー・決まり手を作り直します。\n手で直した内容は消えます。よろしいですか？") != QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, "ラリーと得点の判定だけやり直す", "ラリー・プレー・決まり手を作り直します。\n手で直した内容は消えます。よろしいですか？") != QMessageBox.StandardButton.Yes:
             return
         if m.rallies_path.exists():
             m.rallies_path.unlink()
@@ -190,19 +190,19 @@ class HomePage(QWidget):
         root.setContentsMargins(36, 28, 36, 20)
         head = QHBoxLayout()
         col = QVBoxLayout()
-        col.addWidget(label("試合", "title"))
-        col.addWidget(label("録画を取り込むと、ラリー・得点・選手の動きを自動でまとめます。", "sub"))
+        col.addWidget(label("ホーム", "title"))
+        col.addWidget(label("試合の録画を解析すると、ラリー・得点・選手の動きを自動でまとめます。", "sub"))
         head.addLayout(col)
         head.addStretch()
         # 使い方の紹介と撮影の準備（OBS・Spout2・録画設定）はそれぞれの画面にまとめる（ADR 0199）
-        self.tutorial_button = button("チュートリアル", "ghost", win.show_tutorial, tip="使い方を最初から紹介します")
+        self.tutorial_button = button("使い方", "ghost", win.show_tutorial, tip="撮影の準備から見直しまでの流れを、実際の画面で紹介します")
         head.addWidget(self.tutorial_button)
-        self.setup_button = button("撮影の準備", "ghost", win.show_setup, tip="OBS と録画の設定を確かめます")
+        self.setup_button = button("撮影の準備", "ghost", win.show_setup, tip="試合を録画できるように、OBS と VRChat を整えます（最初の 1 回だけ）")
         head.addWidget(self.setup_button)
         # OBS の録画と VRChat のカメラをまとめて操作する（ADR 0206）
-        self.capture_button = button("撮影", "ghost", win.show_capture, tip="OBS の録画と VRChat のカメラをまとめて操作します")
+        self.capture_button = button("試合を録画する", "ghost", win.show_capture, tip="OBS の録画と VRChat のカメラをまとめて操作します")
         head.addWidget(self.capture_button)
-        self.import_button = button("＋  試合を取り込む", "primary", win.show_import)
+        self.import_button = button("＋  録画を解析する", "primary", win.show_import)
         head.addWidget(self.import_button)
         root.addLayout(head)
         root.addSpacing(16)
@@ -230,7 +230,7 @@ class HomePage(QWidget):
         t = label("まだ試合がありません", "h2")
         t.setAlignment(Qt.AlignmentFlag.AlignCenter)
         el.addWidget(t)
-        s = label("VRC Volleyball の録画（左に見下ろし・右に横の 2 画面）を取り込んでみましょう。", "sub", wrap=True)
+        s = label("VRC Volleyball の録画（左に見下ろし・右に横の 2 画面）を解析してみましょう。「＋ 録画を解析する」から始められます。", "sub", wrap=True)
         s.setAlignment(Qt.AlignmentFlag.AlignCenter)
         el.addWidget(s)
         root.addWidget(self.empty)
@@ -242,18 +242,18 @@ class HomePage(QWidget):
         foot.setSpacing(6)
         foot.addStretch()
         # 不具合や要望は GitHub の Issue になる（ADR 0204）。ほかのボタンと見分けやすいよう、アイコン付きの丸いボタンにする
-        self.inquiry_button = button("💬  問い合わせ", "help", win.show_inquiry, tip="不具合の報告や要望を送ります")
+        self.inquiry_button = button("💬  不具合・要望を送る", "help", win.show_inquiry, tip="不具合の報告や要望を送ります")
         foot.addWidget(self.inquiry_button)
         foot.addSpacing(14)
         # 新しい版が見つかって「あとで」にしたときは、ここを「更新する」に変えて残す（閉じたら消える通知にしない）
-        self.update_button = button("↻ 更新を確認", "ghost", win.on_update_button)
+        self.update_button = button("↻ 最新版にする", "ghost", win.on_update_button)
         foot.addWidget(self.update_button)
         self.version_label = label(f"v{__version__}", "sub")
         # 問い合わせに書けるよう、版は選んで写せるようにする
         self.version_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.version_label.setToolTip("今の版")
         foot.addWidget(self.version_label)
-        # 文字が「確認しています…」「⬇ v0.x.y に更新」に変わっても、問い合わせボタンの位置が動かないよう幅を取っておく
+        # 文字が「新しい版を探しています…」「⬇ v0.x.y に更新」に変わっても、問い合わせボタンの位置が動かないよう幅を取っておく
         self.update_button.setText("⬇ v00.00.00 に更新")
         self.update_button.setStyleSheet("font-weight: 700;")
         self.update_button.setMinimumWidth(self.update_button.sizeHint().width())
@@ -271,12 +271,12 @@ class HomePage(QWidget):
             b.setToolTip("新しい版があります。押すと更新します")
             b.setStyleSheet(f"color: {theme.ACCENT_DARK}; font-weight: 700; text-align: right;")
         elif state == "checking":
-            b.setText("↻ 確認しています…")
+            b.setText("↻ 新しい版を探しています…")
             b.setToolTip("")
             b.setStyleSheet("text-align: right;")
         else:
-            b.setText("↻ 更新を確認")
-            b.setToolTip("新しい版が出ていないか確かめます")
+            b.setText("↻ 最新版にする")
+            b.setToolTip("新しい版が出ていないか探し、あれば更新します")
             b.setStyleSheet("text-align: right;")  # 版のすぐ隣に寄せる
         b.setEnabled(state != "checking")
 
@@ -354,7 +354,7 @@ class DropZone(Card):
         for text, role, style in [
             ("🎬", None, "font-size: 56px;"),
             ("録画ファイル（mp4）をここにドラッグ", "h2", ""),
-            ("またはクリックしてファイルを選ぶ", "sub", ""),
+            ("またはクリックして録画を選ぶ", "sub", ""),
             ("左に見下ろし・右に横の 2 画面が並んだ録画（3840×1080 など）", "sub", ""),
         ]:
             lb = label(text, role)
@@ -417,10 +417,10 @@ class ImportPage(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(36, 22, 36, 24)
         head = QHBoxLayout()
-        head.addWidget(button("←  もどる", "ghost", self._back))
+        head.addWidget(button("←  ホームへ", "ghost", self._back))
         head.addStretch()
         root.addLayout(head)
-        root.addWidget(label("試合を取り込む", "title"))
+        root.addWidget(label("録画を解析する", "title"))
         self.steps = label("", "sub")
         root.addWidget(self.steps)
         root.addSpacing(10)
@@ -442,7 +442,7 @@ class ImportPage(QWidget):
         self.latest_label = label("", "sub", wrap=True)
         col.addWidget(self.latest_label)
         lc.addLayout(col, 1)
-        lc.addWidget(button("これを取り込む", "primary", lambda: self.latest and self._load(str(self.latest))))
+        lc.addWidget(button("この録画を選ぶ", "primary", lambda: self.latest and self._load(str(self.latest))))
         pkl.addWidget(self.latest_card)
         self.latest: Path | None = None
         self.drop = DropZone(self._load)
@@ -485,8 +485,8 @@ class ImportPage(QWidget):
         col.addWidget(label("② 試合のはじまりと終わり", "h2"))
         col.addWidget(label("試合が始まる場面・終わる場面まで動かして、ボタンを押してください。", "sub"))
         bl.addLayout(col, 1)
-        self.start_btn = button("ここからはじまる", None, self._set_start)
-        self.end_btn = button("ここで終わる", None, self._set_end)
+        self.start_btn = button("ここを試合のはじまりにする", None, self._set_start)
+        self.end_btn = button("ここを試合の終わりにする", None, self._set_end)
         bl.addWidget(self.start_btn)
         bl.addWidget(self.end_btn)
         pl.addWidget(bounds)
@@ -611,8 +611,8 @@ class ImportPage(QWidget):
     def _update_bounds(self):
         if self.info:
             fps = self.info.fps
-            self.start_btn.setText(f"ここからはじまる\n{fmt_time(self.start, fps)[:5]}")
-            self.end_btn.setText(f"ここで終わる\n{fmt_time(self.end, fps)[:5]}")
+            self.start_btn.setText(f"ここを試合のはじまりにする\n{fmt_time(self.start, fps)[:5]}")
+            self.end_btn.setText(f"ここを試合の終わりにする\n{fmt_time(self.end, fps)[:5]}")
 
     def _commit(self):
         if not self.info or not self.path:
@@ -792,8 +792,8 @@ class MainWindow(QMainWindow):
         if manual:
             self.home.set_update_state("checking")
             th.finished.connect(lambda: self._pending_update is None and self.home.set_update_state("idle"))
-            th.latest.connect(lambda: QMessageBox.information(self, "更新", f"最新の版です（{__version__}）。"))
-            th.failed.connect(lambda msg: QMessageBox.warning(self, "更新", msg))
+            th.latest.connect(lambda: QMessageBox.information(self, "最新版にする", f"最新の版です（{__version__}）。"))
+            th.failed.connect(lambda msg: QMessageBox.warning(self, "最新版にする", msg))
         else:  # 起動時の確認で失敗しても知らせない（オフラインでもそのまま使える）
             th.failed.connect(lambda msg: logging.getLogger(__name__).info("起動時の更新確認: %s", msg))
         th.finished.connect(lambda: setattr(self, "_update_thread", None))
@@ -806,21 +806,21 @@ class MainWindow(QMainWindow):
         notes = f"\n\n{r.notes}" if r.notes else ""
         busy = "\n解析中の試合は、次に起動したとき続きから進みます。" if self.queue.current else ""
         if QMessageBox.question(
-            self, "更新",
+            self, "最新版にする",
             f"新しい版 {r.version} があります（今は {__version__}）。{notes}\n\n"
             f"今すぐ更新しますか？ 更新のあいだ AEGIS は閉じ、終わると開き直します。{busy}",
         ) != QMessageBox.StandardButton.Yes:
             return
         th = _UpdateDownloadThread(r)
         dlg = QProgressDialog(f"版 {r.version} を落としています…", "取りやめる", 0, 1000, self)
-        dlg.setWindowTitle("更新")
+        dlg.setWindowTitle("最新版にする")
         dlg.setWindowModality(Qt.WindowModality.WindowModal)
         dlg.setMinimumDuration(0)
         dlg.setAutoClose(False)
         dlg.setAutoReset(False)
         dlg.canceled.connect(lambda: setattr(th, "cancelled", True))
         th.progressed.connect(dlg.setValue)
-        th.failed.connect(lambda msg: QMessageBox.warning(self, "更新", msg))
+        th.failed.connect(lambda msg: QMessageBox.warning(self, "最新版にする", msg))
         th.finished.connect(lambda: self._install_update(th, dlg))
         self._download_thread = th  # 終わるまで参照を持つ
         th.start()
@@ -839,7 +839,7 @@ class MainWindow(QMainWindow):
             update.launch_installer(th.path)
         except OSError as e:
             dlg.close()
-            QMessageBox.warning(self, "更新", f"インストーラーを起動できませんでした。\n{e}\n\n場所: {th.path}")
+            QMessageBox.warning(self, "最新版にする", f"インストーラーを起動できませんでした。\n{e}\n\n場所: {th.path}")
             return
         dlg.close()
         self.close()

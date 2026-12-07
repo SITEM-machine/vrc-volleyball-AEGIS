@@ -48,11 +48,11 @@ class InquiryPage(QWidget):
         root.setContentsMargins(36, 28, 36, 20)
         head = QHBoxLayout()
         col = QVBoxLayout()
-        col.addWidget(label("問い合わせ", "title"))
+        col.addWidget(label("不具合・要望を送る", "title"))
         col.addWidget(label("不具合の報告や要望を送れます。送った内容は開発チームが確かめ、直すときは新しい版でお知らせします。",
                             "sub", wrap=True))
         head.addLayout(col, 1)
-        head.addWidget(button("ホームへ", "ghost", win.show_home))
+        head.addWidget(button("←  ホームへ", "ghost", win.show_home))
         root.addLayout(head)
         root.addSpacing(16)
 
@@ -125,7 +125,7 @@ class InquiryPage(QWidget):
         q = self._current()
         errs = inquiry.validate(q)
         if errs:
-            QMessageBox.warning(self, "問い合わせ", "\n".join(errs))
+            QMessageBox.warning(self, "不具合・要望を送る", "\n".join(errs))
             return
         if not inquiry.relay_enabled():
             self._open_browser(q)
@@ -148,10 +148,10 @@ class InquiryPage(QWidget):
 
     def _sent(self, s) -> None:
         box = QMessageBox(self)
-        box.setWindowTitle("問い合わせ")
+        box.setWindowTitle("不具合・要望を送る")
         box.setText(f"送りました（受付番号 #{s.number}）。ありがとうございます。\n"
                     "進み具合は GitHub の Issue で見られます。")
-        open_btn = box.addButton("Issue を開く", QMessageBox.ButtonRole.ActionRole)
+        open_btn = box.addButton("送った内容を見る", QMessageBox.ButtonRole.ActionRole)
         box.addButton("閉じる", QMessageBox.ButtonRole.AcceptRole)
         box.exec()
         if box.clickedButton() is open_btn:
@@ -162,7 +162,7 @@ class InquiryPage(QWidget):
 
     def _failed(self, q: inquiry.Inquiry, msg: str) -> None:
         if QMessageBox.question(
-            self, "問い合わせ",
+            self, "不具合・要望を送る",
             f"{msg}\n\n代わりに GitHub の Issue を書く画面をブラウザで開きますか？（GitHub のアカウントが要ります）",
         ) == QMessageBox.StandardButton.Yes:
             self._open_browser(q)

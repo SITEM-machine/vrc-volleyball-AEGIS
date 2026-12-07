@@ -109,8 +109,9 @@ class SetupPage(QWidget):
         col.addWidget(label("上から順に進めると、AEGIS に取り込める形で試合を録画できるようになります。"
                             "済んだ手順には ✓ が付きます。", "sub", wrap=True))
         head.addLayout(col, 1)
-        head.addWidget(button("もう一度確かめる", "ghost", self.refresh))
-        head.addWidget(button("ホームへ", "ghost", win.show_home))
+        head.addWidget(button("終えた手順に ✓ を付ける", "ghost", self.refresh,
+                              tip="OBS や Spout2 を入れ終えたら押してください。済んだ手順に ✓ が付きます"))
+        head.addWidget(button("←  ホームへ", "ghost", win.show_home))
         root.addLayout(head)
         root.addSpacing(16)
 
@@ -123,20 +124,20 @@ class SetupPage(QWidget):
         steps.setContentsMargins(0, 0, 0, 0)
 
         self.s_obs = _Step(1, "OBS Studio を入れる")
-        self.b_obs = self.s_obs.add_action(button("入手ページを開く", "primary", self._open_obs_download))
+        self.b_obs = self.s_obs.add_action(button("OBS Studio を入手する", "primary", self._open_obs_download, tip="入手ページをブラウザで開きます"))
         self.s_spout = _Step(2, "Spout2 プラグインを入れる")
-        self.b_spout = self.s_spout.add_action(button("入手ページを開く", "primary", self._open_spout_download))
+        self.b_spout = self.s_spout.add_action(button("Spout2 を入手する", "primary", self._open_spout_download, tip="入手ページをブラウザで開きます"))
         self.s_profile = _Step(3, "AEGIS の録画設定を OBS に入れる")
-        self.b_profile = self.s_profile.add_action(button("設定を入れる", "primary", self._install))
+        self.b_profile = self.s_profile.add_action(button("OBS を AEGIS 用に設定する", "primary", self._install))
         self.s_vrc = _Step(4, "VRChat のカメラを用意する")
-        self.b_vrc = self.s_vrc.add_action(button("カメラのパスを用意する", "primary", self._install_camera))
-        self.b_vrc_copy = self.s_vrc.add_action(button("場所をコピー", None, self._copy_camera_path))
+        self.b_vrc = self.s_vrc.add_action(button("2 視点のカメラ位置を用意する", "primary", self._install_camera))
+        self.b_vrc_copy = self.s_vrc.add_action(button("VRChat に貼る場所をコピー", None, self._copy_camera_path))
         self.s_folder = _Step(5, "録画の保存先を決める")
-        self.b_folder_open = self.s_folder.add_action(button("フォルダを開く", None, self._open_folder))
-        self.b_folder = self.s_folder.add_action(button("変える…", None, self._choose_folder))
+        self.b_folder_open = self.s_folder.add_action(button("録画のフォルダを開く", None, self._open_folder))
+        self.b_folder = self.s_folder.add_action(button("保存先を変える…", None, self._choose_folder))
         self.s_check = _Step(6, "テスト録画で確かめる")
-        self.b_check_latest = self.s_check.add_action(button("最新の録画で確かめる", "primary", self._check_latest))
-        self.b_check_pick = self.s_check.add_action(button("ファイルを選ぶ…", None, self._check_pick))
+        self.b_check_latest = self.s_check.add_action(button("最新の録画が使えるか確かめる", "primary", self._check_latest))
+        self.b_check_pick = self.s_check.add_action(button("ほかの録画で確かめる…", None, self._check_pick))
         self._check_thread: _CheckThread | None = None
         self._check_result: tuple[Path, list] | None = None
         for s in (self.s_obs, self.s_spout, self.s_profile, self.s_vrc, self.s_folder, self.s_check):
@@ -183,7 +184,7 @@ class SetupPage(QWidget):
             self.s_profile.set_state(
                 True, "入っています",
                 f"録画方式: {obs.encoder_label(r.encoder)}。解像度 3840×1080・60fps、左に見下ろし・右に横の並びで録画します。")
-            self.b_profile.setText("入れ直す")
+            self.b_profile.setText("設定をやり直す")
             self.b_profile.setProperty("kind", "ghost")
         elif r.exe is None:
             self.s_profile.set_state(False, "先に OBS Studio を入れてください", blocked=True)
@@ -192,7 +193,7 @@ class SetupPage(QWidget):
                 False, "まだ入っていません",
                 "解像度・fps・画面の並びを AEGIS に合わせた設定を OBS に入れます。"
                 "この PC のグラフィックスに合う録画方式も自動で選びます。OBS は閉じておいてください。")
-            self.b_profile.setText("設定を入れる")
+            self.b_profile.setText("OBS を AEGIS 用に設定する")
             self.b_profile.setProperty("kind", "primary")
         self.b_profile.style().unpolish(self.b_profile)
         self.b_profile.style().polish(self.b_profile)
@@ -204,9 +205,9 @@ class SetupPage(QWidget):
                 "<ol style='margin:4px 0 0 -20px;'>"
                 "<li>VRChat の設定で <b>OSC</b> を有効にする（最初の 1 回だけ）</li>"
                 "<li>カメラドリーのメニューで <b>ストリーミング</b> を <b>複数</b>、カメラの <b>アンカー</b> を <b>ワールド</b> にする（最初の 1 回だけ）</li>"
-                "<li>VRC Volleyball のワールドに入ってカメラを開き、ホームの <b>撮影</b> で「まとめて準備する」を押す。"
+                "<li>VRC Volleyball のワールドに入ってカメラを開き、ホームの <b>試合を録画する</b> で「録画できる状態にする」を押す。"
                 "ストリームと Spout の ON、パスの読み込みと再生はアプリが行います</li>"
-                "<li>手で読み込むときは、カメラドリーの <b>Advanced</b> → <b>インポート</b> に、右の「場所をコピー」で入れた場所を貼り付けます</li>"
+                "<li>手で読み込むときは、カメラドリーの <b>Advanced</b> → <b>インポート</b> に、右の「VRChat に貼る場所をコピー」で写した場所を貼り付けます</li>"
                 "<li>ドリーを動かすと、見下ろしが VRCSender1、横が VRCSender2 として OBS に届きます</li>"
                 "</ol>" + VRC_PLUS_NOTE)
         else:
@@ -228,7 +229,7 @@ class SetupPage(QWidget):
         self._refresh_check()
 
         if r.remaining == 0:
-            self.done_text.setText("<b>準備ができました。</b> ホームの「撮影」から、OBS と VRChat のカメラをまとめて動かして録画できます。")
+            self.done_text.setText("<b>準備ができました。</b> ホームの「試合を録画する」から、OBS と VRChat のカメラをまとめて動かして録画できます。")
         else:
             self.done_text.setText(f"あと {r.remaining} つで準備ができます。")
         self.b_launch.setEnabled(r.exe is not None)
@@ -262,7 +263,7 @@ class SetupPage(QWidget):
 
     def _check_pick(self) -> None:
         start = str(self.r.record_dir or obs.default_record_dir())
-        f, _ = QFileDialog.getOpenFileName(self, "テスト録画", start, "録画 (*.mp4);;すべて (*.*)")
+        f, _ = QFileDialog.getOpenFileName(self, "ほかの録画で確かめる", start, "録画 (*.mp4);;すべて (*.*)")
         if f:
             self._run_check(Path(f))
 
@@ -336,10 +337,10 @@ class SetupPage(QWidget):
             "VRChat のカメラドリーで「Advanced」→「インポート」を開き、貼り付けてください。")
 
     def _choose_folder(self) -> None:
-        if not self._obs_closed("変える…"):
+        if not self._obs_closed("保存先を変える…"):
             return
         start = str(self.r.record_dir or obs.default_record_dir())
-        d = QFileDialog.getExistingDirectory(self, "録画の保存先", start)
+        d = QFileDialog.getExistingDirectory(self, "保存先を変える", start)
         if not d:
             return
         try:
