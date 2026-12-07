@@ -23,7 +23,7 @@ from ..paths import migrate_legacy_home
 from ..project import CopyCancelled, Match, list_matches
 from . import theme
 from .instance import acquire_app_mutex, release_app_mutex
-from .components import Card, RangeSlider, Thumbnailer, button, label, match_thumbnail
+from .components import Callout, Card, RangeSlider, Thumbnailer, button, label, match_thumbnail
 from .inquiry import InquiryPage
 from .review import ReviewPage
 from .capture import CapturePage
@@ -197,14 +197,18 @@ class HomePage(QWidget):
         head.addWidget(label(f"v{__version__}", "sub"))
         head.addWidget(button("更新を確認", "ghost", lambda: win.check_update(manual=True)))
         # 使い方の紹介と撮影の準備（OBS・Spout2・録画設定）はそれぞれの画面にまとめる（ADR 0199）
-        head.addWidget(button("チュートリアル", "ghost", win.show_tutorial, tip="使い方を最初から紹介します"))
+        self.tutorial_button = button("チュートリアル", "ghost", win.show_tutorial, tip="使い方を最初から紹介します")
+        head.addWidget(self.tutorial_button)
         self.setup_button = button("撮影の準備", "ghost", win.show_setup, tip="OBS と録画の設定を確かめます")
         head.addWidget(self.setup_button)
         # OBS の録画と VRChat のカメラをまとめて操作する（ADR 0206）
-        head.addWidget(button("撮影", "ghost", win.show_capture, tip="OBS の録画と VRChat のカメラをまとめて操作します"))
+        self.capture_button = button("撮影", "ghost", win.show_capture, tip="OBS の録画と VRChat のカメラをまとめて操作します")
+        head.addWidget(self.capture_button)
         # 不具合や要望は GitHub の Issue になる（ADR 0204）
-        head.addWidget(button("問い合わせ", "ghost", win.show_inquiry, tip="不具合の報告や要望を送ります"))
-        head.addWidget(button("＋  試合を取り込む", "primary", win.show_import))
+        self.inquiry_button = button("問い合わせ", "ghost", win.show_inquiry, tip="不具合の報告や要望を送ります")
+        head.addWidget(self.inquiry_button)
+        self.import_button = button("＋  試合を取り込む", "primary", win.show_import)
+        head.addWidget(self.import_button)
         root.addLayout(head)
         root.addSpacing(16)
 
@@ -236,6 +240,12 @@ class HomePage(QWidget):
         el.addWidget(s)
         root.addWidget(self.empty)
         root.addStretch()
+
+        # チュートリアルを終えたあと、もう一度見る場所を指して知らせる
+        self.hint = Callout(self, tutorial.REOPEN_HINT)
+
+    def show_tutorial_hint(self) -> None:
+        self.hint.point_at(self.tutorial_button)
 
     # ------------------------------------------------------------------ OBS
     def refresh_obs(self) -> None:
@@ -708,6 +718,7 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentWidget(self.capture_page)
 
     def show_tutorial(self):
+        self.home.hint.dismiss()
         self.tutorial_page.start()
         self.stack.setCurrentWidget(self.tutorial_page)
         self.tutorial_page.setFocus()

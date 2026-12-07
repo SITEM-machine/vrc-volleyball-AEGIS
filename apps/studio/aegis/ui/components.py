@@ -6,8 +6,8 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QObject, QPoint, QRect, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QButtonGroup, QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QSizePolicy, QSlider, QStyle,
     QStyleOptionSlider, QWidget,
@@ -62,6 +62,82 @@ class Card(QFrame):
         if e.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit()
         super().mouseReleaseEvent(e)
+
+
+
+class Callout(QWidget):
+    """画面の部品を上から指す吹き出し（例: チュートリアルを終えたあと「ここからもう一度見られます」）。
+
+    親の上に重ねて出し、「わかった」を押すか、親の画面を離れるか、しばらくすると消える。
+    """
+
+    ARROW = 12
+    STAY_MS = 30000
+
+    def __init__(self, parent: QWidget, text: str):
+        super().__init__(parent)
+        self._anchor: QWidget | None = None
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(18, 12 + self.ARROW, 12, 12)
+        lay.setSpacing(12)
+        self.text = QLabel(text)
+        self.text.setStyleSheet("color: white; font-size: 14px; font-weight: 700; background: transparent;")
+        lay.addWidget(self.text)
+        ok = QPushButton("わかった")
+        ok.setCursor(Qt.CursorShape.PointingHandCursor)
+        ok.setStyleSheet("QPushButton { background: white; color: %s; border: none; border-radius: 8px;"
+                         " padding: 6px 12px; font-weight: 700; } QPushButton:hover { background: %s; }"
+                         % (theme.ACCENT_DARK, theme.BG))
+        ok.clicked.connect(self.dismiss)
+        lay.addWidget(ok)
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self.dismiss)
+        parent.installEventFilter(self)
+        self.hide()
+
+    def point_at(self, w: QWidget) -> None:
+        self._anchor = w
+        self.adjustSize()
+        self._place()
+        self.show()
+        self.raise_()
+        self._timer.start(self.STAY_MS)
+
+    def dismiss(self) -> None:
+        self._anchor = None
+        self._timer.stop()
+        self.hide()
+
+    def _place(self) -> None:
+        if self._anchor is None:
+            return
+        p = self.parentWidget()
+        a = self._anchor.mapTo(p, QPoint(self._anchor.width() // 2, self._anchor.height()))
+        x = min(max(8, a.x() - self.width() // 2), p.width() - self.width() - 8)
+        self.move(x, a.y() + 4)
+        self._tip_x = a.x() - x
+        self.update()
+
+    def eventFilter(self, obj, e):
+        if obj is self.parentWidget():
+            if e.type() == QEvent.Type.Resize:
+                self._place()
+            elif e.type() == QEvent.Type.Hide:
+                self.dismiss()
+        return False
+
+    def paintEvent(self, _e):
+        pa = QPainter(self)
+        pa.setRenderHint(QPainter.RenderHint.Antialiasing)
+        body = QRectF(0, self.ARROW, self.width(), self.height() - self.ARROW)
+        path = QPainterPath()
+        path.addRoundedRect(body, 12, 12)
+        tx = float(min(max(20, getattr(self, "_tip_x", self.width() / 2)), self.width() - 20))
+        tri = QPainterPath()
+        tri.addPolygon(QPolygonF([QPointF(tx - self.ARROW, self.ARROW + 1), QPointF(tx, 0),
+                                  QPointF(tx + self.ARROW, self.ARROW + 1)]))
+        pa.fillPath(path.united(tri), QColor(theme.ACCENT))
 
 
 class FlowLayout(QLayout):

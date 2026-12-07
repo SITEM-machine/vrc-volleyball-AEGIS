@@ -4,12 +4,41 @@ from aegis import tutorial
 
 def test_pages_cover_the_flow():
     titles = [p.title for p in tutorial.PAGES]
-    assert len(titles) >= 4
-    assert any("準備" in t for t in titles)
-    assert any("取り込む" in t for t in titles)
-    assert any("見直す" in t for t in titles)
-    assert sum(p.action == "setup" for p in tutorial.PAGES) >= 1
+    assert len(titles) >= 6
+    for word in ("準備", "VRChat", "撮影", "取り込む", "見直す", "困った"):
+        assert any(word in t for t in titles), word
 
 
 def test_vrchat_page_mentions_vrchat_plus():
     assert any("VRChat+" in p.body for p in tutorial.PAGES)
+
+
+def test_every_page_shows_real_screens():
+    """文字だけのページを作らない。どのページにも画面の絵がある。"""
+    for p in tutorial.PAGES:
+        assert p.shots, p.title
+
+
+def test_shots_and_targets_exist():
+    """絵のファイルと、示す場所（targets.json）が揃っている。画面を変えたら撮り直す。"""
+    for p in tutorial.PAGES:
+        for s in p.shots:
+            assert tutorial.frames(s), s.image
+            if s.clip:
+                assert len(tutorial.frames(s)) >= 8, s.image
+            if s.target:
+                r = tutorial.target_rect(s)
+                assert r is not None, (s.image, s.target)
+                x, y, w, h = r
+                assert 0 <= x < 1 and 0 <= y < 1 and 0 < w <= 1 and 0 < h <= 1, (s.image, s.target, r)
+
+
+def test_tutorial_does_not_jump_to_other_screens():
+    """チュートリアルの中から別の画面へ移らない（戻ってきにくいため）。Page に移り先を持たせない。"""
+    assert not hasattr(tutorial.Page, "action")
+
+
+def test_last_page_tells_where_to_reopen():
+    last = tutorial.PAGES[-1]
+    assert "チュートリアル" in last.body
+    assert any(s.target == "tutorial_button" for s in last.shots)
