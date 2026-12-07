@@ -603,6 +603,7 @@ class ImportPage(QWidget):
             fps = self.info.fps
             self.start_btn.setText(f"ここを試合のはじまりにする\n{fmt_time(self.start, fps)[:5]}")
             self.end_btn.setText(f"ここを試合の終わりにする\n{fmt_time(self.end, fps)[:5]}")
+            self.slider.set_range_marks(self.start, self.end)  # 選んだ範囲を上のバーに色で示す
 
     def _commit(self):
         if not self.info or not self.path:
