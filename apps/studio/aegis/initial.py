@@ -1,22 +1,18 @@
 """トスの直前に、守る側の 4 人（ブロック 1 人・ディグ 3 人）が立っているべき位置（理想初期位置）。
 
-トスの時点では、どちらのサイドから打たれるかはまだ分からない。そこで、上のサイドから打たれたときの
-理想位置（理想レシーブ位置・理想ブロック位置）と、下のサイドから打たれたときの理想位置を、トスの接触点の
-横の位置で線形に混ぜる。サイドライン上のトスならそちら側の理想位置そのもの、横の真ん中（9 マス）なら
-ちょうど中間。コートの外からのトスはサイドライン上とみなす。
+前衛 2 人（ブロック・逆サイド前衛）と後衛 2 人（対角後衛・ストレート）は、それぞれ 2 人で左右の半面を
+受け持つ。受け持つ側は、ラリー開始時に立っていた側（右サイドでスポーンしたら右サイド）。理想初期位置の横軸は、
+セッター（トスの接触点）と自分の側のサイドラインのちょうど中間で、センターからサイドの 1 マス目の端まで
+（上の側なら横 1〜9、下の側なら 9〜17 マス）に収める。開始位置より逆サイドへ行く意味は無いので、センターは越えない。
+ネットからの距離は前衛 2.5 マス（ネットから 2〜3 マス）、後衛 7.5 マス（アタックラインから 1〜2 マス後ろ）。
 
-- 逆サイド前衛は、どちらのサイドでも横の真ん中なので動かない。
-- ブロックは、クロスブロックの範囲（横幅 2.5 マス、ネットから 0〜2 マス）ごと寄せる。
-
-後衛 2 人（対角後衛・ストレート）だけは混ぜずに、それぞれラリー開始時に立っていた側の半面（上なら横 0〜9、
-下なら 9〜18 マス）の真ん中（横 4.5 / 13.5 マス）で、アタックラインから 1.5 マス後ろ（ネットから 7.5 マス）に置く。
-ディグの開始位置より逆サイドへ行く意味は無いので、センターは越えない。2 人が同じ側にいたら、サイドラインに
-近い方がその側、もう 1 人は逆側。ラリー開始時の位置が分からない人は、もう 1 人の逆側（2 人とも分からなければ、
-ストレートがトスの側、対角後衛が逆側）。
+- 2 人が同じ側にいたら、サイドラインに近い方がその側、もう 1 人は逆側。
+- ラリー開始時の位置が分からない人は、もう 1 人の逆側。2 人とも分からなければ、ブロックとストレートが
+  トスの側（スパイカー側を守る担当）、逆サイド前衛と対角後衛が逆側。
 
 判定はトスの接触フレームの 0.2 秒前。対象は、次のプレーが同じチームのスパイクになるトスだけ。
 担当は、そのスパイクで理想レシーブ位置が割り当てた担当をそのまま使う（同じ人を「初期 → スパイク時」と追える）。
-位置どおりは、ディグは輪から 1.5 マス、ブロックは範囲から 0.5 マス以内（理想レシーブ位置・理想ブロック位置と同じ）。
+足元円が輪から 1.5 マス以内なら位置どおり。理想初期位置より後ろにいたら「下がりすぎ」。
 
 座標は court の内部座標 (u, v)（マス単位）。
 """
@@ -29,13 +25,15 @@ from .timebase import BASE_FPS, frames
 
 JUDGE_BEFORE = 6  # トスの接触フレームの何コマ前で判定するか（30fps で 0.2 秒）
 TOP, BOTTOM = 0.0, 18.0  # 横軸の上端・下端（サイドライン）
-BACK_ROLES = ("cross", "straight")  # 後衛 2 人
+FRONT_DEPTH = 2.5  # 前衛の理想初期位置の、ネットからの距離（ネットから 2〜3 マスの真ん中）
 BACK_DEPTH = dig.ATTACK_LINE + 1.5  # 後衛の理想初期位置の、ネットからの距離（アタックラインから 1〜2 マス後ろの真ん中）
-
-
-def _weight(toss_v: float) -> float:
-    """下のサイドへの寄り具合（0 = 上のサイドライン、1 = 下のサイドライン）。コートの外は端とみなす。"""
-    return min(max(toss_v, TOP), BOTTOM) / BOTTOM
+# 半面を分け合う 2 人組。先の役がトスの側（2 人とも開始位置が分からないとき）
+PAIRS = (("block", "inner"), ("straight", "cross"))
+# (担当, 表示名, 輪に添える短い名前, ネットからの距離, 未使用, 横にも動くか)。dig.spot に渡す形
+BLOCK_ROW = ("block", "ブロック", "ブロック", FRONT_DEPTH, None, True)
+ROWS = [BLOCK_ROW, *dig.ROLES]
+EDGE = 1.0  # サイドラインから、この内側までしか寄らない（サイドの 1 マス目の端）
+DEPTH = {"block": FRONT_DEPTH, "inner": FRONT_DEPTH, "cross": BACK_DEPTH, "straight": BACK_DEPTH}
 
 
 def _half(v: float) -> float:
@@ -47,9 +45,8 @@ def _other(half: float) -> float:
     return BOTTOM if half == TOP else TOP
 
 
-def back_halves(spawn: dict[str, float | None], toss_v: float) -> dict[str, float]:
-    """後衛 2 人それぞれが受け持つ半面（TOP / BOTTOM）。spawn はラリー開始時の横軸（分からなければ None）。"""
-    known = {r: spawn[r] for r in BACK_ROLES if spawn.get(r) is not None}
+def _pair_halves(pair: tuple[str, str], spawn: dict[str, float | None], toss_v: float) -> dict[str, float]:
+    known = {r: spawn[r] for r in pair if spawn.get(r) is not None}
     if len(known) == 2:
         (r0, v0), (r1, v1) = known.items()
         h0, h1 = _half(v0), _half(v1)
@@ -60,31 +57,31 @@ def back_halves(spawn: dict[str, float | None], toss_v: float) -> dict[str, floa
         return {near: h0, far: _other(h0)}
     if len(known) == 1:
         (r, v), = known.items()
-        other = BACK_ROLES[1] if r == BACK_ROLES[0] else BACK_ROLES[0]
+        other = pair[1] if r == pair[0] else pair[0]
         return {r: _half(v), other: _other(_half(v))}
     h = _half(min(max(toss_v, TOP), BOTTOM))
-    return {"straight": h, "cross": _other(h)}
+    return {pair[0]: h, pair[1]: _other(h)}
 
 
-def targets(side: int, toss_v: float, halves: dict[str, float] | None = None) -> dict[str, tuple[float, float]]:
-    """攻める側が side（-1 左 / +1 右）、トスの接触点の横軸が toss_v、後衛 2 人の受け持つ半面が halves のときの、
-    ディグ担当 3 人の理想初期位置 (u, v)。halves を省くと、ラリー開始時の位置が分からないときの決め方になる。"""
-    w = _weight(toss_v)
-    top, bottom = dig.targets(side, TOP), dig.targets(side, BOTTOM)
-    out = {role: ((1 - w) * top[role][0] + w * bottom[role][0], (1 - w) * top[role][1] + w * bottom[role][1])
-           for role, *_ in dig.ROLES}
-    halves = halves or back_halves({}, toss_v)
-    for role in BACK_ROLES:
-        out[role] = (-side * BACK_DEPTH, (halves[role] + dig.CENTER_V) / 2)
+def halves(spawn: dict[str, float | None], toss_v: float) -> dict[str, float]:
+    """4 人それぞれが受け持つ半面（TOP / BOTTOM）。spawn は担当 → ラリー開始時の横軸（分からなければ無いか None）。"""
+    out: dict[str, float] = {}
+    for pair in PAIRS:
+        out.update(_pair_halves(pair, spawn, toss_v))
     return out
 
 
-def zone(side: int, toss_v: float) -> tuple[tuple[float, float], tuple[float, float]]:
-    """同じく、ブロックの理想初期位置の範囲。(u の範囲, v の範囲)。"""
-    w = _weight(toss_v)
-    us, (t0, t1) = block.zone(side, TOP)
-    _, (b0, b1) = block.zone(side, BOTTOM)
-    return us, ((1 - w) * t0 + w * b0, (1 - w) * t1 + w * b1)
+def targets(side: int, toss_v: float, hv: dict[str, float] | None = None) -> dict[str, tuple[float, float]]:
+    """攻める側が side（-1 左 / +1 右）、トスの接触点の横軸が toss_v、受け持つ側が hv のときの、4 人の理想初期位置 (u, v)。
+    横軸はセッターと自分の側のサイドラインの中間を、センター〜サイドの 1 マス目の端に収めたもの。
+    hv を省くと、ラリー開始時の位置が分からないときの決め方になる。"""
+    hv = hv or halves({}, toss_v)
+    out = {}
+    for role, *_ in ROWS:
+        line = hv[role]
+        lo, hi = sorted((dig.CENTER_V, line + (EDGE if line == TOP else -EDGE)))
+        out[role] = (-side * DEPTH[role], min(max((toss_v + line) / 2, lo), hi))
+    return out
 
 
 def ideal_initials(rally: dict, players: np.ndarray | None, player_ids: list[str],
@@ -95,9 +92,7 @@ def ideal_initials(rally: dict, players: np.ndarray | None, player_ids: list[str
       toss: トスのプレー, attack: 続くスパイクのプレー, frame: トスのフレーム, judge: 判定のフレーム（0.2 秒前）,
       since: 表示を始めるフレーム（トスの前のプレー。なければ判定のフレーム）, defend: 守るチーム,
       side: 攻める側 (-1/+1), toss_v: トスの接触点の横軸（マス）,
-      spots: ディグ担当ごとの dict のリスト（dig.spot と同じ形。逆サイド前衛・対角後衛・ストレートの順）,
-      block: {"zone": 範囲の対角 2 点（ピクセル）, "ideal": 範囲の真ん中（ピクセル）, "who": 担当の人の ID,
-              と block.measure の actual, dist, du, dv, reached（いなければ None / False）}
+      spots: 担当ごとの dict のリスト（dig.spot と同じ形。ブロック・逆サイド前衛・対角後衛・ストレートの順）
     表示は since からトスのフレームの手前まで。トスのあとは理想レシーブ位置に任せる。
     """
     start, end = rally.get("start"), rally.get("end")
@@ -121,27 +116,17 @@ def ideal_initials(rally: dict, players: np.ndarray | None, player_ids: list[str
         judge = max(int(start), f0 - frames(JUDGE_BEFORE, fps))
         since = int(plays[i - 1]["frame"]) if i > 0 else judge
         toss_v = court.to_court(t["x"], t["y"])[1]
-        feet = dig._feet(players, player_ids, defend, judge, fps) if players is not None else {}
-        spawn = {}
+        who = {"block": d.get("blocker"), **{sp["role"]: sp.get("who") for sp in d["spots"]}}
+        feet, spawn = {}, {}
         if players is not None:
+            feet = dig._feet(players, player_ids, defend, judge, fps)
             at_start = dig._feet(players, player_ids, defend, int(start), fps)
-            for row, sp in zip(dig.ROLES, d["spots"]):
-                if row[0] in BACK_ROLES and sp.get("who") in at_start:
-                    spawn[row[0]] = at_start[sp["who"]][1]
-        spots_uv = targets(side, toss_v, back_halves(spawn, toss_v))
-        spots = []
-        for row, sp in zip(dig.ROLES, d["spots"]):
-            pid = sp.get("who")
-            spots.append(dig.spot(row, spots_uv[row[0]], pid, feet.get(pid) if pid else None, side))
-        (u0, u1), (v0, v1) = zone(side, toss_v)
-        blk = {"zone": (court.to_pixel(u0, v0), court.to_pixel(u1, v1)),
-               "ideal": court.to_pixel((u0 + u1) / 2, (v0 + v1) / 2), "who": d.get("blocker"),
-               "actual": None, "dist": None, "du": None, "dv": None, "reached": False}
-        if blk["who"] is not None and blk["who"] in feet:
-            blk.update(block.measure(feet[blk["who"]], ((u0, u1), (v0, v1)), side))
+            spawn = {role: at_start[pid][1] for role, pid in who.items() if pid in at_start}
+        spots_uv = targets(side, toss_v, halves(spawn, toss_v))
+        spots = [dig.spot(row, spots_uv[row[0]], who.get(row[0]), feet.get(who.get(row[0])), side) for row in ROWS]
         out.append({
             "toss": t, "attack": a, "frame": f0, "judge": judge, "since": min(since, judge),
-            "defend": defend, "side": side, "toss_v": toss_v, "spots": spots, "block": blk,
+            "defend": defend, "side": side, "toss_v": toss_v, "spots": spots,
         })
     return out
 

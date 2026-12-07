@@ -118,18 +118,10 @@ class VideoView(QWidget):
                 p.drawText(QPointF(pt.x() - p.fontMetrics().horizontalAdvance(name) / 2, pt.y() - ry - 3), name)
         ini = self.overlay.get("initial")
         if ini is not None:
-            # 理想初期位置（トスの前）。細い実線の輪と枠に「初期」を添える
+            # 理想初期位置（トスの前）。4 人それぞれの細い実線の輪に「初期」を添える
             c = TEAM_COLOR.get(ini.get("team") or "", QColor(255, 255, 255))
             rx, ry = 1.5 * court.MAS_X * sx, 1.5 * court.MAS_Y * sy
             p.setBrush(Qt.BrushStyle.NoBrush)
-            (x0, y0), (x1, y1) = ini["zone"]
-            rect = QRectF(QPointF(t.left() + min(x0, x1) * sx, t.top() + min(y0, y1) * sy),
-                          QPointF(t.left() + max(x0, x1) * sx, t.top() + max(y0, y1) * sy))
-            for pen in (QPen(QColor(255, 255, 255), 3), QPen(c, 1.5)):
-                p.setPen(pen)
-                p.drawRect(rect)
-            p.setPen(QColor(255, 255, 255))
-            p.drawText(QPointF(rect.right() + 4, rect.bottom()), "初期 ブロック")
             for spot in ini["spots"]:
                 x, y = spot["ideal"]
                 pt = QPointF(t.left() + x * sx, t.top() + y * sy)
@@ -166,7 +158,7 @@ class TacticsBoard(QWidget):
         #   "spots": [{"name", "ideal": (x, y), "actual": (x, y)|None, "reached", "lateral"}]}
         self.digs: dict | None = None
         # トスの前の理想初期位置。{"team": 守るチーム, "toss": (x, y), "lines": [str],
-        #   "spots": dig.spot の形のリスト, "block": {"zone", "ideal", "actual", "reached", ...}}
+        #   "spots": dig.spot の形のリスト（ブロック・逆サイド前衛・対角後衛・ストレート）}
         self.initial: dict | None = None
         self._block_label_h = 0.0
         self._digs_label_h = 0.0
@@ -482,8 +474,7 @@ class TacticsBoard(QWidget):
 
 
     def _paint_initial(self, p: QPainter, s: float) -> None:
-        """理想初期位置: ブロックの範囲を細い実線の枠、ディグ担当ごとに細い実線の輪で出し、輪に「初期」と添える
-        （ブロックの枠は狭く名前が輪の名前と重なるので、左下の一覧に任せる）。
+        """理想初期位置: 4 人（ブロック・ディグ 3 人）それぞれに細い実線の輪を出し、輪に「初期」と添える。
         理想レシーブ位置（点線）と見分けられるよう、線はすべて実線。トスの接触点に小さな印を付ける。"""
         d = self.initial
         color = TEAM_COLOR.get(d.get("team") or "", QColor(60, 60, 60))
@@ -492,21 +483,6 @@ class TacticsBoard(QWidget):
         f.setBold(True)
         p.setFont(f)
         thin = max(1.2, s * 0.12)
-        b = d.get("block")
-        if b is not None:
-            ideal = self._pt(*b["ideal"])
-            if b.get("actual") is not None and not b.get("reached"):
-                p.setPen(QPen(color, thin, Qt.PenStyle.DashLine))
-                p.drawLine(self._pt(*b["actual"]), ideal)
-            a0, a1 = self._pt(*b["zone"][0]), self._pt(*b["zone"][1])
-            rect = QRectF(a0, a1).normalized()
-            soft = QColor(color)
-            soft.setAlpha(40)
-            p.setBrush(QBrush(soft))
-            for pen in (QPen(QColor(255, 255, 255), thin + 2), QPen(color, thin)):
-                p.setPen(pen)
-                p.drawRect(rect)
-                p.setBrush(Qt.BrushStyle.NoBrush)
         r = max(6.0, s * 1.5)
         for spot in d["spots"]:
             c = self._pt(*spot["ideal"])
