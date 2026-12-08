@@ -75,6 +75,11 @@ def main() -> None:
             shutil.copy2(f, OUT / "FFmpeg" / f.name)
         lines.append("- FFmpeg（LGPL ビルド）  (LGPL-3.0-or-later)  ソースの入手先は FFmpeg/SOURCE.txt")
 
+    icons = HERE.parent / "aegis" / "assets" / "icons" / "LICENSE-lucide.txt"
+    (OUT / "Lucide").mkdir()
+    shutil.copy2(icons, OUT / "Lucide" / icons.name)
+    lines.append("- Lucide のアイコン（画面のアイコン）  (ISC、一部 MIT)")
+
     lines += ["", "インストーラーは Inno Setup で作っています。Copyright (C) 1997-2026 Jordan Russell, Martijn Laan. https://jrsoftware.org/"]
     (OUT / "THIRD-PARTY-NOTICES.txt").write_text("\n".join(lines) + "\n", encoding="utf-8-sig")
     print("\n".join(lines))

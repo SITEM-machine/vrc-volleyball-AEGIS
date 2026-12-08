@@ -21,10 +21,10 @@ from ..detect import probe
 from ..messages import explain
 from ..paths import migrate_legacy_home
 from ..project import CopyCancelled, Match, list_matches
-from . import theme
+from . import icons, theme
 from .instance import acquire_app_mutex, release_app_mutex
 from .components import (
-    Callout, Card, RangeSlider, Thumbnailer, button, icon_button, label, match_thumbnail, set_playing,
+    Callout, Card, RangeSlider, Thumbnailer, button, icon_label, label, match_thumbnail, set_icon, set_playing,
 )
 from .inquiry import InquiryPage
 from .review import ReviewPage
@@ -82,15 +82,14 @@ class MatchCard(Card):
         self.thumb.setFixedSize(316, 178)
         self.thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.thumb.setStyleSheet(f"background: {theme.LINE}; border-radius: 10px; color: {theme.SUB};")
-        self.thumb.setText("🏐")
+        self.thumb.setPixmap(icons.pixmap("volleyball", theme.SUB, 44))
         lay.addWidget(self.thumb)
         row = QHBoxLayout()
         name = label(m.name, "h2")
         name.setWordWrap(True)
         name.setToolTip(m.name)
         row.addWidget(name, 1)
-        more = button("⋯", "ghost", self._menu, "その他の操作")
-        more.setStyleSheet("font-size: 20px;")
+        more = button("", "ghost", self._menu, "その他の操作", icon="ellipsis")
         row.addWidget(more, 0, Qt.AlignmentFlag.AlignTop)
         lay.addLayout(row)
         lay.addWidget(label(f"{m.created[:10].replace('-', '/')} 取り込み　・　{fmt_time(m.frame_count, m.fps)[:5]}", "sub"))
@@ -203,7 +202,7 @@ class HomePage(QWidget):
         # OBS の録画と VRChat のカメラをまとめて操作する（ADR 0206）
         self.capture_button = button("試合を録画する", "ghost", win.show_capture, tip="OBS の録画と VRChat のカメラをまとめて操作します")
         head.addWidget(self.capture_button)
-        self.import_button = button("＋  録画を解析する", "primary", win.show_import)
+        self.import_button = button("録画を解析する", "primary", win.show_import, icon="plus")
         head.addWidget(self.import_button)
         root.addLayout(head)
         root.addSpacing(16)
@@ -224,14 +223,12 @@ class HomePage(QWidget):
         el = QVBoxLayout(self.empty)
         el.setContentsMargins(40, 50, 40, 50)
         el.setSpacing(12)
-        big = label("🏐")
-        big.setStyleSheet("font-size: 54px;")
-        big.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        big = icon_label("volleyball", theme.ACCENT, 56)
         el.addWidget(big)
         t = label("まだ試合がありません", "h2")
         t.setAlignment(Qt.AlignmentFlag.AlignCenter)
         el.addWidget(t)
-        s = label("VRC Volleyball の録画（左に見下ろし・右に横の 2 画面）を解析してみましょう。「＋ 録画を解析する」から始められます。", "sub", wrap=True)
+        s = label("VRC Volleyball の録画（左に見下ろし・右に横の 2 画面）を解析してみましょう。「録画を解析する」から始められます。", "sub", wrap=True)
         s.setAlignment(Qt.AlignmentFlag.AlignCenter)
         el.addWidget(s)
         root.addWidget(self.empty)
@@ -243,15 +240,15 @@ class HomePage(QWidget):
         foot.setSpacing(6)
         foot.addStretch()
         # 新しい版が見つかって「あとで」にしたときは、ここを「更新する」に変えて残す（閉じたら消える通知にしない）
-        self.update_button = button("↻ 最新版にする", "ghost", win.on_update_button)
+        self.update_button = button("最新版にする", "ghost", win.on_update_button, icon="rotate-cw")
         foot.addWidget(self.update_button)
         self.version_label = label(f"v{__version__}", "sub")
         # お問い合わせに書けるよう、版は選んで写せるようにする
         self.version_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.version_label.setToolTip("今の版")
         foot.addWidget(self.version_label)
-        # 文字が「新しい版を探しています…」「⬇ v0.x.y に更新」に変わっても、版の位置が揺れないよう幅を取っておく
-        self.update_button.setText("⬇ v00.00.00 に更新")
+        # 文字が「新しい版を探しています…」「v0.x.y に更新」に変わっても、版の位置が揺れないよう幅を取っておく
+        self.update_button.setText("v00.00.00 に更新")
         self.update_button.setStyleSheet("font-weight: 700;")
         self.update_button.setMinimumWidth(self.update_button.sizeHint().width())
         self.set_update_state("idle")
@@ -260,8 +257,8 @@ class HomePage(QWidget):
         # お問い合わせ・ご提案（ADR 0204）は GitHub の Issue になる。試合の一覧の上に浮かせて、
         # 版の真上・右端そろえに固定する（一覧をスクロールしても動かない。ADR 0209）。
         # ほかのボタンと見分けやすいよう、アイコン付きの丸いボタンにして影を付ける
-        self.inquiry_button = button("💬  お問い合わせ・ご提案", "help", win.show_inquiry,
-                                     tip="不具合の報告やご提案を送ります")
+        self.inquiry_button = button("お問い合わせ・ご提案", "help", win.show_inquiry,
+                                     tip="不具合の報告やご提案を送ります", icon="message-circle")
         self.inquiry_button.setParent(self)
         shadow = QGraphicsDropShadowEffect(self.inquiry_button)
         shadow.setBlurRadius(18)
@@ -281,15 +278,18 @@ class HomePage(QWidget):
         """右下の更新ボタンの見た目。idle: 確かめる / checking: 確かめている / available: 新しい版がある。"""
         b = self.update_button
         if state == "available":
-            b.setText(f"⬇ v{version} に更新")
+            b.setText(f"v{version} に更新")
+            set_icon(b, "download", theme.ACCENT_DARK)
             b.setToolTip("新しい版があります。押すと更新します")
             b.setStyleSheet(f"color: {theme.ACCENT_DARK}; font-weight: 700; text-align: right;")
         elif state == "checking":
-            b.setText("↻ 新しい版を探しています…")
+            b.setText("新しい版を探しています…")
+            set_icon(b, "rotate-cw")
             b.setToolTip("")
             b.setStyleSheet("text-align: right;")
         else:
-            b.setText("↻ 最新版にする")
+            b.setText("最新版にする")
+            set_icon(b, "rotate-cw")
             b.setToolTip("新しい版が出ていないか探し、あれば更新します")
             b.setStyleSheet("text-align: right;")  # 版のすぐ隣に寄せる
         b.setEnabled(state != "checking")
@@ -379,8 +379,8 @@ class DropZone(Card):
         lay = QVBoxLayout(self)
         lay.setSpacing(10)
         lay.addStretch()
+        lay.addWidget(icon_label("clapperboard", theme.SUB, 56))
         for text, role, style in [
-            ("🎬", None, "font-size: 56px;"),
             ("録画ファイル（mp4）をここにドラッグ", "h2", ""),
             ("またはクリックして録画を選ぶ", "sub", ""),
             ("左に見下ろし・右に横の 2 画面が並んだ録画（3840×1080 など）", "sub", ""),
@@ -445,7 +445,7 @@ class ImportPage(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(36, 22, 36, 24)
         head = QHBoxLayout()
-        head.addWidget(button("←  ホームへ", "ghost", self._back))
+        head.addWidget(button("ホームへ", "ghost", self._back, icon="arrow-left"))
         head.addStretch()
         root.addLayout(head)
         root.addWidget(label("録画を解析する", "title"))
@@ -496,7 +496,7 @@ class ImportPage(QWidget):
         ctl = QHBoxLayout()
         ctl.addWidget(button("−10秒", "nav", lambda: self._step(-300)))
         ctl.addWidget(button("−1秒", "nav", lambda: self._step(-30)))
-        self.play_btn = icon_button("play", "round", self._toggle, "再生 / 停止（スペース）")
+        self.play_btn = button("", "round", self._toggle, "再生 / 停止（スペース）", icon="play")
         ctl.addWidget(self.play_btn)
         ctl.addWidget(button("+1秒", "nav", lambda: self._step(30)))
         ctl.addWidget(button("+10秒", "nav", lambda: self._step(300)))
@@ -535,7 +535,7 @@ class ImportPage(QWidget):
 
     def _set_step(self, n: int) -> None:
         names = ["① 録画を選ぶ", "② はじまりと終わり", "③ 名前を付けて解析"]
-        self.steps.setText("　›　".join(f"<b>{s}</b>" if i + 1 == n or (n == 2 and i == 2) else s for i, s in enumerate(names)))
+        self.steps.setText(f"　{icons.img_tag('chevron-right', theme.SUB, 14)}　".join(f"<b>{s}</b>" if i + 1 == n or (n == 2 and i == 2) else s for i, s in enumerate(names)))
         self.stack.setCurrentIndex(0 if n == 1 else 1)
 
     def reset(self):

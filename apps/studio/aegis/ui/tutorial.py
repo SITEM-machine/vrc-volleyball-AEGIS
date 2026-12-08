@@ -20,7 +20,7 @@ from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QVB
 
 from .. import obs, settings
 from .. import tutorial as content
-from . import theme
+from . import icons, theme
 from .components import Card, button, label
 
 
@@ -252,7 +252,7 @@ class TutorialPage(QWidget):
         top = QHBoxLayout()
         top.setSpacing(12)
         self.icon = QLabel()
-        self.icon.setStyleSheet("font-size: 30px;")
+        self.icon.setFixedSize(34, 34)
         top.addWidget(self.icon)
         self.title = label("", "h2")
         self.title.setStyleSheet("font-size: 22px;")
@@ -278,14 +278,14 @@ class TutorialPage(QWidget):
         # 1 ページ目で「戻る」を隠すと丸が左へずれて見えていたため、左右を同じ幅の列にし、隠しても場所は残す
         nav = QGridLayout()
         nav.setContentsMargins(0, 0, 0, 0)
-        self.back = button("← 戻る", None, self._back)
+        self.back = button("戻る", None, self._back, icon="arrow-left")
         keep = self.back.sizePolicy()
         keep.setRetainSizeWhenHidden(True)
         self.back.setSizePolicy(keep)
         nav.addWidget(self.back, 0, 0, Qt.AlignmentFlag.AlignLeft)
         self.dots = label("")
         nav.addWidget(self.dots, 0, 1, Qt.AlignmentFlag.AlignCenter)
-        self.next = button("次へ →", "primary", self._next)
+        self.next = button("次へ", "primary", self._next, icon="arrow-right", icon_right=True)
         nav.addWidget(self.next, 0, 2, Qt.AlignmentFlag.AlignRight)
         nav.setColumnStretch(0, 1)
         nav.setColumnStretch(2, 1)
@@ -304,12 +304,12 @@ class TutorialPage(QWidget):
         pages = content.PAGES
         self.index = max(0, min(i, len(pages) - 1))
         p = pages[self.index]
-        self.icon.setText(p.icon)
+        self.icon.setPixmap(icons.pixmap(p.icon, theme.ACCENT, 30))
         self.title.setText(p.title)
         self.body.setText(p.body)
         self.step.setText(f"{self.index + 1} / {len(pages)}")
-        self.dots.setText("  ".join(
-            f'<span style="color:{theme.ACCENT if j == self.index else theme.LINE}; font-size:18px;">●</span>'
+        self.dots.setText("&nbsp;&nbsp;&nbsp;".join(
+            icons.img_tag("circle", theme.ACCENT if j == self.index else theme.LINE, 10)
             for j in range(len(pages))))
         self.player.set_shots(p.shots, shot if shot >= 0 else len(p.shots) - 1)
 
@@ -321,7 +321,7 @@ class TutorialPage(QWidget):
         first = self.index == 0 and i == 0
         last = self.index == len(content.PAGES) - 1 and i >= len(shots) - 1
         self.back.setVisible(not first)
-        self.next.setText(self._finish_text() if last else "次へ →")
+        self.next.setText(self._finish_text() if last else "次へ")
 
     def _next(self) -> None:
         """今のページに次の場面があればそこへ、無ければ次のページへ。最後まで来たら終える。"""
