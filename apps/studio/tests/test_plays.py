@@ -25,10 +25,10 @@ def kinds(plays):
 
 
 def test_serve_receive_toss_attack():
-    # blue-1 サーブ → 赤 3 回 → 青 1 回
+    # blue-1 サーブ → 赤 3 回 → 青 1 回。サーブを受けたらレシーブ、スパイクを受けたらディグ
     contacts = [_c(0, 0, L), _c(40, 4, R), _c(70, 5, R), _c(90, 6, R), _c(130, 1, L)]
     assert kinds(label_plays(contacts)) == [
-        ("serve", "blue-1"), ("receive", "red-1"), ("toss", "red-2"), ("attack", "red-3"), ("receive", "blue-2"),
+        ("serve", "blue-1"), ("receive", "red-1"), ("toss", "red-2"), ("attack", "red-3"), ("dig", "blue-2"),
     ]
 
 
@@ -44,7 +44,7 @@ def test_block_right_after_attack_at_net():
     k = kinds(label_plays(contacts))
     assert k[3] == ("attack", "blue-3")
     assert k[4] == ("block", "red-2")
-    assert k[5] == ("receive", "red-3")
+    assert k[5] == ("dig", "red-3")
 
 
 def test_two_touch_attack_over_net():
@@ -129,7 +129,7 @@ def test_trail_color_change_is_a_touch_by_the_new_team():
 
 
 def _block_scene(hard: bool):
-    """赤のサーブ → 青 3 回（最後はネット際のスパイク）→ 赤のブロック → 赤のレシーブ。
+    """赤のサーブ → 青 3 回（最後はネット際のスパイク）→ 赤のブロック → 赤のディグ。
 
     ブロックは 105 フレーム目、ボールはネットから 3.5 マス（ブロッカーの足元円は 1.2 マス）。
     hard でないときは向きがほとんど変わらないワンタッチ、hard のときは大きく跳ね返る。
@@ -164,7 +164,7 @@ def test_one_touch_block_found_from_trail_color():
     plays, _o, _w = classify_rally(players, ball, 0, 189, "blue", serve=0, server=4, trail=trail)
     assert kinds(plays) == [
         ("serve", "red-1"), ("receive", "blue-1"), ("toss", "blue-2"), ("attack", "blue-3"),
-        ("block", "red-2"), ("receive", "red-3"),
+        ("block", "red-2"), ("dig", "red-3"),
     ]
     assert plays[4]["frame"] == 105
     # トレイルの色が無いと、向きのほとんど変わらないワンタッチは見えない
@@ -284,3 +284,26 @@ def test_classify_rally_does_not_give_two_touches_in_a_row_to_one_player():
     players[:, 6] = court.to_pixel(10, 10)
     plays, _o, _w = classify_rally(players, ball, 0, n - 1, "blue", serve=0, server=4)
     assert kinds(plays)[:4] == [("serve", "red-1"), ("receive", "blue-1"), ("toss", "blue-2"), ("attack", "blue-3")]
+
+
+def test_ball_back_from_a_block_is_a_dig():
+    # 青のスパイクが赤のブロックで青へ戻る → 青が拾うのもディグ
+    contacts = [_c(0, 4, R), _c(40, 0, L), _c(60, 1, L), _c(80, 2, L), _c(90, 5, NET_R), _c(120, 0, L)]
+    k = kinds(label_plays(contacts))
+    assert k[4] == ("block", "red-2")
+    assert k[5] == ("dig", "blue-1")
+
+
+def test_chance_ball_over_the_net_is_a_receive():
+    # 青が 1 回で返した（スパイクではない）ボールを受けるのはレシーブ
+    contacts = [_c(0, 4, R), _c(40, 0, L), _c(100, 5, R)]
+    assert kinds(label_plays(contacts))[1:] == [("receive", "blue-1"), ("receive", "red-2")]
+
+
+def test_old_receive_after_a_spike_becomes_a_dig():
+    from aegis.project import name_digs
+
+    plays = [{"frame": 0, "kind": "serve"}, {"frame": 30, "kind": "receive"}, {"frame": 50, "kind": "toss"},
+             {"frame": 70, "kind": "attack"}, {"frame": 90, "kind": "receive"}]
+    name_digs(plays)
+    assert [p["kind"] for p in plays] == ["serve", "receive", "toss", "attack", "dig"]

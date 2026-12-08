@@ -27,10 +27,11 @@ TEAMS = ("blue", "red")
 TEAM_LABEL = {"blue": "青", "red": "赤"}
 PLAYER_IDS = [f"{t}-{i}" for t in TEAMS for i in range(1, 5)]
 
-PLAY_KINDS = ["serve", "receive", "toss", "attack", "block", "touch"]
+PLAY_KINDS = ["serve", "receive", "dig", "toss", "attack", "block", "touch"]
 PLAY_LABEL = {
     "serve": "サーブ",
     "receive": "レシーブ",
+    "dig": "ディグ",
     "toss": "トス",
     "attack": "スパイク",
     "block": "ブロック",
@@ -249,12 +250,25 @@ class Match:
     def load_rallies(self) -> dict | None:
         if not self.rallies_path.exists():
             return None
-        return json.loads(self.rallies_path.read_text(encoding="utf-8"))
+        data = json.loads(self.rallies_path.read_text(encoding="utf-8"))
+        for r in data.get("rallies", []) if isinstance(data, dict) else []:
+            name_digs(r.get("plays", []))
+        return data
 
     def save_rallies(self, data: dict) -> None:
         tmp = self.rallies_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
         tmp.replace(self.rallies_path)
+
+
+def name_digs(plays: list[dict]) -> None:
+    """前の版で「レシーブ」にしていた、スパイク（ブロックに当たったものも）を受けたプレーを「ディグ」に直す。
+    サーブを受けたプレーはレシーブのまま。"""
+    prev = None
+    for p in sorted(plays, key=lambda p: p.get("frame", 0)):
+        if p.get("kind") == "receive" and prev is not None and prev.get("kind") in ("attack", "block"):
+            p["kind"] = "dig"
+        prev = p
 
 
 def list_matches() -> list[Match]:

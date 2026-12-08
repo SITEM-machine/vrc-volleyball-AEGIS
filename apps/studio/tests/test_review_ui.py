@@ -224,3 +224,21 @@ def test_board_places_ball_below_its_height(qapp, flags, tmp_path):
     page._render()
     assert page.board.ball == pytest.approx(tuple(seen), abs=0.5)  # 分からないコマは見えたまま
     page.close_reader()
+
+
+def test_ideal_sections_have_help_marks(qapp, flags):
+    """理想ブロック・理想ディグ・理想初期位置の見出しの右に、判定のしくみを説明するヘルプの印がある（絵文字は使わない）。"""
+    from PySide6.QtWidgets import QLabel
+
+    from aegis.ui.components import HelpMark
+
+    page = _page(qapp)
+    heads = [page.block_title, page.dig_title, page.initial_title]
+    titles = [h.findChild(QLabel, "gapTitle").text() for h in heads]
+    assert titles == ["理想ブロック位置", "理想ディグ位置", "理想初期位置"]
+    for h, must in zip(heads, (["スパイクの瞬間", "0.5 マス"], ["スパイクの瞬間", "1.5 マス", "逆サイド前衛"],
+                               ["0.2 秒前", "初期前衛", "初期後衛", "1.5 マス"])):
+        mark = h.findChild(HelpMark, "gapHelp")
+        assert mark is not None and not mark.pixmap().isNull()
+        assert all(w in mark.toolTip() for w in must)
+    assert "レシーブ" not in page.dig_title.findChild(HelpMark).toolTip()

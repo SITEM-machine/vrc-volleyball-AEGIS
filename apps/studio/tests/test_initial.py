@@ -98,7 +98,10 @@ def test_judged_0_2_seconds_before_toss_with_spike_assignment():
     assert it["toss_v"] == pytest.approx(4.5)
     spots = {s["role"]: s for s in it["spots"]}
     assert [s["role"] for s in it["spots"]] == ["block", "inner", "cross", "straight"]
-    # 担当はスパイクのときの割り当て（理想レシーブ位置・理想ブロック位置と同じ）
+    # トスの前は打つサイドが決まっていないので、ブロック・逆サイドではなく初期前衛・初期後衛と呼ぶ
+    assert [s["name"] for s in it["spots"]] == ["初期前衛", "初期前衛", "初期後衛", "初期後衛"]
+    assert [s["short"] for s in it["spots"]] == ["初期前衛", "初期前衛", "初期後衛", "初期後衛"]
+    # 担当はスパイクのときの割り当て（理想ディグ位置・理想ブロック位置と同じ）
     assert [spots[r]["who"] for r in ("block", "inner", "cross", "straight")] == ["red-1", "red-2", "red-3", "red-4"]
     assert uv(spots["block"]["ideal"]) == pytest.approx((2.5, 2.25), abs=1e-3) and spots["block"]["reached"]
     assert uv(spots["inner"]["ideal"]) == pytest.approx((2.5, 11.25), abs=1e-3) and spots["inner"]["reached"]

@@ -372,11 +372,12 @@ def find_serve(
     return None
 
 
-def _possession_kinds(n: int, crossed: bool) -> list[str]:
-    """同じチームが続けて触った n 回の呼び名。crossed はその後ボールが相手へ渡ったか。"""
+def _possession_kinds(n: int, crossed: bool, first: str = "receive") -> list[str]:
+    """同じチームが続けて触った n 回の呼び名。crossed はその後ボールが相手へ渡ったか。
+    first は 1 回目の呼び名（サーブを受けたらレシーブ、スパイクを受けたらディグ）。"""
     if n == 1:
-        return ["receive"]
-    kinds = ["receive"] + ["touch"] * (n - 1)
+        return [first]
+    kinds = [first] + ["touch"] * (n - 1)
     kinds[-1] = "attack"
     if n >= 3:
         kinds[-2] = "toss"
@@ -451,7 +452,9 @@ def separate_repeats(
 
 
 def label_plays(contacts: list[tuple], fps: float = BASE_FPS) -> list[dict]:
-    """人に結びついた接触の列に、サーブ/レシーブ/トス/スパイク/ブロックの名前を付ける。
+    """人に結びついた接触の列に、サーブ/レシーブ/ディグ/トス/スパイク/ブロックの名前を付ける。
+
+    相手のサーブを受けた 1 回目はレシーブ、相手のスパイク（ブロックに当たったものも）を受けた 1 回目はディグ。
 
     接触は (フレーム, スロット, ボールの x, ボールの y)。5 つ目に触れた人の足元円の u（ネットからのマス）が
     あれば、ブロックかどうかをボールの位置だけでなくその人の立ち位置でも見る（手はネットの向こうまで届く）。
@@ -497,7 +500,10 @@ def label_plays(contacts: list[tuple], fps: float = BASE_FPS) -> list[dict]:
                 first["kind"] = "block"
                 g = g[1:]
             crossed = gi + 1 < len(groups)
-            for i, k in zip(g, _possession_kinds(len(g), crossed)):
+            # 直前がスパイクかブロックなら、受けるのはディグ。サーブやチャンスボールはレシーブ
+            came = plays[g[0] - 1]["kind"] if g else None
+            first_kind = "dig" if came in ("attack", "block") else "receive"
+            for i, k in zip(g, _possession_kinds(len(g), crossed, first_kind)):
                 plays[i]["kind"] = k
         prev_last = groups[gi][-1]
     return plays

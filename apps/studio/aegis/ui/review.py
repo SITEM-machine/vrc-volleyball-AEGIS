@@ -19,7 +19,7 @@ from ..analyze import ball_path, play_segment, score_after
 from ..project import OUTCOME_LABEL, PLAY_KINDS, PLAY_LABEL, PLAYER_IDS, Match
 from . import theme
 from .components import (
-    Card, Choice, FlowLayout, GapCard, Thumbnailer, Timeline, bgr_to_pixmap, button, gap_tone, icon_label, label,
+    Card, Choice, FlowLayout, GapCard, HelpMark, Thumbnailer, Timeline, bgr_to_pixmap, button, gap_tone, icon_label, label,
     player_crops, restyle, set_icon, set_playing,
 )
 from .video import VideoReader
@@ -28,7 +28,7 @@ from .widgets import TacticsBoard, VideoView, fmt_time, nan_to_none
 TRAIL_SEC = 0.5
 PATH_FLAG = "review_ball_path"  # プレーごとのボール軌道を出すか（設定に残す）
 BLOCK_FLAG = "review_ideal_block"  # スパイクの理想ブロック位置を出すか（設定に残す。初期は出す）
-DIG_FLAG = "review_ideal_dig"  # スパイクの理想レシーブ位置を出すか（設定に残す。初期は出す）
+DIG_FLAG = "review_ideal_dig"  # スパイクの理想ディグ位置を出すか（設定に残す。初期は出す）
 OVERLAY_FLAG = "review_overlay"  # 映像に選手とボールの印を重ねるか（設定に残す。初期は出す）
 INITIAL_FLAG = "review_ideal_initial"  # トスの前の理想初期位置を出すか（設定に残す。初期は出す）
 SPEEDS = [1.0, 0.5, 0.25]
@@ -50,12 +50,41 @@ class ViewToggle:
 VIEW_MENU_TITLE = "ガイド表示"
 VIEW_MENU_TIP = "映像と作戦ボードに重ねて出すもの（ガイドや検出マーカー）を選ぶ"
 
+# 理想位置の 3 つの枠の見出しの右に出す、判定のしくみの説明（ヘルプの印に乗せるか押すと出る）
+HELP_BLOCK = (
+    "<b>理想ブロック位置（クロスブロック）</b><br>"
+    "・いつ：スパイクの瞬間（スパイクの接触のコマ）<br>"
+    "・どこ：スパイカー側のサイドライン（スパイクの接触点に近い方）から内側 1〜3.5 マス。サイドライン沿いの 1 マスはストレートとして空ける。奥行きは守る側のネット際（張り付き〜1 マス離れ）<br>"
+    "・だれ：守る側の 4 人を、ブロックとディグ 3 か所へ、動く距離の合計がいちばん小さくなるよう割り当てたときのブロック担当<br>"
+    "・位置どおり：足元円の中心が範囲から 0.5 マス以内<br>"
+    "・添えるもの：スパイクがネットを通った点が範囲の中か外か、打点がアンテナより上か（高打点なら位置どおりでも上を抜けやすい）<br>"
+    "・実際のボールの行き先には合わせない"
+)
+HELP_DIG = (
+    "<b>理想ディグ位置</b>（スパイクを受けるディグ担当 3 人）<br>"
+    "・いつ：スパイクの瞬間（スパイクの接触のコマ）<br>"
+    "・守る範囲：スパイカー側の前衛エリア（コートを十字に 4 分割した 1/4）。スパイカー側は、スパイクの接触点に近いサイドラインで決める<br>"
+    "・どこ：逆サイド前衛＝横の真ん中・ネットから 3 マス／対角後衛＝横の真ん中・ネットから 7 マス／ストレート＝スパイカー側のサイドラインに接する 1 マス・ネットから 5.5 マス<br>"
+    "・だれ：理想ブロック位置と同じ割り当て（動く距離の合計がいちばん小さい組み合わせ）<br>"
+    "・位置どおり：足元円の中心が理想位置から 1.5 マス以内。理想位置より後ろにいたら「下がりすぎ」<br>"
+    "・ディグは横か後ろへだけ動き、前へは動かない想定"
+)
+HELP_INITIAL = (
+    "<b>理想初期位置</b>（トスの直前の構え）<br>"
+    "・対象：次のプレーが同じチームのスパイクになるトス<br>"
+    "・いつ：トスの接触の 0.2 秒前<br>"
+    "・呼び方：まだ打つサイドが決まっていないので、守る側の 4 人を初期前衛 2 人・初期後衛 2 人と呼ぶ（分け方は続くスパイクの担当から。ブロックと逆サイド前衛が前衛、対角後衛とストレートが後衛）<br>"
+    "・受け持つ側：前衛 2 人・後衛 2 人が、それぞれラリー開始時に立っていた側を受け持つ。2 人が同じ側にいたら、サイドラインに近い方がその側<br>"
+    "・どこ：横はセッター（トスの接触点）と自分の側のサイドラインのちょうど中間（センターは越えず、サイドの 1 マス目まで）。ネットから前衛 2.5 マス、後衛 7.5 マス<br>"
+    "・位置どおり：足元円の中心が輪から 1.5 マス以内。理想初期位置より後ろにいたら「下がりすぎ」"
+)
+
 # 表示の ON/OFF。新しい重ね表示（ガイド）はここに 1 行足して、_render で self.shown[key] を見る
 VIEW_TOGGLES = [
     ViewToggle("block", "理想のブロック位置", BLOCK_FLAG, True, "B",
                "スパイクの前後、作戦ボードと映像にクロスブロックの理想の位置（ストレートを 1 マス空けた横 2.5 マス）を出す",
                "理想位置のガイド（作戦ボードと映像）", "スパイク時"),
-    ViewToggle("dig", "理想のレシーブ位置", DIG_FLAG, True, "D",
+    ViewToggle("dig", "理想のディグ位置", DIG_FLAG, True, "D",
                "スパイクの前後、作戦ボードと映像に、ディグ担当（逆サイド前衛・対角後衛・ストレート）それぞれの理想位置を出す",
                "理想位置のガイド（作戦ボードと映像）", "スパイク時"),
     ViewToggle("initial", "理想の初期位置", INITIAL_FLAG, True, "S",
@@ -296,7 +325,7 @@ class ReviewPage(QWidget):
         self.players: np.ndarray | None = None
         self.ball: np.ndarray | None = None
         self._block_cache: dict = {}  # ラリーの id → (プレーの中身, 理想ブロック位置)
-        self._dig_cache: dict = {}  # ラリーの id → (プレーの中身, 理想レシーブ位置)
+        self._dig_cache: dict = {}  # ラリーの id → (プレーの中身, 理想ディグ位置)
         self.heights: dict[int, float | None] = {}  # スパイクのフレーム → 打点の高さ（マス。分からなければ None）
         self._height_job: threading.Thread | None = None
         self._height_stop = threading.Event()
@@ -468,11 +497,11 @@ class ReviewPage(QWidget):
         dl.addWidget(self.plays_box)
         # 理想位置の 3 つ。スパイク（トス）ごとに 1 枠で、左に攻撃側、右に理想位置とのギャップ。押すとその場面へ
         self.block_title, self.blocks_list = self._gap_section(
-            dl, "理想ブロック位置", "クロスブロックを基準に、スパイクごとに 1 枠。押すとスパイクの場面へ")
+            dl, "理想ブロック位置", "クロスブロックを基準に、スパイクごとに 1 枠。押すとスパイクの場面へ", HELP_BLOCK)
         self.dig_title, self.digs_list = self._gap_section(
-            dl, "理想レシーブ位置", "スパイクの瞬間の位置で、スパイクごとに 1 枠。押すとスパイクの場面へ")
+            dl, "理想ディグ位置", "スパイクの瞬間の位置で、スパイクごとに 1 枠。押すとスパイクの場面へ", HELP_DIG)
         self.initial_title, self.initials_list = self._gap_section(
-            dl, "理想初期位置", "トスの 0.2 秒前の位置で、トスごとに 1 枠。押すとその場面へ")
+            dl, "理想初期位置", "トスの 0.2 秒前の位置で、トスごとに 1 枠。押すとその場面へ", HELP_INITIAL)
         dl.addStretch()
         self.done_btn = button("確認OK、次のラリーへ", "primary", self._toggle_done, icon="check")
         self.detail.layout().addWidget(self.done_btn)
@@ -494,10 +523,21 @@ class ReviewPage(QWidget):
                 QShortcut(QKeySequence(t.shortcut), self, lambda k=t.key: self._set_view(k, not self.shown[k]))
 
     @staticmethod
-    def _gap_section(dl, title: str, tip: str) -> tuple:
-        head = label(title, "sub")
-        head.setStyleSheet(f"color: {theme.TEXT}; font-size: 14px; font-weight: 700; padding-top: 6px;")
-        head.setToolTip(tip)
+    def _gap_section(dl, title: str, tip: str, help_text: str) -> tuple:
+        """見出し（右にヘルプの印）と、枠を並べる箱。見出しの行ごと出し入れできるよう、行の QWidget を返す。"""
+        head = QWidget()
+        row = QHBoxLayout(head)
+        row.setContentsMargins(0, 6, 0, 0)
+        row.setSpacing(4)
+        text = label(title, "sub")
+        text.setObjectName("gapTitle")
+        text.setStyleSheet(f"color: {theme.TEXT}; font-size: 14px; font-weight: 700;")
+        text.setToolTip(tip)
+        row.addWidget(text)
+        mark = HelpMark(help_text)
+        mark.setObjectName("gapHelp")
+        row.addWidget(mark)
+        row.addStretch()
         dl.addWidget(head)
         box = QWidget()
         lay = QVBoxLayout(box)
@@ -810,9 +850,9 @@ class ReviewPage(QWidget):
         rows = [(sp["name"], court.mas_label(*sp["ideal"]), sp.get("who"), dig.advice(sp)) for sp in it["spots"]]
         for name, where, who, adv in rows:
             if who is None:
-                out.append(f"初期 {name}　{where}")
+                out.append(f"{name}　{where}")
             else:
-                out.append(f"初期 {name}　{where}　｜　{self.m.player_label(who)}：{adv}")
+                out.append(f"{name}　{where}　｜　{self.m.player_label(who)}：{adv}")
         return out
 
     @staticmethod
@@ -822,7 +862,7 @@ class ReviewPage(QWidget):
                       for p in r.get("plays", [])))
 
     def _digs(self, r: dict) -> list[dict]:
-        """そのラリーのスパイクごとの理想レシーブ位置。プレーが変わるまで覚えておく。"""
+        """そのラリーのスパイクごとの理想ディグ位置。プレーが変わるまで覚えておく。"""
         key = self._plays_key(r)
         hit = self._dig_cache.get(r.get("id"))
         if hit is not None and hit[0] == key:
@@ -1174,7 +1214,7 @@ class ReviewPage(QWidget):
         self.done_btn.style().polish(self.done_btn)
 
     def _fill_gaps(self, r: dict) -> None:
-        """理想ブロック・理想レシーブ・理想初期位置の枠。左に攻撃側、右に理想位置とのギャップ（事実の言い方）。"""
+        """理想ブロック・理想ディグ・理想初期位置の枠。左に攻撃側、右に理想位置とのギャップ（事実の言い方）。"""
         m = self.m
         items = self._blocks(r)
         self.block_title.setVisible(bool(items))
@@ -1225,7 +1265,7 @@ class ReviewPage(QWidget):
             card.setToolTip("\n".join([
                 f"{fmt_time(it['judge'], m.fps)}　トスの 0.2 秒前の位置で比べています（セット位置 {court.mas_label(t['x'], t['y'])}）",
                 self._roles_text(it["spots"]),
-                "担当は続くスパイクの理想レシーブ位置と同じです",
+                "トスの前は打つサイドがまだ決まっていないので、前衛 2 人・後衛 2 人で見ています",
                 "ギャップは、理想位置から見ていまどちらへ何マスずれていたかです（上下左右は作戦ボードの向き）"]))
             card.clicked.connect(lambda f=it["judge"]: self._seek(f))
             self.initials_list.addWidget(card)

@@ -131,7 +131,7 @@ def ideal_blocks(rally: dict, players: np.ndarray | None, ball: np.ndarray | Non
       dist: 範囲までのマス, du: ネットへ近づくべきマス（正 = ネットへ、負 = 自分のコートへ戻る）,
       dv: 横軸で動くべきマス（正 = 下へ）, reached: 範囲に入っていたか
     スパイクの接触点が分からないもの、ネット上（縦軸 0）のものは入れない。
-    ブロック担当は、理想レシーブ位置（dig）と同じ割り当てで決める。
+    ブロック担当は、理想ディグ位置（dig）と同じ割り当てで決める。
     """
     from . import dig  # dig が block を読むので、ここで読む
 

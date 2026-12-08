@@ -104,7 +104,7 @@ class VideoView(QWidget):
             p.drawText(QPointF(rect.right() + 4, rect.bottom()), "理想ブロック")
         digs = self.overlay.get("digs")
         if digs is not None:
-            # 理想レシーブ位置（担当ごとに 1.5 マスの輪）
+            # 理想ディグ位置（担当ごとに 1.5 マスの輪）
             c = TEAM_COLOR.get(digs.get("team") or "", QColor(255, 255, 255))
             rx, ry = 1.5 * court.MAS_X * sx, 1.5 * court.MAS_Y * sy
             for spot in digs["spots"]:
@@ -118,7 +118,7 @@ class VideoView(QWidget):
                 p.drawText(QPointF(pt.x() - p.fontMetrics().horizontalAdvance(name) / 2, pt.y() - ry - 3), name)
         ini = self.overlay.get("initial")
         if ini is not None:
-            # 理想初期位置（トスの前）。4 人それぞれの細い実線の輪に「初期」を添える
+            # 理想初期位置（トスの前）。4 人それぞれの細い実線の輪に「初期前衛」「初期後衛」を添える
             c = TEAM_COLOR.get(ini.get("team") or "", QColor(255, 255, 255))
             rx, ry = 1.5 * court.MAS_X * sx, 1.5 * court.MAS_Y * sy
             p.setBrush(Qt.BrushStyle.NoBrush)
@@ -128,7 +128,7 @@ class VideoView(QWidget):
                 for pen in (QPen(QColor(255, 255, 255), 3), QPen(c, 1.5)):
                     p.setPen(pen)
                     p.drawEllipse(pt, rx, ry)
-                name = f"初期 {spot.get('short', spot['name'])}"
+                name = spot.get("short", spot["name"])
                 p.setPen(QColor(255, 255, 255))
                 p.drawText(QPointF(pt.x() - p.fontMetrics().horizontalAdvance(name) / 2, pt.y() - ry - 3), name)
         ball = self.overlay.get("ball")
@@ -153,7 +153,7 @@ class TacticsBoard(QWidget):
         # スパイクの理想ブロック位置（クロスブロックの範囲）。{"zone": ((x, y), (x, y)), "ideal": (x, y),
         #   "net": (x, y)|None, "net_in": bool|None, "actual": (x, y)|None, "team": 守るチーム, "reached": bool, "text": str}
         self.block: dict | None = None
-        # スパイクの理想レシーブ位置（ディグ担当ごと）。{"team": 守るチーム, "side": 攻める側 -1/+1,
+        # スパイクの理想ディグ位置（ディグ担当ごと）。{"team": 守るチーム, "side": 攻める側 -1/+1,
         #   "area": ((x, y), (x, y)), "spiker": (x, y), "lines": [str],
         #   "spots": [{"name", "ideal": (x, y), "actual": (x, y)|None, "reached", "lateral"}]}
         self.digs: dict | None = None
@@ -384,7 +384,7 @@ class TacticsBoard(QWidget):
             p.drawText(QRectF(rect.left() + 10, rect.top() + 4 + i * lh, tw - 20, lh), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, t)
 
     def _paint_digs(self, p: QPainter, s: float) -> None:
-        """理想レシーブ位置: 守る範囲（1/4）を薄く塗り、担当ごとに点線の輪・壁・動ける向きの矢印を出す。"""
+        """理想ディグ位置: 守る範囲（1/4）を薄く塗り、担当ごとに点線の輪・壁・動ける向きの矢印を出す。"""
         d = self.digs
         color = TEAM_COLOR.get(d.get("team") or "", QColor(60, 60, 60))
         a, b = self._pt(*d["area"][0]), self._pt(*d["area"][1])
@@ -474,8 +474,8 @@ class TacticsBoard(QWidget):
 
 
     def _paint_initial(self, p: QPainter, s: float) -> None:
-        """理想初期位置: 4 人（ブロック・ディグ 3 人）それぞれに細い実線の輪を出し、輪に「初期」と添える。
-        理想レシーブ位置（点線）と見分けられるよう、線はすべて実線。トスの接触点に小さな印を付ける。"""
+        """理想初期位置: 4 人（初期前衛 2 人・初期後衛 2 人）それぞれに細い実線の輪を出し、輪に「初期前衛」「初期後衛」と添える。
+        理想ディグ位置（点線）と見分けられるよう、線はすべて実線。トスの接触点に小さな印を付ける。"""
         d = self.initial
         color = TEAM_COLOR.get(d.get("team") or "", QColor(60, 60, 60))
         f = QFont(self.font())
@@ -496,7 +496,7 @@ class TacticsBoard(QWidget):
                 p.setPen(pen)
                 p.drawEllipse(c, r, r)
                 p.setBrush(Qt.BrushStyle.NoBrush)
-            name = f"初期 {spot.get('short', spot['name'])}"
+            name = spot.get("short", spot["name"])
             p.setPen(QColor(20, 20, 20))
             p.drawText(QPointF(c.x() - p.fontMetrics().horizontalAdvance(name) / 2, c.y() - r - 3), name)
         if d.get("toss") is not None:
@@ -510,7 +510,7 @@ class TacticsBoard(QWidget):
             p.setBrush(Qt.BrushStyle.NoBrush)
 
     def _paint_initial_label(self, p: QPainter) -> None:
-        """左下に、担当ごとの「初期 ストレート　右 6-5　｜　あかね：2 マス下がりすぎ」を並べる。"""
+        """左下に、担当ごとの「初期後衛　右 6-5　｜　あかね：2 マス下がりすぎ」を並べる。"""
         lines = [t for t in self.initial.get("lines", []) if t]
         if not lines:
             return
