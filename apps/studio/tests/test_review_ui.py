@@ -181,3 +181,46 @@ def test_follow_keeps_rally_without_scene(qapp, flags):
     page._select(2, seek=False)
     _frame(page, 10 * 120 + 5)
     assert page.sel == 2
+
+
+def test_board_places_ball_below_its_height(qapp, flags, tmp_path):
+    """作戦ボードのボールは高さで真下へ直した位置、映像の上の印は見えたままの位置（ADR 0219）。"""
+    import json
+
+    import numpy as np
+
+    from aegis import ball_height, camera_layout, court
+    from aegis.project import Match
+
+    folder = tmp_path / "m"
+    folder.mkdir()
+    n = 40
+    lay = camera_layout.CENTERED
+    cu, cv, ch = lay.overhead_camera
+    u, v, h = 12.0, 5.0, 10.0  # コートの右奥、高さ 5 m
+    s = ch / (ch - h)
+    with camera_layout.use(lay):
+        seen = court.to_pixel(cu + (u - cu) * s, cv + (v - cv) * s)
+        below = court.to_pixel(u, v)
+    ball = np.tile(np.array(seen, np.float32), (n, 1))
+    np.savez_compressed(folder / "tracks.npz", players=np.full((n, 8, 2), np.nan, np.float32), ball=ball)
+    heights = np.full(n, np.nan, np.float32)
+    heights[:30] = h  # 30 コマ目からは高さが分からない
+    ball_height.save(folder, heights, np.ones(n, bool))
+    (folder / "rallies.json").write_text(json.dumps({"sets": [], "rallies": [
+        {"id": "r1", "set": 0, "start": 0, "end": n - 1, "plays": [], "scorer": "blue", "outcome": "unknown"}]}),
+        encoding="utf-8")
+    m = Match(folder=folder, name="m", video=str(folder / "none.mp4"), start_frame=0, end_frame=n - 1, fps=30.0,
+              width=3840, height=1080, camera_layout="centered")
+    m.save()
+    page = _page(qapp)
+    page.load(Match.load(folder))
+    page.cur = 10
+    page._render()
+    assert page.board.ball == pytest.approx(below, abs=0.5)
+    assert page.view.overlay["ball"] == pytest.approx(tuple(seen), abs=0.5)
+    assert all(xy == pytest.approx(below, abs=0.5) for xy in page.board.trail)
+    page.cur = 35
+    page._render()
+    assert page.board.ball == pytest.approx(tuple(seen), abs=0.5)  # 分からないコマは見えたまま
+    page.close_reader()

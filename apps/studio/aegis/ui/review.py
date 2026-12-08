@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QVBoxLayout, QWidget,
 )
 
-from .. import block, camera_layout, court, dig, initial, settings, spike_height
+from .. import ball_height, block, camera_layout, court, dig, initial, settings, spike_height
 from ..analyze import ball_path, play_segment, score_after
 from ..project import OUTCOME_LABEL, PLAY_KINDS, PLAY_LABEL, PLAYER_IDS, Match
 from . import theme
@@ -286,6 +286,7 @@ class RallyCard(Card):
 
 class ReviewPage(QWidget):
     heightsReady = Signal(str, object)  # 試合フォルダ, フレーム → 打点の高さ（別スレッドで読んだ分）
+    ballHeightsReady = Signal(str, object)  # 試合フォルダ, (開始, 終了, フレームごとのボールの高さ)
 
     def __init__(self, win):
         super().__init__()
@@ -300,6 +301,13 @@ class ReviewPage(QWidget):
         self._height_job: threading.Thread | None = None
         self._height_stop = threading.Event()
         self.heightsReady.connect(self._on_heights)
+        # ボールの高さ（マス、NaN = 分からない）と、読んだフレーム。作戦ボードには高さで真下へ直した位置を置く
+        self.ball_h: np.ndarray | None = None
+        self.ball_h_done: np.ndarray | None = None
+        self.ball_board: np.ndarray | None = None
+        self._ball_h_job: threading.Thread | None = None
+        self._ball_h_stop = threading.Event()
+        self.ballHeightsReady.connect(self._on_ball_heights)
         self._initial_cache: dict = {}  # ラリーの id → (プレーの中身, 理想初期位置)
         self.data: dict | None = None
         self.cur = 0
@@ -537,6 +545,12 @@ class ReviewPage(QWidget):
         self.data = m.load_rallies()
         self.heights = spike_height.load(m.folder)
         self._measure_heights()
+        if self.ball is not None:
+            self.ball_h, self.ball_h_done = ball_height.load(m.folder, len(self.ball))
+            self.ball_board = ball_height.board_track(self.ball, self.ball_h)
+        else:
+            self.ball_h = self.ball_h_done = self.ball_board = None
+        self._measure_ball_heights()
         a = m.analysis
         self.status.setText({
             "detecting": f"解析中 {a.progress * 100:.0f}%… 終わるとラリーが出ます",
@@ -592,6 +606,74 @@ class ReviewPage(QWidget):
         self._render()
         self._measure_heights()  # 読んでいるあいだに足されたスパイク
 
+    # ================================================================ ボールの高さ（作戦ボードの位置）
+    def _ball_h_todo(self, done: np.ndarray | None) -> list[tuple[int, int]]:
+        """高さをまだ読んでいないラリーの区間。選んでいるラリーを先にする。"""
+        if done is None:
+            return []
+        spans = [(a, b) for a, b in ball_height.rally_spans(self.data) if not done[a:b + 1].all()]
+        r = self._rally()
+        if r is not None and r.get("start") is not None:
+            key = (int(r["start"]), int(r["end"]))
+            spans.sort(key=lambda sp: sp != key)
+        return spans
+
+    def _measure_ball_heights(self) -> None:
+        """まだ高さを読んでいないラリーのボールの高さを、別スレッドで横カメラから読む（ラリーごとに描き直す）。
+
+        1 ラリーずつ読み、読み終えるたびに次に読むラリーを選び直すので、開いたラリーが先に読まれる。
+        """
+        m = self.m
+        if m is None or self.ball is None or (self._ball_h_job is not None and self._ball_h_job.is_alive()):
+            return
+        if m.analysis.status in ("pending", "detecting", "analyzing"):
+            return  # 解析が終わるときに、解析の側でまとめて読む（終わったら読み込み直す）
+        done = self.ball_h_done
+        if not self._ball_h_todo(done):
+            return
+        self._ball_h_stop = threading.Event()
+        stop, ball, folder = self._ball_h_stop, self.ball.copy(), str(m.folder)
+
+        def run():
+            while not stop.is_set():
+                todo = self._ball_h_todo(done)
+                if not todo:
+                    return
+                span = todo[0]
+                try:
+                    with camera_layout.use(m.camera_layout):
+                        got = ball_height.measure(m.video, m.start_frame, [span], ball, m.fps, should_stop=stop.is_set)
+                except Exception:  # noqa: BLE001  読めなくても見直しは続けられる（高さが分からないまま見せる）
+                    got = {span: np.full(span[1] - span[0] + 1, np.nan)}
+                if stop.is_set() or span not in got:
+                    return
+                # 画面のスレッドで受け取るまで同じ区間を選び直さないよう、ここで読んだ印を付ける
+                done[span[0]:span[1] + 1] = True
+                self.ballHeightsReady.emit(folder, (span[0], span[1], got[span]))
+
+        self._ball_h_job = threading.Thread(target=run, daemon=True)
+        self._ball_h_job.start()
+
+    def _on_ball_heights(self, folder: str, got) -> None:
+        if not self.m or folder != str(self.m.folder) or self.ball_h is None:
+            return
+        f0, f1, h = got
+        self.ball_h[f0:f1 + 1] = h[: f1 - f0 + 1]
+        self.ball_h_done[f0:f1 + 1] = True
+        self.ball_board[f0:f1 + 1] = ball_height.board_track(self.ball[f0:f1 + 1], self.ball_h[f0:f1 + 1])
+        try:
+            ball_height.save(self.m.folder, self.ball_h, self.ball_h_done)
+        except OSError:
+            pass
+        if f0 <= self.cur <= f1 or self._rally_at(self.cur) is None:
+            self._render()
+
+    def _board_xy(self, f: int, x: float, y: float) -> tuple[float, float]:
+        """見下ろしで (x, y) に見えたフレーム f のボールを、作戦ボードに置く位置（高さで真下へ直す）。"""
+        if self.ball_h is None or not (0 <= f < len(self.ball_h)) or np.isnan(self.ball_h[f]):
+            return x, y
+        return ball_height.to_board(x, y, float(self.ball_h[f]))
+
     def _height_known(self, f: int) -> bool:
         return int(f) in self.heights
 
@@ -612,6 +694,7 @@ class ReviewPage(QWidget):
 
     def close_reader(self) -> None:
         self._height_stop.set()
+        self._ball_h_stop.set()
         if self.reader:
             self.reader.close()
             self.reader = None
@@ -805,7 +888,7 @@ class ReviewPage(QWidget):
         f0, f1, a, b = seg
         m = self.m
         return {
-            "paths": ball_path(self.ball, f0, f1),
+            "paths": ball_path(self.ball_board, f0, f1),
             "team": a.get("team") or team_of(a.get("player")),
             "from": f"{PLAY_LABEL.get(a['kind'], '')} {m.player_label(a.get('player'))}".strip(),
             "to": f"{PLAY_LABEL.get(b['kind'], '')} {m.player_label(b.get('player'))}".strip() if b else "得点",
@@ -856,18 +939,20 @@ class ReviewPage(QWidget):
                 xy = nan_to_none(self.players[f, i])
                 if xy:
                     players[pid] = xy
+        board_ball = None
         if self.ball is not None and f < len(self.ball):
-            ball = nan_to_none(self.ball[f])
+            ball = nan_to_none(self.ball[f])  # 映像の上には、見下ろしで見えたままの位置
+            board_ball = nan_to_none(self.ball_board[f])  # 作戦ボードには、高さで真下へ直した位置
             n = int(round(TRAIL_SEC * m.fps))
             for g in range(max(0, f - n), f + 1):
-                xy = nan_to_none(self.ball[g])
+                xy = nan_to_none(self.ball_board[g])
                 if xy:
                     trail.append(xy)
         labels = {pid: m.player_label(pid) for pid in PLAYER_IDS}
         self.view.overlay = {"players": players, "ball": ball, "labels": labels}
         self.board.players = players
         self.board.labels = {pid: labels[pid] for pid in players}
-        self.board.ball = ball
+        self.board.ball = board_ball
         self.board.trail = trail
         self.board.play_mark = None
         self.board.segment = None
@@ -884,7 +969,8 @@ class ReviewPage(QWidget):
                     caption = f"ラリー {i + 1}　　青 {prev[0]} - {prev[1]} 赤"
                     for p in r.get("plays", []):
                         if abs(p["frame"] - f) <= 3 and p.get("x") is not None:
-                            self.board.play_mark = (p["x"], p["y"], f"{self._play_name(p)}  {m.player_label(p['player'])}")
+                            self.board.play_mark = (*self._board_xy(p["frame"], p["x"], p["y"]),
+                                                    f"{self._play_name(p)}  {m.player_label(p['player'])}")
                     if self.shown["path"]:
                         self.board.segment = self._segment(r, f)
                     if self.shown["block"]:
@@ -1170,6 +1256,7 @@ class ReviewPage(QWidget):
         if self.m and self.data is not None:
             self.m.save_rallies(self.data)
             self._measure_heights()  # スパイクを足したり、場面を直したりしたとき
+            self._measure_ball_heights()  # ラリーの場面を広げたとき
         if relist:
             self._refresh_all()
 

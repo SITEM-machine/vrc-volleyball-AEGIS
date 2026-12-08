@@ -110,3 +110,25 @@ def test_detect_layout_from_side_view(layout):
 def test_detect_gives_up_without_court():
     assert cl.detect([np.zeros((1080, 1920, 3), np.uint8)]) is None
     assert cl.detect([side_image(600)]) is None  # どの配置とも違う
+
+
+def test_centered_values_come_from_the_bundled_path():
+    # 中央合わせの写り方は、録画ではなく同梱のカメラパスの位置・向き・Zoom から計算する（ADR 0219）
+    pts = bundled_points()
+    for idx, cam, rot in ((0, cl.CENTERED_TOP, (90.0, 90.0, 0.0)), (1, cl.CENTERED_SIDE, (0.0, 90.0, 0.0))):
+        for p in (q for q in pts if q["PathIndex"] == idx):
+            assert (p["Position"]["X"], p["Position"]["Y"], p["Position"]["Z"], p["Zoom"]) == pytest.approx(cam)
+            assert (p["Rotation"]["X"], p["Rotation"]["Y"], p["Rotation"]["Z"]) == rot
+
+
+@pytest.mark.parametrize("u,v,h", [(0, 9, 10), (-10, 4, 6), (12, 15, 3), (-17, 1, 0.5), (5, 20, 2)])
+def test_centered_side_camera_is_the_path_camera(u, v, h):
+    # 四隅から組み立てた横カメラの写像が、カメラパスのピンホールカメラと同じ所に写す
+    with cl.use(cl.CENTERED):
+        assert side_camera.to_side(u, v, h) == pytest.approx(cl.side_pixel(cl.CENTERED_SIDE, u, v, h), abs=0.3)
+
+
+def test_centered_overhead_is_the_path_camera():
+    with cl.use(cl.CENTERED):
+        for u, v in ((-18, 0), (18, 18), (7, 3), (-4, 12)):
+            assert court.to_pixel(u, v) == pytest.approx(cl.top_pixel(cl.CENTERED_TOP, u, v), abs=0.1)
