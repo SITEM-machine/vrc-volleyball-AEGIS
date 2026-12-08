@@ -7,7 +7,7 @@ import uuid
 from dataclasses import dataclass
 
 import numpy as np
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QDialog, QGridLayout, QHBoxLayout, QLineEdit, QMenu, QMessageBox, QPushButton,
@@ -741,8 +741,30 @@ class ReviewPage(QWidget):
         if not self.m:
             return
         self.cur = src_frame - self.m.start_frame
+        self._follow(self.cur)
         self.view.set_image(img)
         self._render()
+
+    def _rally_at(self, f: int) -> int | None:
+        """フレーム f を含むラリーの番号。ラリーの外（合間）なら None。"""
+        if not self.data:
+            return None
+        for i, r in enumerate(self.data["rallies"]):
+            if r.get("start") is not None and r["start"] <= f <= r["end"]:
+                return i
+        return None
+
+    def _follow(self, f: int) -> None:
+        """再生位置が別のラリーに入ったら、左の一覧でそのラリーを選び直す（映像は動かさない）。
+
+        ラリーの合間では選択をそのまま残す。映像の場面がないラリー（見落とした 1 点）を
+        選んでいるときは、はじまり・終わりを探して動かしている最中なので選択を変えない。"""
+        cur = self._rally()
+        if cur is not None and cur.get("start") is None:
+            return
+        i = self._rally_at(f)
+        if i is not None and i != self.sel:
+            self._select(i, seek=False)
 
     def _page_menu(self):
         menu = QMenu(self)
@@ -892,19 +914,26 @@ class ReviewPage(QWidget):
             pos += 1
             self.cards.append(c)
 
-    def _select(self, i: int):
+    def _select(self, i: int, seek: bool = True):
         if not self.data or not (0 <= i < len(self.data["rallies"])):
             return
         self.sel = i
+        if self.only_todo and not any(c.idx == i for c in self.cards):
+            self._fill_list()  # 「未確認だけ」で隠れていた確認済みのラリーも、選んでいる間は出す
         for c in self.cards:
             c.set_selected(c.idx == i)
-            if c.idx == i:
-                self.list_scroll.ensureWidgetVisible(c, 0, 60)
+        # 並べ直したばかりの一覧はまだ高さが決まっていないので、配置が済んでからスクロールする
+        QTimer.singleShot(0, self._scroll_to_selected)
         self._fill_detail()
         self._fill_timeline()
         r = self._rally()
-        if r and r.get("start") is not None:
+        if seek and r and r.get("start") is not None:
             self._seek(r["start"])
+
+    def _scroll_to_selected(self) -> None:
+        for c in self.cards:
+            if c.idx == self.sel:
+                self.list_scroll.ensureWidgetVisible(c, 0, 60)
 
     def _prev_rally(self):
         if self.data:

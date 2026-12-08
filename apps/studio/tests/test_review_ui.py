@@ -85,3 +85,80 @@ def test_ideal_initial_is_in_dropdown(qapp, flags):
     page._set_view("initial", False)
     assert flags["review_ideal_initial"] is False
     assert not _page(qapp).shown["initial"]
+
+
+def _loaded(qapp, n=30, provisional=True):
+    """映像なしで、ラリーを n 本読み込んだ状態の画面（各ラリーは 100 フレーム、合間 20 フレーム）。"""
+    from aegis.ui.review import ReviewPage
+
+    class FakeMatch:
+        fps = 60.0
+        start_frame = 0
+        frame_count = n * 120
+
+        def player_label(self, pid):
+            return pid or ""
+
+    page = ReviewPage(QtWidgets.QMainWindow())
+    page.resize(1600, 700)
+    page.show()
+    page.m = FakeMatch()
+    rallies = [{"id": str(i), "set": 0, "start": i * 120, "end": i * 120 + 100, "scorer": "blue",
+                "outcome": "unknown", "outcome_player": None, "plays": [], "provisional": provisional}
+               for i in range(n)]
+    page.data = {"rallies": rallies}
+    page._refresh_all()
+    page._select(0, seek=False)
+    qapp.processEvents()
+    return page
+
+
+def _frame(page, f):
+    page.cur = f
+    page._follow(f)
+
+
+def test_list_follows_playback_position(qapp, flags):
+    """再生バーを動かしたり再生が進んだりすると、その位置のラリーが一覧で選ばれ、見える所までスクロールする。"""
+    page = _loaded(qapp)
+    _frame(page, 5 * 120 + 50)
+    assert page.sel == 5
+    assert [c.idx for c in page.cards if c.property("selected") == "true"] == [5]
+    _frame(page, 5 * 120 + 110)  # ラリーの合間では選択を残す
+    assert page.sel == 5
+
+    _frame(page, 28 * 120 + 10)
+    qapp.processEvents()
+    assert page.sel == 28
+    card = next(c for c in page.cards if c.idx == 28)
+    vp = page.list_scroll.viewport()
+    top = card.mapTo(vp, card.rect().topLeft()).y()
+    assert 0 <= top and top + card.height() <= vp.height()
+    assert page.timeline.selected == 29
+
+
+def test_follow_does_not_seek(qapp, flags):
+    page = _loaded(qapp)
+    seeks = []
+    page._seek = seeks.append
+    _frame(page, 3 * 120 + 70)
+    assert page.sel == 3 and seeks == []
+
+
+def test_follow_shows_hidden_confirmed_rally(qapp, flags):
+    """「未確認だけ」で隠れている確認済みのラリーでも、再生位置が入ったら一覧に出して選ぶ。"""
+    page = _loaded(qapp, provisional=False)
+    page._set_filter(True)
+    _frame(page, 7 * 120 + 1)
+    assert page.sel == 7
+    assert [c.idx for c in page.cards] == [7]
+
+
+def test_follow_keeps_rally_without_scene(qapp, flags):
+    """映像の場面がないラリーを選んでいる間は、はじまりを探して動かしても選択を変えない。"""
+    page = _loaded(qapp)
+    page.data["rallies"][2].update(start=None, end=None, inferred=True)
+    page._refresh_all()
+    page._select(2, seek=False)
+    _frame(page, 10 * 120 + 5)
+    assert page.sel == 2
