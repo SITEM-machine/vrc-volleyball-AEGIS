@@ -78,16 +78,22 @@ def analyze_into_home(video: Path) -> None:
     """録画を丸ごと 1 試合として取り込み、位置取りと提案まで済ませる（AEGIS_HOME の中へ）。"""
     import multiprocessing
 
+    from aegis import camera_layout, recording_check
     from aegis.analyze import analyze
     from aegis.detect import probe, run_detection
     from aegis.project import Match
 
     multiprocessing.set_start_method("spawn", force=True)  # Linux の fork だと OpenCV の検出が止まることがある
     info = probe(video)
-    m = Match.create("2026-10-11 練習試合", str(video), 0, info.frames - 1, info.fps, info.width, info.height)
-    print("解析しています（数分かかります）…", flush=True)
-    det = run_detection(m.video, m.start_frame, m.end_frame, m.work_dir)
-    res = analyze(det, m.tracks_path, m.frame_count, m.fps)
+    # 取り込みと同じく、どのカメラ配置で撮った録画かを見分けて試合に書き、その配置で解析する
+    # （見分けないと今の配置の値で読み、古い配置の録画ではラリーが 1 つも取れない）
+    lay = recording_check.layout_of(str(video), 0, info.frames - 1, info.fps)
+    m = Match.create("2026-10-11 練習試合", str(video), 0, info.frames - 1, info.fps, info.width, info.height,
+                     camera_layout=lay.id)
+    print(f"解析しています（数分かかります。カメラ配置: {lay.id}）…", flush=True)
+    with camera_layout.use(m.camera_layout):
+        det = run_detection(m.video, m.start_frame, m.end_frame, m.work_dir)
+        res = analyze(det, m.tracks_path, m.frame_count, m.fps)
     m.save_rallies(res)
     m.set_analysis("done", 1.0, f"{len(res['rallies'])} ラリー")
 
