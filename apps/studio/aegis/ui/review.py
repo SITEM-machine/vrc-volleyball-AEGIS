@@ -36,28 +36,65 @@ SPEEDS = [1.0, 0.5, 0.25]
 
 @dataclass(frozen=True)
 class ViewToggle:
-    """見直し画面の「表示」プルダウンの 1 項目（ON/OFF を設定に残す）。"""
+    """見直し画面の「重ね表示」プルダウンの 1 項目（ON/OFF を設定に残す）。"""
     key: str
-    label: str
+    label: str  # 単独で読んで分かる名前（ツールチップやキー操作の説明にもそのまま出す）
     flag: str
     default: bool
     shortcut: str = ""
     tip: str = ""
+    group: str = ""  # プルダウンの中の見出し（どこに・何が出るか）
+    when: str = ""  # いつ出るか（項目名の後ろに小さく添える）
 
+
+VIEW_MENU_TITLE = "重ね表示"
+VIEW_MENU_TIP = "映像と作戦ボードに重ねて出すもの（ガイドや検出マーカー）を選ぶ"
 
 # 表示の ON/OFF。新しい重ね表示はここに 1 行足して、_render で self.shown[key] を見る
 VIEW_TOGGLES = [
-    ViewToggle("path", "ボール軌道", PATH_FLAG, False, "T",
-               "作戦ボードに、いまのプレーから次のプレー（最後は得点）までのボールの通り道を出す"),
-    ViewToggle("block", "理想ブロック", BLOCK_FLAG, True, "B",
-               "スパイクの前後、作戦ボードと映像にクロスブロックの理想の位置（ストレートを 1 マス空けた横 2.5 マス）を出す"),
-    ViewToggle("dig", "理想レシーブ", DIG_FLAG, True, "D",
-               "スパイクの前後、作戦ボードと映像に、ディグ担当（逆サイド前衛・対角後衛・ストレート）それぞれの理想位置を出す"),
-    ViewToggle("initial", "理想初期", INITIAL_FLAG, True, "S",
-               "トスの前、作戦ボードと映像に、守る側 4 人がトスの直前に立っているべき位置（セット位置に合わせて寄せた理想初期位置）を出す"),
-    ViewToggle("overlay", "映像に選手とボールの印", OVERLAY_FLAG, True, "",
-               "映像の上に、見分けた選手とボールの印を重ねる"),
+    ViewToggle("block", "理想のブロック位置", BLOCK_FLAG, True, "B",
+               "スパイクの前後、作戦ボードと映像にクロスブロックの理想の位置（ストレートを 1 マス空けた横 2.5 マス）を出す",
+               "理想位置のガイド（作戦ボードと映像）", "スパイク時"),
+    ViewToggle("dig", "理想のレシーブ位置", DIG_FLAG, True, "D",
+               "スパイクの前後、作戦ボードと映像に、ディグ担当（逆サイド前衛・対角後衛・ストレート）それぞれの理想位置を出す",
+               "理想位置のガイド（作戦ボードと映像）", "スパイク時"),
+    ViewToggle("initial", "理想の初期位置", INITIAL_FLAG, True, "S",
+               "トスの前、作戦ボードと映像に、守る側 4 人がトスの直前に立っているべき位置（セット位置に合わせて寄せた理想初期位置）を出す",
+               "理想位置のガイド（作戦ボードと映像）", "トスの前"),
+    ViewToggle("path", "ボールの軌道", PATH_FLAG, False, "T",
+               "作戦ボードに、いまのプレーから次のプレー（最後は得点）までのボールの通り道を出す",
+               "作戦ボード"),
+    ViewToggle("overlay", "選手とボールの検出マーカー", OVERLAY_FLAG, True, "",
+               "映像の上に、アプリが見分けた選手（足元の円）とボールの印を重ねる",
+               "映像"),
 ]
+
+
+def layers_icon(color: str = theme.TEXT, size: int = 18):
+    """「重ね表示」ボタンの絵: 重なった 2 枚の板（地図アプリや画像編集アプリのレイヤーの絵と同じ形）。"""
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPolygonF
+
+    pm = QPixmap(size * 2, size * 2)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = QPen(QColor(color), 2.6)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    p.setPen(pen)
+    w = size * 2
+    cx = w / 2
+
+    def plate(top: float):
+        return QPolygonF([QPointF(cx, top), QPointF(w - 4, top + w * 0.2), QPointF(cx, top + w * 0.4),
+                          QPointF(4, top + w * 0.2)])
+
+    p.setBrush(QColor(theme.CARD))
+    p.drawPolygon(plate(w * 0.36))
+    p.drawPolygon(plate(w * 0.14))
+    p.end()
+    return QIcon(pm)
 
 
 class StayOpenMenu(QMenu):
@@ -347,7 +384,8 @@ class ReviewPage(QWidget):
         # ON/OFF の表示はまとめて 1 つのプルダウンに入れる（項目は VIEW_TOGGLES に足すだけで増やせる）
         self.shown = {t.key: settings.flag(t.flag, t.default) for t in VIEW_TOGGLES}
         self.view.show_overlay = self.shown["overlay"]
-        self.view_btn = button("", "nav", self._view_menu, "映像と作戦ボードに重ねて出すものを選ぶ")
+        self.view_btn = button("", "nav", self._view_menu, VIEW_MENU_TIP)
+        self.view_btn.setIcon(layers_icon())
         self._style_view_btn()
         ctl.addWidget(self.view_btn)
         ctl.addStretch()
@@ -635,21 +673,33 @@ class ReviewPage(QWidget):
             self.view.update()
 
     def _style_view_btn(self):
-        n = sum(1 for t in VIEW_TOGGLES if self.shown[t.key])
-        self.view_btn.setText(f"表示  {n}/{len(VIEW_TOGGLES)}  ▾")
+        self.view_btn.setText(f"{VIEW_MENU_TITLE}  ▾")
         on = [t.label for t in VIEW_TOGGLES if self.shown[t.key]]
-        self.view_btn.setToolTip("映像と作戦ボードに重ねて出すものを選ぶ\nいま ON: " + ("、".join(on) if on else "なし"))
+        self.view_btn.setToolTip(VIEW_MENU_TIP + "\nいま出しているもの: " + ("、".join(on) if on else "なし"))
 
     def _view_menu(self):
+        menu = self._build_view_menu()
+        menu.exec(self.view_btn.mapToGlobal(self.view_btn.rect().bottomLeft()))
+
+    def _build_view_menu(self) -> QMenu:
+        """出る場所ごとの見出しの下に、ON/OFF の項目を並べる。"""
         menu = StayOpenMenu(self)
+        group = None
         for t in VIEW_TOGGLES:
-            a = menu.addAction(t.label + (f"\t{t.shortcut}" if t.shortcut else ""))
+            if t.group != group:
+                if group is not None:
+                    menu.addSeparator()
+                head = menu.addAction(t.group)  # 見出し（押せない）
+                head.setEnabled(False)
+                group = t.group
+            text = t.label + (f"（{t.when}）" if t.when else "")
+            a = menu.addAction(text + (f"\t{t.shortcut}" if t.shortcut else ""))
             a.setCheckable(True)
             a.setChecked(self.shown[t.key])
             a.setToolTip(t.tip)
             a.toggled.connect(lambda on, k=t.key: self._set_view(k, on))
         menu.setToolTipsVisible(True)
-        menu.exec(self.view_btn.mapToGlobal(self.view_btn.rect().bottomLeft()))
+        return menu
 
     def _initials(self, r: dict) -> list[dict]:
         """そのラリーのトスごとの理想初期位置。プレーが変わるまで覚えておく。"""
