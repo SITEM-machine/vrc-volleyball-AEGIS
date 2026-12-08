@@ -6,6 +6,14 @@ from aegis.block import advice, current, ideal_blocks, net_crossing
 from aegis.project import PLAYER_IDS
 
 
+FLOOR = np.full(200, np.nan, np.float32)
+FLOOR[100] = 0.0  # 打点の高さ 0: 見下ろしで見えた位置がそのまま打点の真下。トスの高さは無い（打点が基準）
+
+
+def blocks(rally, players, ball, ids, heights=FLOOR):
+    return ideal_blocks(rally, players, ball, ids, heights=heights)
+
+
 def px(u, v):
     return court.to_pixel(u, v)
 
@@ -66,7 +74,7 @@ def test_cross_block_zone_from_spiker_sideline_not_ball():
     # 左の青が上のサイドライン寄り（横 2）から打つ。ボールはクロスへ大きく抜けても、範囲は方針どおり
     ball, players = make()
     line(ball, 101, 120, (-3.8, 2.0), (6.0, 16.0))
-    it = ideal_blocks(spike_rally(ay=2.0), players, ball, PLAYER_IDS)[0]
+    it = blocks(spike_rally(ay=0.3), players, ball, PLAYER_IDS)[0]
     assert it["defend"] == "red" and it["sideline"] == 0.0
     (u0, u1), (v0, v1) = zone_uv(it)
     assert (u0, u1) == (pytest.approx(0.0, abs=1e-4), pytest.approx(2.0))  # ネット張り付き〜1 マス離れ
@@ -79,9 +87,9 @@ def test_cross_block_zone_from_spiker_sideline_not_ball():
 
 def test_bottom_sideline_and_right_side_attack():
     ball, players = make()
-    x, y = px(4.0, 15.0)
+    x, y = px(4.0, 17.7)
     rally = {"start": 50, "end": 150, "plays": [{"frame": 100, "kind": "attack", "player": "red-1", "team": "red", "x": x, "y": y}]}
-    it = ideal_blocks(rally, players, ball, PLAYER_IDS)[0]
+    it = blocks(rally, players, ball, PLAYER_IDS)[0]
     assert it["defend"] == "blue" and it["sideline"] == 18.0
     (u0, u1), (v0, v1) = zone_uv(it)
     assert (u0, u1) == (pytest.approx(-2.0), pytest.approx(0.0, abs=1e-4))
@@ -92,7 +100,7 @@ def test_bottom_sideline_and_right_side_attack():
 def test_ball_through_block_zone():
     ball, players = make()
     line(ball, 101, 120, (-3.8, 2.0), (4.0, 3.0))  # ストレート寄りに抜ける
-    it = ideal_blocks(spike_rally(ay=2.0), players, ball, PLAYER_IDS)[0]
+    it = blocks(spike_rally(ay=0.3), players, ball, PLAYER_IDS)[0]
     assert it["net_in"] is True and it["seen"]
 
 
@@ -102,7 +110,7 @@ def test_blocker_is_assigned_like_dig_and_advice():
     put(players, "red-2", 3.0, 9.0)
     put(players, "red-3", 7.0, 9.0)
     put(players, "red-4", 5.5, 0.5)
-    it = ideal_blocks(spike_rally(ay=2.0), players, ball, PLAYER_IDS)[0]
+    it = blocks(spike_rally(ay=0.3), players, ball, PLAYER_IDS)[0]
     assert it["nearest"] == "red-1"
     assert not it["reached"]
     assert advice(it) == "上へ 4 マス"  # 横 3.5 まで
@@ -114,11 +122,11 @@ def test_reached_inside_zone_and_toward_net():
     put(players, "red-2", 3.0, 9.0)
     put(players, "red-3", 7.0, 9.0)
     put(players, "red-4", 5.5, 0.5)
-    it = ideal_blocks(spike_rally(ay=2.0), players, ball, PLAYER_IDS)[0]
+    it = blocks(spike_rally(ay=0.3), players, ball, PLAYER_IDS)[0]
     assert it["reached"] and advice(it) == "位置どおり"
     put(players, "red-1", 4.0, 2.0)
     put(players, "red-2", 3.0, 9.0)
-    it = ideal_blocks(spike_rally(ay=2.0), players, ball, PLAYER_IDS)[0]
+    it = blocks(spike_rally(ay=0.3), players, ball, PLAYER_IDS)[0]
     assert it["nearest"] == "red-1"
     assert advice(it) == "ネットへ 2 マス"
 
@@ -126,14 +134,14 @@ def test_reached_inside_zone_and_toward_net():
 def test_advice_from_opponent_half():
     ball, players = make()
     put(players, "red-1", -1.2, 2.0)  # 相手の半面に出ていた
-    it = ideal_blocks(spike_rally(ay=2.0), players, ball, PLAYER_IDS)[0]
+    it = blocks(spike_rally(ay=0.3), players, ball, PLAYER_IDS)[0]
     assert it["nearest"] == "red-1"
     assert advice(it) == "自分のコートへ 1 マス"
 
 
 def test_no_defender_visible():
     ball, players = make()
-    it = ideal_blocks(spike_rally(), players, ball, PLAYER_IDS)[0]
+    it = blocks(spike_rally(), players, ball, PLAYER_IDS)[0]
     assert it["nearest"] is None and it["dist"] is None
     assert advice(it) == "ブロックの人が写っていません"
 
@@ -142,7 +150,7 @@ def test_current_prefers_after_spike_then_before():
     ball, players = make()
     bx, by = px(-1.0, 8.4)
     block = {"frame": 107, "kind": "block", "player": "red-2", "team": "red", "x": bx, "y": by}
-    it = ideal_blocks(spike_rally(extra=[block]), players, ball, PLAYER_IDS)[0]
+    it = blocks(spike_rally(extra=[block]), players, ball, PLAYER_IDS)[0]
     assert it["until"] == 107
     assert current([it], 104) is it
     assert current([it], 85) is it  # トスのあいだから出す
@@ -151,15 +159,15 @@ def test_current_prefers_after_spike_then_before():
 
 def test_skips_rallies_without_scenes_spikes_or_contact_point():
     ball, players = make()
-    assert ideal_blocks({"start": None, "end": None, "plays": []}, players, ball, PLAYER_IDS) == []
+    assert blocks({"start": None, "end": None, "plays": []}, players, ball, PLAYER_IDS) == []
     r = spike_rally()
     r["plays"] = r["plays"][:1]  # トスだけ
-    assert ideal_blocks(r, players, ball, PLAYER_IDS) == []
+    assert blocks(r, players, ball, PLAYER_IDS) == []
     r = spike_rally()
     r["plays"][1]["x"] = None
-    assert ideal_blocks(r, players, ball, PLAYER_IDS) == []
+    assert blocks(r, players, ball, PLAYER_IDS) == []
     # ボールが無くても範囲は出す
-    assert len(ideal_blocks(spike_rally(), players, None, PLAYER_IDS)) == 1
+    assert len(blocks(spike_rally(), players, None, PLAYER_IDS)) == 1
 
 
 @pytest.mark.parametrize("au", [0.0, 0.3])
@@ -169,7 +177,7 @@ def test_side_comes_from_attacking_team_when_contact_is_over_net(au):
     for pid, uv in {"blue-1": (-1.0, 2.0), "blue-2": (-6.0, 9.0), "blue-3": (-12.0, 4.0), "blue-4": (-12.0, 14.0),
                     "red-1": (1.0, 2.0)}.items():
         put(players, pid, *uv)
-    it = ideal_blocks(spike_rally(ax=au, ay=2.0), players, ball, PLAYER_IDS)[0]
+    it = blocks(spike_rally(ax=au, ay=0.3), players, ball, PLAYER_IDS)[0]
     assert it["side"] == -1 and it["defend"] == "red"
     (u0, u1), _ = zone_uv(it)
     assert u0 >= -1e-4 and u1 == pytest.approx(2.0)
@@ -178,7 +186,7 @@ def test_side_comes_from_attacking_team_when_contact_is_over_net(au):
 
 def test_contact_on_net_without_players_is_skipped():
     ball, _players = make()
-    assert ideal_blocks(spike_rally(ax=0.0), None, ball, PLAYER_IDS) == []
+    assert blocks(spike_rally(ax=0.0), None, ball, PLAYER_IDS) == []
 
 
 def test_gap_from_block_zone():
@@ -190,12 +198,12 @@ def test_gap_from_block_zone():
     put(players, "red-2", 3.0, 9.0)
     put(players, "red-3", 7.0, 9.0)
     put(players, "red-4", 5.5, 0.5)
-    it = ideal_blocks(spike_rally(ay=2.0), players, ball, PLAYER_IDS)[0]
+    it = blocks(spike_rally(ay=0.3), players, ball, PLAYER_IDS)[0]
     assert gap(it) == "下4マス"  # 範囲の下端は横 3.5
     put(players, "red-1", 4.0, 2.0)
-    it = ideal_blocks(spike_rally(ay=2.0), players, ball, PLAYER_IDS)[0]
+    it = blocks(spike_rally(ay=0.3), players, ball, PLAYER_IDS)[0]
     assert gap(it) == "右2マス"  # 範囲の奥は 2 マス
     put(players, "red-1", 0.4, 3.0)
-    assert gap(ideal_blocks(spike_rally(ay=2.0), players, ball, PLAYER_IDS)[0]) == "位置通り"
+    assert gap(blocks(spike_rally(ay=0.3), players, ball, PLAYER_IDS)[0]) == "位置通り"
     assert gap_text(-0.3, 0.4) == "下1マス"  # 四捨五入で両方 0 でも、ずれは出す
     assert gap_text(-1.2, -2.6) == "上3マス、左1マス"

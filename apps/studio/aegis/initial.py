@@ -94,7 +94,8 @@ def targets(side: int, toss_v: float, hv: dict[str, float] | None = None) -> dic
 
 
 def ideal_initials(rally: dict, players: np.ndarray | None, player_ids: list[str],
-                   fps: float = BASE_FPS) -> list[dict]:
+                   fps: float = BASE_FPS, board: np.ndarray | None = None,
+                   heights: np.ndarray | None = None) -> list[dict]:
     """ラリーの中の、スパイクにつながるトスごとに、守る側 4 人の理想初期位置と、判定のフレームでのずれ。
 
     返す各要素:
@@ -109,7 +110,7 @@ def ideal_initials(rally: dict, players: np.ndarray | None, player_ids: list[str
     if start is None or end is None:
         return []
     plays = sorted((p for p in rally.get("plays", []) if start <= p["frame"] <= end), key=lambda p: p["frame"])
-    digs = {d["frame"]: d for d in dig.ideal_digs(rally, players, player_ids, fps)}
+    digs = {d["frame"]: d for d in dig.ideal_digs(rally, players, player_ids, fps, board, heights)}
     out = []
     for i, t in enumerate(plays):
         if t.get("kind") != "toss" or t.get("x") is None or t.get("y") is None or i + 1 >= len(plays):
