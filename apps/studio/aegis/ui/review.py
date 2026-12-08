@@ -386,6 +386,15 @@ class ReviewPage(QWidget):
         self.view.show_overlay = self.shown["overlay"]
         self.view_btn = button("", "nav", self._view_menu, VIEW_MENU_TIP)
         self.view_btn.setIcon(layers_icon())
+        # 開く印（下向きの山形）は、文字の ▾ ではなくアイコン画像をボタンの右端に置く
+        self.view_btn.setStyleSheet("QPushButton { padding-right: 40px; }")  # 子のアイコンには効かせない
+        drop = QHBoxLayout(self.view_btn)
+        drop.setContentsMargins(0, 0, 16, 0)
+        chevron = icon_label("chevron-down", theme.SUB, 16)
+        chevron.setFixedSize(16, 16)
+        chevron.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        # 伸び縮みの余白（addStretch）を入れるとボタン自体が横に広がるので、右寄せは配置の指定で行う
+        drop.addWidget(chevron, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self._style_view_btn()
         ctl.addWidget(self.view_btn)
         ctl.addStretch()
@@ -672,7 +681,7 @@ class ReviewPage(QWidget):
             self.view.update()
 
     def _style_view_btn(self):
-        self.view_btn.setText(f"{VIEW_MENU_TITLE}  ▾")
+        self.view_btn.setText(VIEW_MENU_TITLE)
         on = [t.label for t in VIEW_TOGGLES if self.shown[t.key]]
         self.view_btn.setToolTip(VIEW_MENU_TIP + "\nいま出しているもの: " + ("、".join(on) if on else "なし"))
 
