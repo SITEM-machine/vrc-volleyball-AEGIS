@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QVBoxLayout, QWidget,
 )
 
-from .. import ball_height, block, camera_layout, court, dig, initial, settings, spike_height
+from .. import ball_height, block, camera_layout, court, dig, initial, settings, spike_height, under_net
 from ..analyze import ball_path, play_segment, score_after
 from ..project import OUTCOME_LABEL, PLAY_KINDS, PLAY_LABEL, PLAYER_IDS, Match
 from . import theme
@@ -588,6 +588,7 @@ class ReviewPage(QWidget):
         if self.ball is not None:
             self.ball_h, self.ball_h_done = ball_height.load(m.folder, len(self.ball))
             self.ball_board = ball_height.board_track(self.ball, self.ball_h)
+            self._relabel_under_net()  # 前の版で解析した試合も、読めている高さでネット下の返球を直す
         else:
             self.ball_h = self.ball_h_done = self.ball_board = None
         self._measure_ball_heights()
@@ -705,8 +706,22 @@ class ReviewPage(QWidget):
             ball_height.save(self.m.folder, self.ball_h, self.ball_h_done)
         except OSError:
             pass
-        if f0 <= self.cur <= f1 or self._rally_at(self.cur) is None:
+        if self._relabel_under_net():
+            self._refresh_all()
+        elif f0 <= self.cur <= f1 or self._rally_at(self.cur) is None:
             self._render()
+
+    def _relabel_under_net(self) -> bool:
+        """高さが読めたスパイクのうち、ネットより下で触って上へ返したものをレシーブに直して残す。直したら True。"""
+        if self.m is None or not self.data or self.ball_h is None:
+            return False
+        if not under_net.relabel(self.data.get("rallies", []), self.ball_h, self.ball_h_done, self.m.fps):
+            return False
+        try:
+            self.m.save_rallies(self.data)
+        except OSError:
+            pass
+        return True
 
     def _board_xy(self, f: int, x: float, y: float) -> tuple[float, float]:
         """見下ろしで (x, y) に見えたフレーム f のボールを、作戦ボードに置く位置（高さで真下へ直す）。"""
@@ -1338,6 +1353,9 @@ class ReviewPage(QWidget):
     def _edit_play(self, k: int, key: str, value):
         r = self._rally()
         r["plays"][k][key] = value
+        if key == "kind":
+            r["plays"][k]["by_hand"] = True  # 人が決めた種類は、ネット下の返球の判定でも変えない
+            r["plays"][k].pop("under_net", None)
         if key == "player":
             r["plays"][k]["team"] = team_of(value)
         self._save()
@@ -1361,7 +1379,8 @@ class ReviewPage(QWidget):
             d = np.hypot(self.players[f, :, 0] - x, self.players[f, :, 1] - y)
             if not np.all(np.isnan(d)):
                 pid = PLAYER_IDS[int(np.nanargmin(d))]
-        r["plays"].append({"frame": f, "kind": "touch", "player": pid, "team": team_of(pid), "x": x, "y": y})
+        r["plays"].append({"frame": f, "kind": "touch", "player": pid, "team": team_of(pid), "x": x, "y": y,
+                           "by_hand": True})
         r["plays"].sort(key=lambda p: p["frame"])
         self._save()
 
