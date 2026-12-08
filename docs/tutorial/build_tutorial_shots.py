@@ -218,7 +218,7 @@ class Shooter:
         c = win.capture_page
         c._poll = lambda: None   # OBS には話しかけない
         win.show_capture()
-        c._status = capture.Status(False, False, False)
+        c._set_status(capture.Status(False, False, False))
         c._render()
         # 準備がまだのときに出る案内。撮ったあとは、準備が済んだ人の見え方にする
         c.refresh_setup()
@@ -236,11 +236,11 @@ class Shooter:
         rep.add(capture.OK, "OBS を AEGIS の設定で開きました")
         rep.add(capture.OK, "VRChat のカメラをストリームにし、Spout を ON にして、2 視点のパスで再生しました")
         c.prep_text.setText(report_html(rep))
-        c._status = capture.Status(True, True, True, 83000)
+        c._set_status(capture.Status(True, True, True, 83000))
         c._render()
         self.shot("capture_recording.png", capture_rec=c.rec)
         c._saved = [self.rec]
-        c._status = capture.Status(True, True, False)
+        c._set_status(capture.Status(True, True, False))
         c._render()
         self.shot("capture_saved.png", capture_import=c.b_import, capture_end=c.end)
         self.ready = not_ready

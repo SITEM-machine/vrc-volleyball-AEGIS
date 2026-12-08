@@ -42,7 +42,7 @@ def _status_text(m: Match) -> tuple[str, float | None]:
     if a.status == "analyzing":
         return "解析中… ラリーをまとめています", 1.0
     if a.status == "pending":
-        return "解析の順番待ち", 0.0
+        return a.message or "解析の順番待ち", 0.0
     if a.status == "stopped":
         return "解析を止めています（メニューから再開できます）", None
     if a.status == "error":
@@ -741,10 +741,11 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(p)
         self.queue.changed.connect(self._on_queue_changed)
         self._pending: set[str] = set()
+        # 解析の進み具合は 0.7 秒ごとにまとめて画面へ出す。知らせが来たときだけ時計を動かす（待機中は起こさない）
         self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
         self._timer.setInterval(700)
         self._timer.timeout.connect(self._flush)
-        self._timer.start()
         # 初回起動ではチュートリアルから始める（前の版から試合を持っている人は初回ではない）
         if not settings.flag(tutorial.SEEN_FLAG) and not list_matches():
             self.show_tutorial()
@@ -761,6 +762,8 @@ class MainWindow(QMainWindow):
 
     def _on_queue_changed(self, folder: str):
         self._pending.add(folder)
+        if not self._timer.isActive():
+            self._timer.start()
 
     def _flush(self):
         if not self._pending:
