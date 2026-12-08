@@ -10,8 +10,10 @@
 - ラリー開始時の位置が分からない人は、もう 1 人の逆側。2 人とも分からなければ、ブロックとストレートが
   トスの側（スパイカー側を守る担当）、逆サイド前衛と対角後衛が逆側。
 
+表示ではこの 4 人を、まだ攻める側のサイドが決まっていないので「初期前衛」2 人・「初期後衛」2 人と呼ぶ。
+
 判定はトスの接触フレームの 0.2 秒前。対象は、次のプレーが同じチームのスパイクになるトスだけ。
-担当は、そのスパイクで理想レシーブ位置が割り当てた担当をそのまま使う（同じ人を「初期 → スパイク時」と追える）。
+担当は、そのスパイクで理想ディグ位置が割り当てた担当をそのまま使う（同じ人を「初期 → スパイク時」と追える）。
 足元円が輪から 1.5 マス以内なら位置どおり。理想初期位置より後ろにいたら「下がりすぎ」。
 
 座標は court の内部座標 (u, v)（マス単位）。
@@ -29,9 +31,16 @@ FRONT_DEPTH = 2.5  # 前衛の理想初期位置の、ネットからの距離�
 BACK_DEPTH = dig.ATTACK_LINE + 1.5  # 後衛の理想初期位置の、ネットからの距離（アタックラインから 1〜2 マス後ろの真ん中）
 # 半面を分け合う 2 人組。先の役がトスの側（2 人とも開始位置が分からないとき）
 PAIRS = (("block", "inner"), ("straight", "cross"))
-# (担当, 表示名, 輪に添える短い名前, ネットからの距離, 未使用, 横にも動くか)。dig.spot に渡す形
-BLOCK_ROW = ("block", "ブロック", "ブロック", FRONT_DEPTH, None, True)
-ROWS = [BLOCK_ROW, *dig.ROLES]
+# (担当, 表示名, 輪に添える短い名前, ネットからの距離, 未使用, 横にも動くか)。dig.spot に渡す形。
+# トスの前は、まだどちらのサイドから打つか決まっていないので、ブロック・逆サイドなどの役ではなく
+# 「初期前衛」「初期後衛」と呼ぶ（中では続くスパイクの担当で前衛・後衛の組を分ける）
+FRONT_NAME, BACK_NAME = "初期前衛", "初期後衛"
+ROWS = [
+    ("block", FRONT_NAME, FRONT_NAME, FRONT_DEPTH, None, True),
+    ("inner", FRONT_NAME, FRONT_NAME, FRONT_DEPTH, None, True),
+    ("cross", BACK_NAME, BACK_NAME, BACK_DEPTH, None, True),
+    ("straight", BACK_NAME, BACK_NAME, BACK_DEPTH, None, False),
+]
 EDGE = 1.0  # サイドラインから、この内側までしか寄らない（サイドの 1 マス目の端）
 DEPTH = {"block": FRONT_DEPTH, "inner": FRONT_DEPTH, "cross": BACK_DEPTH, "straight": BACK_DEPTH}
 
@@ -92,8 +101,9 @@ def ideal_initials(rally: dict, players: np.ndarray | None, player_ids: list[str
       toss: トスのプレー, attack: 続くスパイクのプレー, frame: トスのフレーム, judge: 判定のフレーム（0.2 秒前）,
       since: 表示を始めるフレーム（トスの前のプレー。なければ判定のフレーム）, defend: 守るチーム,
       side: 攻める側 (-1/+1), toss_v: トスの接触点の横軸（マス）,
-      spots: 担当ごとの dict のリスト（dig.spot と同じ形。ブロック・逆サイド前衛・対角後衛・ストレートの順）
-    表示は since からトスのフレームの手前まで。トスのあとは理想レシーブ位置に任せる。
+      spots: 担当ごとの dict のリスト（dig.spot と同じ形。初期前衛 2 人・初期後衛 2 人の順。
+             中の role は続くスパイクの担当で、ブロック・逆サイド前衛・対角後衛・ストレートの順）
+    表示は since からトスのフレームの手前まで。トスのあとは理想ディグ位置に任せる。
     """
     start, end = rally.get("start"), rally.get("end")
     if start is None or end is None:

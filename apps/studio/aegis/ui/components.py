@@ -10,7 +10,7 @@ from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSiz
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout, QPushButton, QSizePolicy, QSlider, QStyle,
-    QStyleOptionSlider, QVBoxLayout, QWidget,
+    QStyleOptionSlider, QToolTip, QVBoxLayout, QWidget,
 )
 
 from . import icons, theme
@@ -69,6 +69,32 @@ def icon_label(name: str, color: str, size: int) -> QLabel:
     lb.setPixmap(icons.pixmap(name, color, size))
     lb.setAlignment(Qt.AlignmentFlag.AlignCenter)
     return lb
+
+
+class HelpMark(QLabel):
+    """見出しの右に置くヘルプの印（？の丸のアイコン）。マウスを乗せるか押すと、text（リッチテキスト可）の説明を出す。"""
+
+    def __init__(self, text: str, size: int = 16, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._normal = icons.pixmap("circle-question-mark", theme.SUB, size)
+        self._hover = icons.pixmap("circle-question-mark", theme.ACCENT_DARK, size)
+        self.setPixmap(self._normal)
+        self.setFixedSize(size + 6, size + 6)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip(text)
+        self.setAccessibleName("説明")
+
+    def enterEvent(self, e) -> None:
+        self.setPixmap(self._hover)
+        super().enterEvent(e)
+
+    def leaveEvent(self, e) -> None:
+        self.setPixmap(self._normal)
+        super().leaveEvent(e)
+
+    def mousePressEvent(self, e) -> None:
+        QToolTip.showText(self.mapToGlobal(QPoint(0, self.height())), self.toolTip(), self)
 
 
 def restyle(w: QWidget) -> None:
