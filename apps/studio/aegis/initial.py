@@ -103,7 +103,8 @@ def ideal_initials(rally: dict, players: np.ndarray | None, player_ids: list[str
       since: 表示を始めるフレーム（トスの前のプレー。なければ判定のフレーム）, defend: 守るチーム,
       side: 攻める側 (-1/+1), toss_v: トスの接触点の横軸（マス）,
       spots: 担当ごとの dict のリスト（dig.spot と同じ形。初期前衛 2 人・初期後衛 2 人の順。
-             中の role は続くスパイクの担当で、ブロック・逆サイド前衛・対角後衛・ストレートの順）
+             中の role は続くスパイクの担当で、ブロック・逆サイド前衛・対角後衛・ストレートの順。
+             half: 受け持つ側のサイドライン（TOP / BOTTOM））
     表示は since からトスのフレームの手前まで。トスのあとは理想ディグ位置に任せる。
     """
     start, end = rally.get("start"), rally.get("end")
@@ -133,8 +134,11 @@ def ideal_initials(rally: dict, players: np.ndarray | None, player_ids: list[str
             feet = dig._feet(players, player_ids, defend, judge, fps)
             at_start = dig._feet(players, player_ids, defend, int(start), fps)
             spawn = {role: at_start[pid][1] for role, pid in who.items() if pid in at_start}
-        spots_uv = targets(side, toss_v, halves(spawn, toss_v))
+        hv = halves(spawn, toss_v)
+        spots_uv = targets(side, toss_v, hv)
         spots = [dig.spot(row, spots_uv[row[0]], who.get(row[0]), feet.get(who.get(row[0])), side) for row in ROWS]
+        for sp in spots:
+            sp["half"] = hv[sp["role"]]  # 受け持つ側のサイドライン（TOP / BOTTOM）。採点でセンター寄りかを見る
         out.append({
             "toss": t, "attack": a, "frame": f0, "judge": judge, "since": min(since, judge),
             "defend": defend, "side": side, "toss_v": toss_v, "spots": spots,

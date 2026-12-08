@@ -261,3 +261,48 @@ def test_ideal_sections_have_help_marks(qapp, flags):
     assert mark.popover.isVisible()  # 出したまま
     QTest.mouseClick(mark, Qt.MouseButton.LeftButton)
     assert not mark.popover.isVisible()  # もう一度押すと閉じる
+
+
+class _Names:
+    def player_label(self, pid):
+        return {"red-3": "しなの"}.get(pid, pid.replace("blue-", "青").replace("red-", "赤"))
+
+
+def _sample_grades():
+    from aegis import grade
+    from aegis.project import PLAYER_IDS
+
+    g = {pid: grade.PlayerGrade(pid) for pid in PLAYER_IDS}
+    for i in range(4):
+        g["red-3"].events.append(grade._event("red-3", "initial", "初期後衛", i, 100 + i, True, 0, 0))
+        g["red-3"].events.append(grade._event("red-3", "dig", "対角後衛", i, 200 + i, i == 3, 2.0, 0.5))
+    return g
+
+
+def test_grade_dialog_shows_score_and_review(qapp, flags):
+    from PySide6.QtWidgets import QLabel, QPushButton
+
+    from aegis.ui.grade import GradeDialog
+
+    d = GradeDialog(_Names(), _sample_grades(), first="red-3")
+    d.show()
+    qapp.processEvents()
+    assert d.findChild(QLabel, "detailScore").text() == "−7.5"
+    texts = "\n".join(lb.text() for lb in d.findChildren(QLabel))
+    assert "トス前は 4 回中 4 回が位置どおり" in texts
+    assert "ディグで下がりすぎが多い" in texts
+    jumped = []
+    d.jump.connect(jumped.append)
+    worst = [b for b in d.findChildren(QPushButton) if b.objectName() == "worstButton"]
+    assert worst and "ラリー 1" in worst[0].text()
+    worst[0].click()
+    assert jumped == [200]
+    # 場面の無い人は「—」
+    d2 = GradeDialog(_Names(), _sample_grades(), first="blue-1")
+    assert any(lb.text() == "守る側で写っている場面がありません。" for lb in d2.findChildren(QLabel))
+
+
+def test_review_has_grade_button(qapp, flags):
+    page = _page(qapp)
+    assert page.grade_btn.text() == "守備の採点"
+    assert all(not g.events for g in page.grades().values())  # 試合を開いていなければ空

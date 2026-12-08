@@ -1,0 +1,304 @@
+"""守備の採点と総評（1 試合を通して、プレイヤーごと）。
+
+守る側の 3 つの場面で、理想位置とのずれを減点する。
+
+- 初期（トスの 0.2 秒前。理想初期位置。初期前衛／初期後衛）
+- ブロック（スパイクの瞬間。理想ブロック位置。範囲までのずれ）
+- ディグ（スパイクの瞬間。理想ディグ位置）
+
+位置どおり（それぞれの判定の範囲内）なら 0。外れたら、理想位置（ブロックは範囲）までの縦（ネットからの距離）と
+横のずれを足し、0.5 マス単位に丸めた値を減点にする。足元円が写っていない場面は数えない。
+点数は 0 から引いていく（-12.5 など）。場面の数は試合ごとに違うので、1 回あたりの平均も出す。
+
+総評はルールで作る。良かった点は「位置どおりが多い場面」、改善点は「ずれが大きい場面と、そのずれの向き」
+（下がりすぎ・前に出すぎ・クロス側／ストレート側・センター寄り／サイド寄り）と、トスがアンテナまで届かない
+（クロスへ寄せる）場面で遅れているか。どれも回数とマス数を添えて、根拠が分かるようにする。
+
+入力は見直し画面が作る、ラリーごとの理想位置の結果（block.ideal_blocks / dig.ideal_digs /
+initial.ideal_initials）。ここでは映像やボールを読まない。
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+from . import court, initial
+
+SCENES = ("initial", "block", "dig")
+SCENE_LABEL = {"initial": "トス前", "block": "ブロック", "dig": "ディグ"}
+STEP = 0.5  # 減点の単位（マス）
+TREND_MIN = 1.0  # ずれの向きを「〜しがち」と言う、平均のずれ（マス）
+GOOD_RATE = 0.6  # 位置どおりがこの割合以上なら良かった点に挙げる
+MIN_COUNT = 3  # 良かった点・改善点に挙げるのに要る場面の数
+WORST_N = 3  # 大きくずれた場面として挙げる数
+
+
+def step(x: float) -> float:
+    """0.5 マス単位に丸める（0.25 は 0.5 へ。位置の行き来の誤差で 0.2499… になるぶんは足しておく）。"""
+    return math.floor(abs(x) / STEP + 0.5 + 1e-3) * STEP
+
+
+@dataclass
+class Event:
+    """1 人の 1 場面ぶんの採点。
+
+    depth: ネットからの距離のずれ（正 = 理想より後ろ、負 = 理想より前）。
+    lateral: 横のずれ（正 = 内側。ブロック・ディグはクロス側、トス前はセンター寄り。負 = サイド寄り）。
+    minus: 減点（0.5 マス単位。位置どおりなら 0）。shifted: トスがアンテナまで届かず、理想位置を内側へずらした場面か。
+    """
+    pid: str
+    scene: str
+    role: str
+    rally: int  # ラリーの番号（0 から）
+    frame: int  # その場面へ飛ぶフレーム
+    reached: bool
+    depth: float
+    lateral: float
+    minus: float
+    shifted: bool = False
+
+
+@dataclass
+class PlayerGrade:
+    pid: str
+    events: list[Event] = field(default_factory=list)
+
+    @property
+    def total(self) -> float:
+        """点数（0 から引いた値。-12.5 など）。"""
+        return -sum(e.minus for e in self.events)
+
+    @property
+    def count(self) -> int:
+        return len(self.events)
+
+    @property
+    def reached(self) -> int:
+        return sum(1 for e in self.events if e.reached)
+
+    @property
+    def average(self) -> float | None:
+        """1 回あたりの減点（マス）。場面が無ければ None。"""
+        return sum(e.minus for e in self.events) / len(self.events) if self.events else None
+
+    def scene(self, key: str) -> list[Event]:
+        return [e for e in self.events if e.scene == key]
+
+    def worst(self, n: int = WORST_N) -> list[Event]:
+        """大きくずれた場面（減点の大きい順、同じなら早い順）。"""
+        bad = [e for e in self.events if e.minus > 0]
+        return sorted(bad, key=lambda e: (-e.minus, e.frame))[:n]
+
+
+def _event(pid, scene, role, rally, frame, reached, depth, lateral, shifted=False) -> Event:
+    minus = 0.0 if reached else max(STEP, step(abs(depth) + abs(lateral)))
+    return Event(pid, scene, role, rally, int(frame), bool(reached), depth, lateral, minus, shifted)
+
+
+def _inward(sideline: float) -> float:
+    return 1.0 if sideline == 0.0 else -1.0
+
+
+def block_event(it: dict, rally: int) -> Event | None:
+    """理想ブロック位置 1 件から、ブロック担当の人の採点。範囲までのずれで測る。"""
+    pid = it.get("nearest")
+    if pid is None or it.get("dist") is None or it.get("actual") is None:
+        return None
+    u, v = court.to_court(*it["actual"])
+    (u0, v0), (u1, v1) = (court.to_court(*xy) for xy in it["zone"])
+    (u0, u1), (v0, v1) = sorted((u0, u1)), sorted((v0, v1))
+    du = u - min(max(u, u0), u1)
+    dv = v - min(max(v, v0), v1)
+    side = it["side"]
+    return _event(pid, "block", "ブロック", rally, it["frame"], it["reached"],
+                  du * -side, dv * _inward(it["sideline"]), bool(it.get("shift")))
+
+
+def dig_events(it: dict, rally: int) -> list[Event]:
+    """理想ディグ位置 1 件から、ディグ担当 3 人の採点。"""
+    out = []
+    side, inward = it["side"], _inward(it["sideline"])
+    for sp in it["spots"]:
+        if sp.get("who") is None or sp.get("dist") is None:
+            continue
+        u, v = court.to_court(*sp["actual"])
+        iu, iv = court.to_court(*sp["ideal"])
+        out.append(_event(sp["who"], "dig", sp["name"], rally, it["frame"], sp["reached"],
+                          (u - iu) * -side, (v - iv) * inward, bool(it.get("shift"))))
+    return out
+
+
+def initial_events(it: dict, rally: int) -> list[Event]:
+    """理想初期位置 1 件から、守る側 4 人の採点。横は受け持つ側のサイドラインから見てセンター寄りを正にする。"""
+    out = []
+    side = it["side"]
+    for sp in it["spots"]:
+        if sp.get("who") is None or sp.get("dist") is None:
+            continue
+        u, v = court.to_court(*sp["actual"])
+        iu, iv = court.to_court(*sp["ideal"])
+        half = sp.get("half", initial._half(iv))
+        out.append(_event(sp["who"], "initial", sp["name"], rally, it["judge"], sp["reached"],
+                          (u - iu) * -side, (v - iv) * _inward(half)))
+    return out
+
+
+def collect(per_rally: list[tuple[list[dict], list[dict], list[dict]]], player_ids: list[str]) -> dict[str, PlayerGrade]:
+    """ラリーごとの (理想初期位置, 理想ブロック位置, 理想ディグ位置) から、プレイヤーごとの採点。
+    per_rally の並びがラリーの番号。全員ぶんを返す（場面が無い人は events が空）。"""
+    out = {pid: PlayerGrade(pid) for pid in player_ids}
+    for i, (inits, blocks, digs) in enumerate(per_rally):
+        evs: list[Event] = []
+        for it in inits:
+            evs += initial_events(it, i)
+        for it in blocks:
+            e = block_event(it, i)
+            if e is not None:
+                evs.append(e)
+        for it in digs:
+            evs += dig_events(it, i)
+        for e in evs:
+            if e.pid in out:
+                out[e.pid].events.append(e)
+    return out
+
+
+# ---------------------------------------------------------------- 総評
+
+def _fmt(x: float) -> str:
+    """マス数の表示。0.5 単位で、整数なら小数を付けない。"""
+    x = step(x) if x >= 0 else -step(x)
+    return f"{x:.0f}" if float(x).is_integer() else f"{x:.1f}"
+
+
+def _avg(xs: list[float]) -> float:
+    return sum(xs) / len(xs) if xs else 0.0
+
+
+def _depth_words(scene: str, d: float) -> str:
+    if scene == "block":
+        return "ネットから離れすぎ" if d > 0 else "ネットを越えて前に出すぎ"
+    return "下がりすぎ" if d > 0 else "前に出すぎ"
+
+
+def _lateral_words(scene: str, lat: float) -> str:
+    if scene == "initial":
+        return "センターに寄りすぎ" if lat > 0 else "サイドに開きすぎ"
+    return "クロス側に寄りすぎ" if lat > 0 else "ストレート側（サイド寄り）に寄りすぎ"
+
+
+def _tip(scene: str, axis: str, sign: float) -> str:
+    """ずれの向きごとの、直し方の一言。"""
+    if scene == "initial":
+        if axis == "depth":
+            return ("前衛はネットから 2〜3 マス、後衛はアタックラインの 1〜2 マス後ろで構える。" if sign > 0
+                    else "トスが上がる前は前衛 2.5 マス・後衛 7.5 マスまで下がって待つ。")
+        return ("セッターと自分の側のサイドラインの中間を目安に、外側へ開く。" if sign > 0
+                else "セッターと自分の側のサイドラインの中間まで、内側へ寄る。")
+    if scene == "block":
+        if axis == "depth":
+            return "スパイクの瞬間はネット際（張り付き〜1 マス）まで詰める。" if sign > 0 else "ネットに近づきすぎず、自分のコートで跳ぶ。"
+        return ("サイドライン沿いの 1 マスを空け、その内側 2.5 マスで締める。" if sign > 0
+                else "サイドライン沿いの 1 マスはストレートに任せ、もう少し内側で跳ぶ。")
+    if axis == "depth":
+        return ("理想位置まで前で構えてから、横か後ろへ動く（前へは取り返せない）。" if sign > 0
+                else "理想位置より前へは出ず、そこで止まって構える。")
+    return ("スパイカー側へ寄り、担当の位置で待つ。" if sign > 0
+            else "サイドへ寄りすぎず、担当の位置で待つ。")
+
+
+def _trend(evs: list[Event]) -> tuple[str, float, int] | None:
+    """位置どおりでなかった場面の、いちばん目立つずれの向き。(軸, 平均のずれ（符号つき）, その向きの回数)。"""
+    off = [e for e in evs if not e.reached]
+    if not off:
+        return None
+    best = None
+    for axis in ("depth", "lateral"):
+        vals = [getattr(e, axis) for e in off]
+        m = _avg(vals)
+        if abs(m) < TREND_MIN:
+            continue
+        n = sum(1 for x in vals if x * m > 0 and abs(x) >= STEP)
+        if best is None or abs(m) > abs(best[1]):
+            best = (axis, m, n)
+    return best
+
+
+def review(g: PlayerGrade, label=lambda e: f"ラリー {e.rally + 1}") -> dict:
+    """1 人ぶんの総評。good: 良かった点の文, improve: 改善点の文, worst: 大きくずれた場面（Event）, empty: 場面が無いか。"""
+    if not g.events:
+        return {"good": [], "improve": [], "worst": [], "empty": True}
+    good: list[str] = []
+    improve: list[tuple[float, str]] = []  # (重さ, 文)
+    stats = {}
+    for sc in SCENES:
+        evs = g.scene(sc)
+        if evs:
+            stats[sc] = (len(evs), sum(1 for e in evs if e.reached), _avg([e.minus for e in evs]))
+
+    # 良かった点: 位置どおりが多い場面
+    for sc, (n, k, _a) in sorted(stats.items(), key=lambda kv: -kv[1][1] / kv[1][0]):
+        if n >= MIN_COUNT and k / n >= GOOD_RATE:
+            good.append(f"{SCENE_LABEL[sc]}は {n} 回中 {k} 回が位置どおり（{round(k / n * 100)}%）。")
+    # 良かった点: 役ごとに見て、位置どおりが続いた役
+    roles: dict[tuple[str, str], list[Event]] = {}
+    for e in g.events:
+        roles.setdefault((e.scene, e.role), []).append(e)
+    for (sc, role), evs in roles.items():
+        n, k = len(evs), sum(1 for e in evs if e.reached)
+        if sc == "dig" and n >= MIN_COUNT and k / n >= 0.75 and stats["dig"][1] / stats["dig"][0] < GOOD_RATE:
+            good.append(f"ディグの{role}では {n} 回中 {k} 回が位置どおり。")
+    # 良かった点: トスがアンテナまで届かない場面のクロス寄せ
+    sh = [e for e in g.events if e.shifted]
+    if len(sh) >= MIN_COUNT and sum(1 for e in sh if e.reached) / len(sh) >= GOOD_RATE:
+        good.append(f"トスがアンテナまで届かない場面でも、内側への寄せについていけている（{len(sh)} 回中 "
+                    f"{sum(1 for e in sh if e.reached)} 回が位置どおり）。")
+    if not good and len(stats) > 1:
+        sc = min(stats, key=lambda s: stats[s][2])
+        n, k, a = stats[sc]
+        if a < max(v[2] for v in stats.values()):
+            good.append(f"{SCENE_LABEL[sc]}がいちばん安定している（1 回あたり {_fmt(a)} マスのずれ）。")
+
+    # 改善点: 場面ごとの、目立つずれの向き
+    for sc, (n, k, a) in stats.items():
+        if n - k < 2 and not (n - k >= 1 and n < MIN_COUNT):
+            continue
+        tr = _trend(g.scene(sc))
+        if tr is None:
+            continue
+        axis, m, cnt = tr
+        words = _depth_words(sc, m) if axis == "depth" else _lateral_words(sc, m)
+        improve.append((a * (n - k), f"{SCENE_LABEL[sc]}で{words}が多い（{n} 回中 {cnt} 回、平均 {_fmt(abs(m))} マス）。"
+                                     + _tip(sc, axis, m)))
+    # 改善点: クロスへ寄せる場面で遅れている
+    plain = [e for e in g.events if not e.shifted and e.scene != "initial"]
+    if len(sh) >= 2 and plain:
+        a_sh, a_pl = _avg([e.minus for e in sh]), _avg([e.minus for e in plain])
+        if a_sh - a_pl >= 1.0:
+            improve.append((a_sh * len(sh), f"トスがアンテナまで届かない場面でずれが大きい（1 回あたり {_fmt(a_sh)} マス、"
+                                            f"届いた場面は {_fmt(a_pl)} マス）。トスの終点を見て、内側へ寄せる。"))
+    # 改善点: 写っている場面が少ない役で、大きく外れた 1 回
+    if not improve:
+        w = g.worst(1)
+        if w and w[0].minus >= 2:
+            e = w[0]
+            improve.append((e.minus, f"{label(e)}の{SCENE_LABEL[e.scene]}（{e.role}）で {_fmt(e.minus)} マスずれた。"))
+    improve.sort(key=lambda t: -t[0])
+    return {"good": good[:3], "improve": [t for _w, t in improve[:3]], "worst": g.worst(), "empty": False}
+
+
+def worst_text(e: Event) -> str:
+    """大きくずれた場面の 1 行。「ディグ（対角後衛）−2.5・後ろ、クロス寄り」。"""
+    parts = []
+    if abs(e.depth) >= STEP:
+        if e.scene == "block":
+            parts.append("ネットから遠い" if e.depth > 0 else "前に出すぎ")
+        else:
+            parts.append("後ろ" if e.depth > 0 else "前")
+    if abs(e.lateral) >= STEP:
+        if e.scene == "initial":
+            parts.append("センター寄り" if e.lateral > 0 else "サイド寄り")
+        else:
+            parts.append("クロス寄り" if e.lateral > 0 else "ストレート寄り")
+    role = "" if e.scene == "block" else f"（{e.role}）"
+    return f"{SCENE_LABEL[e.scene]}{role} −{_fmt(e.minus)}" + (f"・{'、'.join(parts)}" if parts else "")

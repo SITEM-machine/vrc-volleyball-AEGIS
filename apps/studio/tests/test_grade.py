@@ -1,0 +1,122 @@
+import numpy as np
+import pytest
+
+from aegis import block, court, dig, grade, initial
+from aegis.grade import Event, PlayerGrade, collect, review, step, worst_text
+from aegis.project import PLAYER_IDS
+
+
+def px(u, v):
+    return court.to_pixel(u, v)
+
+
+def players_at(pos: dict, n=200):
+    players = np.full((n, 8, 2), np.nan, np.float32)
+    for pid, p in pos.items():
+        players[:, PLAYER_IDS.index(pid)] = px(*p)
+    return players
+
+
+def toss_rally():
+    tx, ty = px(-4.0, 4.5)
+    ax, ay = px(-1.0, 0.0)  # サイドライン上で打つ（トスがアンテナまで届いた。内側へずらさない）
+    rx, ry = px(-8.0, 9.0)
+    return {"start": 50, "end": 150, "plays": [
+        {"frame": 60, "kind": "receive", "player": "blue-3", "team": "blue", "x": rx, "y": ry},
+        {"frame": 80, "kind": "toss", "player": "blue-2", "team": "blue", "x": tx, "y": ty},
+        {"frame": 100, "kind": "attack", "player": "blue-1", "team": "blue", "x": ax, "y": ay}]}
+
+
+def items(rally, players):
+    h = np.zeros(200)  # 打点の高さ 0（見えた位置をそのまま床の位置にする）
+    return (initial.ideal_initials(rally, players, PLAYER_IDS, heights=h),
+            block.ideal_blocks(rally, players, None, PLAYER_IDS, heights=h),
+            dig.ideal_digs(rally, players, PLAYER_IDS, heights=h))
+
+
+# ---------------------------------------------------------------- 減点
+
+def test_step_rounds_to_half_mas():
+    assert step(0.0) == 0.0
+    assert step(0.2) == 0.0
+    assert step(0.26) == 0.5
+    assert step(1.24) == 1.0
+    assert step(1.25) == 0.5 * 3
+    assert step(2.4999) == 2.5  # ピクセルとマスの行き来の誤差
+
+
+def test_rally_scores_each_defender_in_each_scene():
+    # 打たれる直前（判定 74）までは位置どおり、スパイク（100）では red-3 だけ 2 マス下がりすぎ
+    pos = {"red-1": (1.0, 2.5), "red-2": (3.0, 9.0), "red-3": (9.0, 9.0), "red-4": (5.5, 0.5),
+           "blue-1": (-2.0, 2.0), "blue-2": (-4.0, 4.5)}
+    players = players_at(pos)
+    before = {"red-1": (2.5, 2.25), "red-2": (2.5, 11.25), "red-3": (7.5, 11.25), "red-4": (7.5, 2.25)}
+    for pid, p in before.items():
+        players[:75, PLAYER_IDS.index(pid)] = px(*p)
+    g = collect([items(toss_rally(), players)], PLAYER_IDS)
+    assert {pid for pid, pg in g.items() if pg.events} == {"red-1", "red-2", "red-3", "red-4"}
+    assert [e.scene for e in g["red-1"].events] == ["initial", "block"]
+    assert all(e.reached for e in g["red-1"].events) and g["red-1"].total == 0
+    r3 = {e.scene: e for e in g["red-3"].events}
+    assert r3["initial"].reached and r3["initial"].frame == 74
+    d = r3["dig"]
+    assert d.role == "対角後衛" and d.frame == 100 and not d.reached
+    assert d.depth == pytest.approx(2.0, abs=1e-3)  # 後ろ
+    assert d.minus == 2.0
+    assert g["red-3"].total == -2.0
+    # red-4（ストレート）は (5.5, 0.5) が理想どおり → 0
+    assert g["red-4"].total == 0
+    # 攻める側は採点しない
+    assert g["blue-1"].events == []
+
+
+def test_block_measured_to_range_and_lateral_toward_cross():
+    # 攻める側は左（-1）、スパイカー側サイドラインは上（0）。範囲は横 1〜3.5、ネットから 0〜2
+    it = {"nearest": "red-1", "dist": 3.0, "reached": False, "side": -1, "sideline": 0.0, "frame": 100,
+          "actual": px(3.0, 6.0), "zone": (px(0.0, 1.0), px(2.0, 3.5)), "shift": 0.0}
+    e = grade.block_event(it, 0)
+    assert e.depth == pytest.approx(1.0, abs=1e-3)  # ネットから 3（範囲の奥は 2）
+    assert e.lateral == pytest.approx(2.5, abs=1e-3)  # クロス側へ 2.5
+    assert e.minus == 3.5
+    assert worst_text(e) == "ブロック −3.5・ネットから遠い、クロス寄り"
+
+
+def test_unseen_players_are_not_scored():
+    it = {"nearest": None, "dist": None}
+    assert grade.block_event(it, 0) is None
+    g = collect([items(toss_rally(), None)], PLAYER_IDS)
+    assert all(not pg.events for pg in g.values())
+
+
+# ---------------------------------------------------------------- 総評
+
+def ev(scene, reached, depth=0.0, lateral=0.0, role="対角後衛", rally=0, shifted=False):
+    return grade._event("red-3", scene, role, rally, 100 + rally, reached, depth, lateral, shifted)
+
+
+def test_review_points_out_good_scene_and_dig_too_deep():
+    g = PlayerGrade("red-3")
+    g.events += [ev("initial", True, rally=i) for i in range(4)]
+    g.events += [ev("dig", False, depth=2.0, rally=i) for i in range(3)] + [ev("dig", True, rally=5)]
+    rv = review(g)
+    assert rv["good"][0] == "トス前は 4 回中 4 回が位置どおり（100%）。"
+    assert rv["improve"][0].startswith("ディグで下がりすぎが多い（4 回中 3 回、平均 2 マス）。")
+    assert len(rv["worst"]) == 3 and rv["worst"][0].minus == 2.0
+    assert g.total == -6.0 and g.count == 8 and g.reached == 5
+    assert g.average == pytest.approx(0.75)
+
+
+def test_review_initial_lateral_and_shift_delay():
+    g = PlayerGrade("red-3")
+    g.events += [ev("initial", False, lateral=-2.0, role="初期後衛", rally=i) for i in range(3)]
+    g.events += [ev("dig", False, lateral=-3.0, shifted=True, rally=i) for i in range(2)]
+    g.events += [ev("dig", True, rally=i) for i in range(3, 6)]
+    rv = review(g)
+    texts = "\n".join(rv["improve"])
+    assert "トス前でサイドに開きすぎが多い（3 回中 3 回、平均 2 マス）" in texts
+    assert "トスがアンテナまで届かない場面でずれが大きい" in texts
+
+
+def test_review_empty():
+    rv = review(PlayerGrade("blue-1"))
+    assert rv["empty"] and rv["good"] == [] and rv["improve"] == []

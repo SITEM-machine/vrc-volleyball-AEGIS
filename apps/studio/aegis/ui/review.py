@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QVBoxLayout, QWidget,
 )
 
-from .. import ball_height, block, camera_layout, court, dig, initial, settings, spike_height, under_net
+from .. import ball_height, block, camera_layout, court, dig, grade, initial, settings, spike_height, under_net
 from ..analyze import ball_path, play_segment, score_after
 from ..project import OUTCOME_LABEL, PLAY_KINDS, PLAY_LABEL, PLAYER_IDS, Match
 from . import theme
@@ -22,6 +22,7 @@ from .components import (
     Card, Choice, FlowLayout, GapCard, HelpMark, Thumbnailer, Timeline, bgr_to_pixmap, button, gap_tone, icon_label, label,
     player_crops, restyle, set_icon, set_playing,
 )
+from .grade import GradeDialog
 from .video import VideoReader
 from .widgets import TacticsBoard, VideoView, fmt_time, nan_to_none
 
@@ -350,6 +351,9 @@ class ReviewPage(QWidget):
         top.addStretch()
         self.status = label("", "sub")
         top.addWidget(self.status)
+        self.grade_btn = button("守備の採点", None, self._open_grade, "1 試合を通した、プレイヤーごとの守備の点数と総評",
+                                icon="clipboard-check")
+        top.addWidget(self.grade_btn)
         top.addWidget(button("選手に名前を付ける", None, self._edit_names))
         more = button("", "ghost", self._page_menu, "その他の操作", icon="ellipsis")
         top.addWidget(more)
@@ -1466,6 +1470,30 @@ class ReviewPage(QWidget):
             r["outcome_player"] = swap[r["outcome_player"]]
         self._save()
         self._render()
+
+    def grades(self) -> dict:
+        """1 試合を通した、プレイヤーごとの守備の採点（grade.PlayerGrade）。理想位置はラリーごとに覚えた結果を使う。"""
+        per_rally = []
+        for r in (self.data or {}).get("rallies", []):
+            if r.get("start") is None or r.get("end") is None:
+                per_rally.append(([], [], []))
+                continue
+            per_rally.append((self._initials(r), self._blocks(r), self._digs(r)))
+        return grade.collect(per_rally, PLAYER_IDS)
+
+    def _open_grade(self):
+        if not self.m:
+            return
+        d = GradeDialog(self.m, self.grades(), self)
+        d.jump.connect(self._jump_to)
+        d.exec()
+
+    def _jump_to(self, f: int) -> None:
+        """採点の場面へ。そのフレームを含むラリーを選んでからシークする。"""
+        i = self._rally_at(f)
+        if i is not None and i != self.sel:
+            self._select(i, seek=False)
+        self._seek(f)
 
     def _edit_names(self):
         if not self.m:
