@@ -187,6 +187,8 @@ class HomePage(QWidget):
         self.thumbs = Thumbnailer()
         self.thumbs.ready.connect(self._thumb_ready)
         self.cards: dict[str, MatchCard] = {}
+        self._order: list[MatchCard] = []
+        self._thumbs_set: set[str] = set()  # サムネイルを貼り終えたカード
         root = QVBoxLayout(self)
         root.setContentsMargins(36, 28, 36, 20)
         head = QHBoxLayout()
@@ -326,6 +328,7 @@ class HomePage(QWidget):
                 w.deleteLater()
         self.cards = {}
         self._order = []
+        self._thumbs_set = set()
         for m in matches:
             c = MatchCard(self.win, m)
             self._order.append(c)
@@ -334,6 +337,7 @@ class HomePage(QWidget):
             thumb = m.folder / "thumb.jpg"
             if thumb.exists():
                 c.set_thumb(str(thumb))
+                self._thumbs_set.add(key)
             else:
                 self.thumbs.request(key, lambda m=m, thumb=thumb: match_thumbnail(
                     m.video, m.start_frame + min(m.frame_count - 1, int(m.fps * 60)), thumb))
@@ -341,6 +345,32 @@ class HomePage(QWidget):
         self._relayout()
         self.scroll.setVisible(bool(matches))
         self.empty.setVisible(not matches)
+
+    def update_match(self, folder: str) -> None:
+        """解析の進み具合が変わった試合のカードだけ作り直す（一覧ぜんぶを読み直さない）。
+
+        解析中は 0.7 秒ごとに呼ばれる。以前は毎回 refresh() で全試合の match.json・rallies.json を読み、
+        サムネイルを縮め直していた（30 試合で 1 回約 180 ms）。
+        """
+        old = self.cards.get(folder)
+        try:
+            m = Match.load(Path(folder))
+        except (OSError, ValueError):
+            m = None
+        if old is None or m is None:
+            self.refresh()
+            return
+        c = MatchCard(self.win, m)
+        pm = old.thumb.pixmap()
+        if folder in self._thumbs_set:
+            c.thumb.setPixmap(pm)
+            c.thumb.setStyleSheet(old.thumb.styleSheet())
+        i = self._order.index(old)
+        self._order[i] = c
+        self.cards[folder] = c
+        self.grid.replaceWidget(old, c)
+        old.hide()
+        old.deleteLater()
 
     def _relayout(self) -> None:
         mg = self.grid.contentsMargins()
@@ -365,6 +395,7 @@ class HomePage(QWidget):
         c = self.cards.get(key)
         if c:
             c.set_thumb(path)
+            self._thumbs_set.add(key)
 
 
 # ====================================================================== 取り込み
@@ -771,7 +802,8 @@ class MainWindow(QMainWindow):
         folders, self._pending = self._pending, set()
         cur = self.stack.currentWidget()
         if cur is self.home:
-            self.home.refresh()
+            for f in folders:
+                self.home.update_match(f)
         elif cur is self.review_page:
             for f in folders:
                 self.review_page.on_analysis_changed(f)

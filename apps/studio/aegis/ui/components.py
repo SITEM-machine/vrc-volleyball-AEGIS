@@ -512,12 +512,26 @@ class Thumbnailer(QObject):
 
     ready = Signal(str, str)
 
+    def __init__(self):
+        super().__init__()
+        self._running: set[str] = set()
+        self._lock = threading.Lock()
+
     def request(self, key: str, fn) -> None:
+        # 同じサムネイルを作っているあいだは、重ねて作らない（4K の録画を読むので重い）
+        with self._lock:
+            if key in self._running:
+                return
+            self._running.add(key)
+
         def run():
             try:
                 p = fn()
             except Exception:  # noqa: BLE001
                 p = None
+            finally:
+                with self._lock:
+                    self._running.discard(key)
             if p:
                 self.ready.emit(key, str(p))
 
