@@ -21,7 +21,7 @@ from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QVB
 from .. import obs, settings
 from .. import tutorial as content
 from . import icons, theme
-from .components import Card, button, label
+from .components import Card, PageHeader, button, label, page_root
 
 
 def _ease(x: float) -> float:
@@ -234,20 +234,14 @@ class TutorialPage(QWidget):
         super().__init__()
         self.win = win
         self.index = 0
-        root = QVBoxLayout(self)
-        root.setContentsMargins(36, 22, 36, 22)
-        head = QHBoxLayout()
-        head.addWidget(label("使い方", "title"))
-        head.addStretch()
+        root = page_root(self)
         self.skip = button("とばしてホームへ", "ghost", self._skip, tip="使い方は、ホームの「使い方」からいつでも見られます")
-        head.addWidget(self.skip)
-        root.addLayout(head)
-        root.addSpacing(6)
+        root.addWidget(PageHeader("使い方", actions=[self.skip]))
 
         card = Card()
         card.setMaximumWidth(1180)
         cl = QVBoxLayout(card)
-        cl.setContentsMargins(36, 26, 36, 22)
+        cl.setContentsMargins(28, 20, 28, 20)
         cl.setSpacing(10)
         top = QHBoxLayout()
         top.setSpacing(12)
@@ -255,14 +249,12 @@ class TutorialPage(QWidget):
         self.icon.setFixedSize(34, 34)
         top.addWidget(self.icon)
         self.title = label("", "h2")
-        self.title.setStyleSheet("font-size: 22px;")
         top.addWidget(self.title, 1)
         self.step = label("", "sub")
         top.addWidget(self.step)
         cl.addLayout(top)
         self.body = label("", wrap=True)
         self.body.setTextFormat(Qt.TextFormat.RichText)
-        self.body.setStyleSheet("font-size: 14px;")
         cl.addWidget(self.body)
 
         self.player = ShotPlayer()
@@ -270,7 +262,7 @@ class TutorialPage(QWidget):
         cl.addWidget(self.player, 1)
 
         self.caption = label("", wrap=True)
-        self.caption.setStyleSheet(f"font-size: 16px; font-weight: 700; color: {theme.TEXT};")
+        self.caption.setStyleSheet("font-size: 15px; font-weight: 700;")
         self.caption.setMinimumHeight(48)
         cl.addWidget(self.caption)
 

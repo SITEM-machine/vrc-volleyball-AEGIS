@@ -7,13 +7,13 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QHBoxLayout, QLineEdit, QMessageBox, QPlainTextEdit, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLineEdit, QMessageBox, QPlainTextEdit, QWidget,
 )
 
 from .. import inquiry
 from ..applog import log_dir
 from . import icons, theme
-from .components import Card, button, label
+from .components import Card, PageHeader, button, card_row, label, page_root
 
 PLACEHOLDER = {
     "bug": "どの画面で、何をしたら、どうなったか（期待していたこと）を書いてください。\n"
@@ -44,50 +44,49 @@ class InquiryPage(QWidget):
         super().__init__()
         self.win = win
         self._thread: _SendThread | None = None
-        root = QVBoxLayout(self)
-        root.setContentsMargins(36, 28, 36, 20)
-        head = QHBoxLayout()
-        col = QVBoxLayout()
-        col.addWidget(label("お問い合わせ・ご提案", "title"))
-        col.addWidget(label("不具合の報告やご提案、ご質問を送れます。送った内容は開発チームが確かめ、直すときは新しい版でお知らせします。",
-                            "sub", wrap=True))
-        head.addLayout(col, 1)
-        head.addWidget(button("ホームへ", "ghost", win.show_home, icon="arrow-left"))
-        root.addLayout(head)
-        root.addSpacing(16)
+        root = page_root(self)
+        root.addWidget(PageHeader("お問い合わせ・ご提案", "不具合の報告・ご提案・ご質問を送れます。直したときは新しい版でお知らせします。",
+                                  back=("ホームへ", win.show_home)))
 
         card = Card()
-        lay = QVBoxLayout(card)
-        lay.setContentsMargins(24, 20, 24, 20)
-        lay.setSpacing(10)
+        lay = card_row(card, vertical=True)
+        lay.setSpacing(8)
 
-        lay.addWidget(label("種類", "h2"))
+        # 種類と件名は 1 行に並べる
+        top = QGridLayout()
+        top.setHorizontalSpacing(theme.GAP)
+        top.setVerticalSpacing(4)
+        top.addWidget(label("種類", "field"), 0, 0)
+        top.addWidget(label("件名", "field"), 0, 1)
         self.kind = QComboBox()
         for key, name, _ in inquiry.CATEGORIES:
             self.kind.addItem(name, key)
         self.kind.currentIndexChanged.connect(self._kind_changed)
-        lay.addWidget(self.kind, 0, Qt.AlignmentFlag.AlignLeft)
-
-        lay.addWidget(label("件名", "h2"))
+        top.addWidget(self.kind, 1, 0)
         self.title = QLineEdit()
         self.title.setMaxLength(inquiry.TITLE_MAX)
         self.title.setPlaceholderText("ひとことで（例: 取り込みが 0% のまま進まない）")
-        lay.addWidget(self.title)
+        top.addWidget(self.title, 1, 1)
+        top.setColumnStretch(1, 1)
+        lay.addLayout(top)
 
-        lay.addWidget(label("内容", "h2"))
+        head = QHBoxLayout()
+        head.addWidget(label("内容", "field"))
+        head.addStretch(1)
+        # 今の文字数（「123 / 4000」）。上限を超えたら赤くする。入力そのものは止めない
+        self.body_count = label("", "sub")
+        head.addWidget(self.body_count)
+        lay.addLayout(head)
         self.body = QPlainTextEdit()
         self.body.setMinimumHeight(200)
         lay.addWidget(self.body, 1)
-        # 今の文字数（「123 / 4000」）。上限を超えたら赤くする。入力そのものは止めない
-        self.body_count = label("", "sub")
-        lay.addWidget(self.body_count, 0, Qt.AlignmentFlag.AlignRight)
         self.body.textChanged.connect(self._body_changed)
 
-        self.attach_log = QCheckBox("動作の記録（最後の数十行）を添える　— 不具合の原因を探す手がかりになります。ユーザー名は伏せます")
+        self.attach_log = QCheckBox("動作の記録（最後の数十行）を添える（原因を探す手がかりになります。ユーザー名は伏せます）")
         lay.addWidget(self.attach_log)
 
-        warn = label(f"{icons.img_tag('triangle-alert', '#D99A00')}&nbsp;送った内容は GitHub で<b>公開</b>されます。名前・メールアドレス・パスワードなど、"
-                     "人に見られて困ることは書かないでください。返事も公開の Issue に書きます。", "sub", wrap=True)
+        warn = label(f"{icons.img_tag('triangle-alert', theme.WARN)}&nbsp;送った内容と返事は GitHub で<b>公開</b>されます。"
+                     "名前・メールアドレス・パスワードなどは書かないでください。", "sub", wrap=True)
         warn.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(warn)
 

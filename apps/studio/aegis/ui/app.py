@@ -24,7 +24,8 @@ from ..project import CopyCancelled, Match, list_matches
 from . import icons, theme
 from .instance import acquire_app_mutex, release_app_mutex
 from .components import (
-    Callout, Card, RangeSlider, Thumbnailer, button, icon_label, label, match_thumbnail, set_icon, set_playing,
+    Callout, Card, PageHeader, RangeSlider, Thumbnailer, button, card_row, icon_label, label, match_thumbnail, page_root,
+    set_icon, set_playing, step_title,
 )
 from .inquiry import InquiryPage
 from .review import ReviewPage
@@ -189,31 +190,21 @@ class HomePage(QWidget):
         self.cards: dict[str, MatchCard] = {}
         self._order: list[MatchCard] = []
         self._thumbs_set: set[str] = set()  # サムネイルを貼り終えたカード
-        root = QVBoxLayout(self)
-        root.setContentsMargins(36, 28, 36, 20)
-        head = QHBoxLayout()
-        col = QVBoxLayout()
-        col.addWidget(label("ホーム", "title"))
-        col.addWidget(label("試合の録画を解析すると、ラリー・得点・選手の動きを自動でまとめます。", "sub"))
-        head.addLayout(col)
-        head.addStretch()
+        root = page_root(self)
         # 使い方の紹介は専用の画面にまとめる（ADR 0199）。撮影の準備はホームに置かず、
         # 「試合を録画する」画面（準備がまだなら案内が出る）とチュートリアルのあとから入る（ADR 0207）
         self.tutorial_button = button("使い方", "ghost", win.show_tutorial, tip="録画から見直しまでの流れを、実際の画面で紹介します")
-        head.addWidget(self.tutorial_button)
         # OBS の録画と VRChat のカメラをまとめて操作する（ADR 0206）
         self.capture_button = button("試合を録画する", "ghost", win.show_capture, tip="OBS の録画と VRChat のカメラをまとめて操作します")
-        head.addWidget(self.capture_button)
         self.import_button = button("録画を解析する", "primary", win.show_import, icon="plus")
-        head.addWidget(self.import_button)
-        root.addLayout(head)
-        root.addSpacing(16)
+        root.addWidget(PageHeader("ホーム", "試合の録画を解析すると、ラリー・得点・選手の動きを自動でまとめます。",
+                                  actions=[self.tutorial_button, self.capture_button, self.import_button]))
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.inner = QWidget()
         self.grid = QGridLayout(self.inner)
-        self.grid.setSpacing(18)
+        self.grid.setSpacing(theme.GAP + 4)
         self.grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         self.scroll.setWidget(self.inner)
         # 列の数はスクロール域の幅で決める。ページの resizeEvent の時点ではまだ古い幅なので、
@@ -223,7 +214,7 @@ class HomePage(QWidget):
 
         self.empty = Card()
         el = QVBoxLayout(self.empty)
-        el.setContentsMargins(40, 50, 40, 50)
+        el.setContentsMargins(40, 40, 40, 40)
         el.setSpacing(12)
         big = icon_label("volleyball", theme.ACCENT, 56)
         el.addWidget(big)
@@ -238,7 +229,7 @@ class HomePage(QWidget):
 
         # 右下: 更新の確認・版（ADR 0209）。版はいちばん右下に置き、更新の確認はその隣
         foot = QHBoxLayout()
-        foot.setContentsMargins(0, 10, 0, 0)
+        foot.setContentsMargins(0, 0, 0, 0)
         foot.setSpacing(6)
         foot.addStretch()
         # 新しい版が見つかって「あとで」にしたときは、ここを「更新する」に変えて残す（閉じたら消える通知にしない）
@@ -473,16 +464,10 @@ class ImportPage(QWidget):
         self.start = 0
         self.end = 0
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(36, 22, 36, 24)
-        head = QHBoxLayout()
-        head.addWidget(button("ホームへ", "ghost", self._back, icon="arrow-left"))
-        head.addStretch()
-        root.addLayout(head)
-        root.addWidget(label("録画を解析する", "title"))
-        self.steps = label("", "sub")
-        root.addWidget(self.steps)
-        root.addSpacing(10)
+        root = page_root(self)
+        self.header = PageHeader("録画を解析する", " ", back=("ホームへ", self._back))
+        self.steps = self.header.sub  # 「① 録画を選ぶ › ② はじまりと終わり › ③ 名前を付けて解析」
+        root.addWidget(self.header)
 
         self.stack = QStackedWidget()
         root.addWidget(self.stack, 1)
@@ -491,12 +476,11 @@ class ImportPage(QWidget):
         pick = QWidget()
         pkl = QVBoxLayout(pick)
         pkl.setContentsMargins(0, 0, 0, 0)
-        pkl.setSpacing(14)
+        pkl.setSpacing(theme.GAP)
         self.latest_card = Card()
-        lc = QHBoxLayout(self.latest_card)
-        lc.setContentsMargins(22, 16, 22, 16)
-        lc.setSpacing(14)
+        lc = card_row(self.latest_card)
         col = QVBoxLayout()
+        col.setSpacing(2)
         col.addWidget(label("最新の録画", "h2"))
         self.latest_label = label("", "sub", wrap=True)
         col.addWidget(self.latest_label)
@@ -513,7 +497,7 @@ class ImportPage(QWidget):
         page = QWidget()
         pl = QVBoxLayout(page)
         pl.setContentsMargins(0, 0, 0, 0)
-        pl.setSpacing(12)
+        pl.setSpacing(theme.GAP)
         self.file_label = label("", "sub")
         pl.addWidget(self.file_label)
         self.view = VideoView()
@@ -525,36 +509,33 @@ class ImportPage(QWidget):
         pl.addWidget(self.slider)
 
         ctl = QHBoxLayout()
-        ctl.addWidget(button("−10秒", "nav", lambda: self._step(-300)))
-        ctl.addWidget(button("−1秒", "nav", lambda: self._step(-30)))
+        ctl.addWidget(button("−10秒", None, lambda: self._step(-300)))
+        ctl.addWidget(button("−1秒", None, lambda: self._step(-30)))
         self.play_btn = button("", "round", self._toggle, "再生 / 停止（スペース）", icon="play")
         ctl.addWidget(self.play_btn)
-        ctl.addWidget(button("+1秒", "nav", lambda: self._step(30)))
-        ctl.addWidget(button("+10秒", "nav", lambda: self._step(300)))
+        ctl.addWidget(button("+1秒", None, lambda: self._step(30)))
+        ctl.addWidget(button("+10秒", None, lambda: self._step(300)))
         self.time_label = label("", "sub")
         ctl.addWidget(self.time_label)
         ctl.addStretch()
         pl.addLayout(ctl)
 
         bounds = Card()
-        bl = QHBoxLayout(bounds)
-        bl.setContentsMargins(18, 14, 18, 14)
-        bl.setSpacing(14)
+        bl = card_row(bounds)
         col = QVBoxLayout()
-        col.addWidget(label("② 試合のはじまりと終わり", "h2"))
-        col.addWidget(label("試合が始まる場面・終わる場面まで動かして、ボタンを押してください。", "sub"))
+        col.setSpacing(2)
+        col.addLayout(step_title(2, "試合のはじまりと終わり")[0])
+        col.addWidget(label("その場面まで動かして、ボタンを押します。", "sub"))
         bl.addLayout(col, 1)
-        self.start_btn = button("ここを試合のはじまりにする", None, self._set_start)
-        self.end_btn = button("ここを試合の終わりにする", None, self._set_end)
+        self.start_btn = button("ここをはじまりに", None, self._set_start)
+        self.end_btn = button("ここを終わりに", None, self._set_end)
         bl.addWidget(self.start_btn)
         bl.addWidget(self.end_btn)
         pl.addWidget(bounds)
 
         name_card = Card()
-        nl = QHBoxLayout(name_card)
-        nl.setContentsMargins(18, 14, 18, 14)
-        nl.setSpacing(14)
-        nl.addWidget(label("③ 名前", "h2"))
+        nl = card_row(name_card)
+        nl.addLayout(step_title(3, "名前", stretch=False)[0])
         self.name_edit = QLineEdit()
         self.name_edit.setPlaceholderText("試合の名前")
         nl.addWidget(self.name_edit, 1)
@@ -670,8 +651,8 @@ class ImportPage(QWidget):
     def _update_bounds(self):
         if self.info:
             fps = self.info.fps
-            self.start_btn.setText(f"ここを試合のはじまりにする\n{fmt_time(self.start, fps)[:5]}")
-            self.end_btn.setText(f"ここを試合の終わりにする\n{fmt_time(self.end, fps)[:5]}")
+            self.start_btn.setText(f"ここをはじまりに（{fmt_time(self.start, fps)[:5]}）")
+            self.end_btn.setText(f"ここを終わりに（{fmt_time(self.end, fps)[:5]}）")
             self.slider.set_range_marks(self.start, self.end)  # 選んだ範囲を上のバーに色で示す
 
     def _commit(self):
