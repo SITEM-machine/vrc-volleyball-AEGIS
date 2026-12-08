@@ -23,7 +23,9 @@ from ..paths import migrate_legacy_home
 from ..project import CopyCancelled, Match, list_matches
 from . import theme
 from .instance import acquire_app_mutex, release_app_mutex
-from .components import Callout, Card, RangeSlider, Thumbnailer, button, label, match_thumbnail
+from .components import (
+    Callout, Card, RangeSlider, Thumbnailer, button, icon_button, label, match_thumbnail, set_playing,
+)
 from .inquiry import InquiryPage
 from .review import ReviewPage
 from .capture import CapturePage
@@ -494,7 +496,7 @@ class ImportPage(QWidget):
         ctl = QHBoxLayout()
         ctl.addWidget(button("−10秒", "nav", lambda: self._step(-300)))
         ctl.addWidget(button("−1秒", "nav", lambda: self._step(-30)))
-        self.play_btn = button("▶", "round", self._toggle, "再生 / 停止（スペース）")
+        self.play_btn = icon_button("play", "round", self._toggle, "再生 / 停止（スペース）")
         ctl.addWidget(self.play_btn)
         ctl.addWidget(button("+1秒", "nav", lambda: self._step(30)))
         ctl.addWidget(button("+10秒", "nav", lambda: self._step(300)))
@@ -589,7 +591,7 @@ class ImportPage(QWidget):
         self.name_edit.setText(Path(path).stem)
         self.reader = VideoReader(path, info.fps)
         self.reader.frameReady.connect(self._on_frame)
-        self.reader.playbackStopped.connect(lambda _f: self.play_btn.setText("▶"))
+        self.reader.playbackStopped.connect(lambda _f: set_playing(self.play_btn, False))
         self.reader.seek(0)
         self._update_bounds()
         self._set_step(2)
@@ -606,23 +608,23 @@ class ImportPage(QWidget):
     def _slide(self, v):
         if self.reader:
             self.reader.seek(v)
-            self.play_btn.setText("▶")
+            set_playing(self.play_btn, False)
 
     def _step(self, d):
         if self.reader and self.info:
             self.reader.seek(min(max(0, self.cur + d), self.info.frames - 1))
-            self.play_btn.setText("▶")
+            set_playing(self.play_btn, False)
 
     def _toggle(self):
         if not self.reader:
             return
         if self.reader.playing:
             self.reader.pause()
-            self.play_btn.setText("▶")
+            set_playing(self.play_btn, False)
         else:
             until = self.end if self.cur < self.end else self.info.frames - 1
             self.reader.play(self.cur + 1, until)
-            self.play_btn.setText("⏸")
+            set_playing(self.play_btn, True)
 
     def _set_start(self):
         if self.info and self.cur < self.end:
@@ -647,7 +649,7 @@ class ImportPage(QWidget):
         name = self.name_edit.text().strip() or Path(self.path).stem
         if self.reader and self.reader.playing:
             self.reader.pause()
-            self.play_btn.setText("▶")
+            set_playing(self.play_btn, False)
         th = _CopyThread(dict(name=name, video=self.path, start=self.start, end=self.end,
                               fps=self.info.fps, width=self.info.width, height=self.info.height))
         dlg = QProgressDialog("録画をアプリのフォルダへコピーしています…", "取りやめる", 0, 1000, self)
