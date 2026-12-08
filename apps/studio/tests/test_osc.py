@@ -7,6 +7,7 @@ from aegis import osc
 
 def test_encode_matches_osc_layout():
     assert osc.encode("/dolly/Play", True) == b"/dolly/Play\0,T\0\0"
+    assert osc.encode("/usercamera/Close") == b"/usercamera/Close\0\0\0,\0\0\0"  # 値なし（ボタン）
     assert osc.encode("/usercamera/Mode", 2) == b"/usercamera/Mode\0\0\0\0,i\0\0" + struct.pack(">i", 2)
     msg = osc.encode("/dolly/Import", '[{"a":1}]')
     assert len(msg) % 4 == 0
