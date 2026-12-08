@@ -19,7 +19,8 @@ from ..analyze import ball_path, play_segment, score_after
 from ..project import OUTCOME_LABEL, PLAY_KINDS, PLAY_LABEL, PLAYER_IDS, Match
 from . import theme
 from .components import (
-    Card, Choice, FlowLayout, Thumbnailer, Timeline, bgr_to_pixmap, button, label, player_crops, restyle,
+    Card, Choice, FlowLayout, Thumbnailer, Timeline, bgr_to_pixmap, button, icon_button, label, player_crops, restyle,
+    set_playing,
 )
 from .video import VideoReader
 from .widgets import TacticsBoard, VideoView, fmt_time, nan_to_none
@@ -337,9 +338,9 @@ class ReviewPage(QWidget):
         ctl = QHBoxLayout()
         ctl.setSpacing(10)
         ctl.addWidget(button("‹  前のラリー", "nav", self._prev_rally, "前のラリー（↑）"))
-        self.play_btn = button("▶", "round", self._toggle_play, "再生 / 停止（スペース）")
+        self.play_btn = icon_button("play", "round", self._toggle_play, "再生 / 停止（スペース）")
         ctl.addWidget(self.play_btn)
-        ctl.addWidget(button("↺", "round", self._replay, "このラリーをはじめから再生（R）"))
+        ctl.addWidget(icon_button("replay", "round", self._replay, "このラリーをはじめから再生（R）"))
         ctl.addWidget(button("次のラリー  ›", "nav", self._next_rally, "次のラリー（↓）"))
         self.speed_btn = button("1×", "nav", self._cycle_speed, "再生の速さ")
         ctl.addWidget(self.speed_btn)
@@ -455,7 +456,7 @@ class ReviewPage(QWidget):
         self.timeline.total = m.frame_count
         self.reader = VideoReader(m.video, m.fps)
         self.reader.frameReady.connect(self._on_frame)
-        self.reader.playbackStopped.connect(lambda _f: self.play_btn.setText("▶"))
+        self.reader.playbackStopped.connect(lambda _f: set_playing(self.play_btn, False))
         self.sel = None
         self._load_results()
         self.cur = 0
@@ -564,7 +565,7 @@ class ReviewPage(QWidget):
             return
         f = min(max(0, f), self.m.frame_count - 1)
         self.reader.seek(self.m.start_frame + f)
-        self.play_btn.setText("▶")
+        set_playing(self.play_btn, False)
 
     def _step(self, d):
         self._seek(self.cur + d)
@@ -579,7 +580,7 @@ class ReviewPage(QWidget):
             return
         if self.reader.playing:
             self.reader.pause()
-            self.play_btn.setText("▶")
+            set_playing(self.play_btn, False)
             return
         r = self._rally()
         until = self.m.frame_count - 1
@@ -590,7 +591,7 @@ class ReviewPage(QWidget):
             if r["start"] <= start <= r["end"]:
                 until = r["end"]  # ラリーの終わりで止まる
         self.reader.play(self.m.start_frame + start, self.m.start_frame + until, SPEEDS[self.speed_i])
-        self.play_btn.setText("⏸")
+        set_playing(self.play_btn, True)
 
     def _replay(self):
         """開いているラリーを開始フレームから終了フレームまで再生し直す。"""
@@ -600,7 +601,7 @@ class ReviewPage(QWidget):
         if not r or r.get("start") is None:
             return
         self.reader.play(self.m.start_frame + r["start"], self.m.start_frame + r["end"], SPEEDS[self.speed_i])
-        self.play_btn.setText("⏸")
+        set_playing(self.play_btn, True)
 
     def _cycle_speed(self):
         self.speed_i = (self.speed_i + 1) % len(SPEEDS)
