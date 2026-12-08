@@ -599,7 +599,8 @@ def classify_rally(
             landed_in_loser = last["team"] == scorer
         if landed_in_loser and scorer_plays:
             sp = scorer_plays[-1]
-            outcome = sp["kind"] if sp["kind"] in ("serve", "attack", "block") else "attack"
+            # レシーブで返したボールで点が入ったら、相手のミスでも決まり手はレシーブ
+            outcome = sp["kind"] if sp["kind"] in ("serve", "attack", "block", "receive") else "attack"
             who = sp["player"]
         elif loser_plays:
             outcome, who = "miss", loser_plays[-1]["player"]

@@ -135,7 +135,7 @@ class StayOpenMenu(QMenu):
             a.trigger()
             return
         super().mouseReleaseEvent(e)
-OUTCOME_CHOICES = [("スパイク", "attack"), ("ブロック", "block"), ("サーブ", "serve"), ("ミス", "miss"), ("わからない", "unknown")]
+OUTCOME_CHOICES = [("スパイク", "attack"), ("ブロック", "block"), ("サーブ", "serve"), ("レシーブ", "receive"), ("ミス", "miss"), ("わからない", "unknown")]
 
 
 def team_of(pid: str | None) -> str | None:

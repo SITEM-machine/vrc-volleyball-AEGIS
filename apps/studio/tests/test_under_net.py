@@ -139,3 +139,28 @@ def test_ideal_positions_skip_the_return():
     assert all(shown())
     under_net.relabel([r], h, done)
     assert shown() == (0, 0, 0)
+
+
+def test_point_won_by_the_return_is_a_receive_point():
+    # 返球で点が入ったら、相手のミスでも決まり手はレシーブ
+    h, done = _bump()
+    r = _rally()
+    r["plays"] = r["plays"][:5]
+    r.update(scorer="red", outcome="attack", outcome_player="red-3")
+    under_net.relabel([r], h, done)
+    assert (r["outcome"], r["outcome_player"]) == ("receive", "red-3")
+
+
+def test_point_won_by_a_later_spike_keeps_its_outcome():
+    h, done = _bump()
+    r = _rally()
+    r["plays"].append({"frame": 190, "kind": "attack", "player": "red-1", "team": "red"})
+    r.update(scorer="red", outcome="attack", outcome_player="red-1")
+    under_net.relabel([r], h, done)
+    assert r["outcome"] == "attack"
+
+
+def test_outcome_labels_include_receive():
+    from aegis.project import OUTCOME_KINDS, OUTCOME_LABEL
+
+    assert "receive" in OUTCOME_KINDS and OUTCOME_LABEL["receive"] == "レシーブ"

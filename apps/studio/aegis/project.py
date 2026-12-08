@@ -37,11 +37,12 @@ PLAY_LABEL = {
     "block": "ブロック",
     "touch": "タッチ",
 }
-OUTCOME_KINDS = ["attack", "block", "serve", "miss", "unknown"]
+OUTCOME_KINDS = ["attack", "block", "serve", "receive", "miss", "unknown"]
 OUTCOME_LABEL = {
     "attack": "スパイク",
     "block": "ブロック",
     "serve": "サーブ",
+    "receive": "レシーブ",
     "miss": "ミス",
     "unknown": "不明",
 }

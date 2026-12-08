@@ -55,7 +55,8 @@ def relabel(rallies: list[dict], heights: np.ndarray | None, done: np.ndarray | 
     """ネット下の返球になっているスパイクをレシーブに直す。直したら True。
 
     直したプレーには under_net を付ける。そのボールを受けた相手の 1 回目は、スパイクを受けたのではないので
-    ディグではなくレシーブになる。人が種類を直したプレー（by_hand）は変えない。
+    ディグではなくレシーブになる。その返球で点が入っていたら、決まり手もスパイクからレシーブにする。
+    人が種類を直したプレー（by_hand）は変えない。
     """
     if heights is None or done is None:
         return False
@@ -72,6 +73,7 @@ def relabel(rallies: list[dict], heights: np.ndarray | None, done: np.ndarray | 
             p["under_net"] = True
             changed = True
             _rename_next(ps, k)
+            _rename_outcome(r, ps, p)
     return changed
 
 
@@ -86,3 +88,15 @@ def _rename_next(ps: list[dict], k: int) -> None:
         return
     if nxt.get("kind") == "dig":
         nxt["kind"] = "receive"
+
+
+def _rename_outcome(r: dict, ps: list[dict], p: dict) -> None:
+    """点を取った側の最後のプレーがこの返球で、決まり手がそのスパイクになっていたら、決まり手をレシーブにする。
+
+    レシーブで返したボールで点が入ったら、相手がミスしただけでも決まり手はレシーブ。
+    """
+    if r.get("outcome") != "attack" or r.get("outcome_player") != p.get("player"):
+        return
+    own = [q for q in ps if q.get("team") == r.get("scorer")]
+    if own and own[-1] is p:
+        r["outcome"] = "receive"
