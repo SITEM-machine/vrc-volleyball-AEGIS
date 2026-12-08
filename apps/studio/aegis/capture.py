@@ -2,6 +2,7 @@
 
 - prepare(): OBS を AEGIS の設定で開き（WebSocket を有効にして）、VRChat のカメラを
   ストリームにして Spout を ON、カメラドリーに同梱のパスを読み込んで再生する。
+  最後に数秒のテスト録画を撮って、映りを録画チェック（recording_check）で診断し、テストの録画は消す。
 - start(): VRChat のドリーを再生してから、OBS の録画を始める（ドリーが動く前のコマを撮らない）。
 - stop(): OBS の録画を止める。start() と何度でも繰り返せる。
 - finish(): 録画を止め、ドリーとカメラを閉じ、OBS を終える。
@@ -21,7 +22,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import obs, obs_ws, osc, vrchat
+from . import obs, obs_ws, osc, recording_check, vrchat
 
 OK, WARN, NG = "ok", "warn", "ng"
 OBS_START_TIMEOUT = 45.0
@@ -32,6 +33,11 @@ OBS_RECONNECT_TIMEOUT = 20.0
 # ドリーを再生してから、Spout の映像が OBS に届くまで少し待ってから録画を始める
 DOLLY_SETTLE = 1.0
 OBS_EXIT_TIMEOUT = 20.0
+# 準備の最後のテスト撮影。ドリーを再生してから Spout の映像が OBS に届くまで待ち、数秒だけ撮る
+TEST_SPOUT_WAIT = 2.0
+TEST_SECONDS = 4.0
+# 止めたあと、OBS がファイルを書き終えるまで待つ
+TEST_FILE_TIMEOUT = 10.0
 # VRChat はモードを変えた直後の指示を落とすことがあるので、少し待ってから次を送る
 MODE_SETTLE = 0.6
 STEP_GAP = 0.3
@@ -60,6 +66,8 @@ class Report:
     # VRChat のカメラが動いたか。True: 返事があった / False: 返事が無い・VRChat が開いていない /
     # None: 確かめていない・確かめられない（返事を聞くポート 9001 を他のアプリが使っている）
     camera_ok: bool | None = None
+    # 準備の最後のテスト撮影の結果。True: 正しく映った / False: 映りに問題・撮れなかった / None: 撮っていない
+    test_ok: bool | None = None
 
     def add(self, level: str, text: str) -> None:
         self.lines.append((level, text))
@@ -107,9 +115,10 @@ def dolly_json(src: Path | None = None) -> str:
 class Session:
     """OBS と VRChat への操作をまとめる。どのメソッドも同時には 1 つだけ走る。"""
 
-    def __init__(self, client: osc.Client | None = None, sleep=time.sleep):
+    def __init__(self, client: osc.Client | None = None, sleep=time.sleep, check=None):
         self.osc = client or osc.Client()
         self.sleep = sleep
+        self.check = check or recording_check.check  # テスト録画の診断（テストでは差し替える）
         self._lock = threading.Lock()
         self._ws: obs_ws.Obs | None = None
 
@@ -256,7 +265,63 @@ class Session:
             report = Report()
             self._open_obs(report, restart_obs)
             self._start_camera(report)
+            self._test_recording(report)
             return report
+
+    def _test_recording(self, report: Report) -> None:
+        """数秒のテスト録画を撮り、映りを診断して report に足す。テストの録画は消す。
+
+        VRChat のカメラが動いていないとき（返事が無い・開いていない）は、黒い録画を診断しても
+        直し方が重なるだけなので撮らない。録画中（OBS 側で録画を始めていた）も撮らない。
+        """
+        if report.camera_ok is False:
+            report.add(WARN, "VRChat のカメラが動いていないので、テスト撮影はしていません")
+            return
+        try:
+            if self._call("GetRecordStatus").get("outputActive"):
+                return
+            self.sleep(TEST_SPOUT_WAIT)
+            self._call("StartRecord")
+            self.sleep(TEST_SECONDS)
+            out = self._call("StopRecord").get("outputPath")
+        except obs_ws.WsError as e:
+            report.test_ok = False
+            report.add(NG, f"テスト撮影ができませんでした（{e}）。OBS の画面を確かめて、もう一度押してください")
+            return
+        path = Path(out) if out else None
+        if path is None or not self._wait_file(path):
+            report.test_ok = False
+            report.add(NG, "テスト撮影のファイルが見つかりませんでした。OBS の録画の保存先を確かめてください")
+            return
+        try:
+            findings = self.check(path)
+        finally:
+            self._remove(path)  # 「最新の録画」に出ないよう、テストの録画は残さない
+        report.test_ok = recording_check.passed(findings)
+        bad = [f for f in findings if f.level != recording_check.OK]
+        if not bad:
+            report.add(OK, "テスト撮影: 見下ろし・横とも正しく映っています")
+        for f in bad:
+            report.add(NG if f.level == recording_check.NG else WARN, f"テスト撮影: {f.title}。{f.fix}")
+
+    def _wait_file(self, path: Path) -> bool:
+        """OBS が録画を書き終える（大きさが変わらなくなる）まで待つ。"""
+        end, last = time.monotonic() + TEST_FILE_TIMEOUT, -1
+        while time.monotonic() < end:
+            size = path.stat().st_size if path.is_file() else -1
+            if size > 0 and size == last:
+                return True
+            last = size
+            self.sleep(0.5)
+        return path.is_file()
+
+    def _remove(self, path: Path) -> None:
+        for _ in range(10):  # OBS がまだ閉じていないことがあるので、少し待って消し直す
+            try:
+                path.unlink(missing_ok=True)
+                return
+            except OSError:
+                self.sleep(0.5)
 
     def status(self) -> Status:
         """OBS の状態。画面が開いているあいだ数秒ごとに呼ぶので、軽くする。
