@@ -90,9 +90,17 @@ def vrchat_running() -> bool:
     return "vrchat.exe" in out.lower()
 
 
+# ドリーは最後のキーフレームまで再生すると止まり、止まると Spout の映像（VRCSender1・2）も OBS に届かなくなる。
+# 同梱のパスは止まった 2 点（各 2 秒）で約 7 秒で終わるので、試合の長さより十分長く再生し続けるよう、
+# 読み込ませるときに各点の長さを延ばす（位置は動かない点なので、長くしても映り方は変わらない）
+DOLLY_HOLD_S = 4 * 3600.0
+
+
 def dolly_json(src: Path | None = None) -> str:
-    """/dolly/Import に渡す、同梱のパスの中身（空白を詰めた json）。"""
+    """/dolly/Import に渡す、同梱のパスの中身（空白を詰めた json）。試合のあいだ止まらない長さにする。"""
     points = vrchat.load_paths((src or vrchat.source_dir()) / vrchat.PATH_FILE)
+    for p in points:
+        p["Duration"] = DOLLY_HOLD_S
     return json.dumps(points, ensure_ascii=False, separators=(",", ":"))
 
 

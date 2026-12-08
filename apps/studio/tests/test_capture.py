@@ -153,7 +153,10 @@ def test_obs_missing(env, monkeypatch):
 def test_dolly_json_is_compact_bundled_path():
     text = capture.dolly_json()
     assert " " not in text and len(text.encode()) < 8000  # UDP 1 通に収まる
-    assert json.loads(text) == vrchat.load_paths(vrchat.source_dir() / vrchat.PATH_FILE)
+    got, bundled = json.loads(text), vrchat.load_paths(vrchat.source_dir() / vrchat.PATH_FILE)
+    # 位置・向き・ズームは同梱のまま。長さだけ延ばす（約 7 秒で止まると Spout の映像が届かなくなる）
+    assert [{k: v for k, v in p.items() if k != "Duration"} for p in got] ==         [{k: v for k, v in p.items() if k != "Duration"} for p in bundled]
+    assert all(p["Duration"] >= 3 * 3600 for p in got)
 
 
 def test_start_plays_dolly_before_recording(env):
