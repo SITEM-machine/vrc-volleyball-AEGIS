@@ -1,9 +1,11 @@
 """撮影をアプリから一括で操作する（ADR 0206）。OBS と VRChat は偽物に置き換える。"""
 import json
+from pathlib import Path
 
 import pytest
 
 from aegis import capture, obs, osc, vrchat
+from aegis import recording_check as rc
 
 
 class FakeWs:
@@ -20,7 +22,10 @@ class FakeWs:
             s["recording"] = True
         if kind == "StopRecord":
             s["recording"] = False
-            return {"outputPath": "C:/Videos/a.mp4"}
+            out = s.get("out", "C:/Videos/a.mp4")
+            if s.get("write"):  # 偽の OBS が録画のファイルを書く
+                Path(out).write_bytes(b"x" * 10)
+            return {"outputPath": out}
         if kind == "GetProfileList":
             return {"currentProfileName": s["profile"]}
         if kind == "SetCurrentProfile":
@@ -85,7 +90,14 @@ def env(monkeypatch, tmp_path):
         client.sent.append((a, args))
         state["log"].append(("osc", a, args))
     monkeypatch.setattr(client, "send", send)
-    return state, capture.Session(client=client, sleep=lambda s: None)
+    state["out"], state["write"] = str(tmp_path / "a.mp4"), True
+    state["findings"] = [rc.Finding(rc.OK, "解像度: 3840×1080")]
+    checked = state["checked"] = []
+
+    def check(path):
+        checked.append(path.is_file())
+        return state["findings"]
+    return state, capture.Session(client=client, sleep=lambda s: None, check=check)
 
 
 def test_prepare_opens_obs_and_starts_dolly(env):
@@ -221,3 +233,42 @@ def test_running_checks_survive_non_utf8_tasklist_output(monkeypatch, check, nam
     assert check() is False
     raw = f'"{name}","1234","Console","1","100 K"\r\n'.encode("cp932")
     assert check() is True
+
+
+def test_prepare_ends_with_a_test_recording_and_removes_it(env):
+    """準備の最後に数秒撮って映りを診断し、テストの録画は「最新の録画」に出ないよう消す。"""
+    state, s = env
+    r = s.prepare()
+    assert r.ok and r.test_ok is True, r.lines
+    reqs = state["requests"]
+    assert reqs.index("StartRecord") < reqs.index("StopRecord")
+    assert state["checked"] == [True] and not Path(state["out"]).exists()
+    assert r.lines[-1] == (capture.OK, "テスト撮影: 見下ろし・横とも正しく映っています")
+    assert not state["recording"]
+
+
+def test_test_recording_problems_are_shown_with_how_to_fix(env):
+    state, s = env
+    state["findings"] = [rc.Finding(rc.OK, "解像度: 3840×1080"),
+                         rc.Finding(rc.NG, "右（横）の映像が映っていません", "VRCSender2 を送っているか確かめてください。"),
+                         rc.Finding(rc.WARN, "右（横）: スコア表示が読めません", "スコアボードを映してください。")]
+    r = s.prepare()
+    assert r.test_ok is False and not r.ok
+    assert (capture.NG, "テスト撮影: 右（横）の映像が映っていません。VRCSender2 を送っているか確かめてください。") in r.lines
+    assert (capture.WARN, "テスト撮影: 右（横）: スコア表示が読めません。スコアボードを映してください。") in r.lines
+    assert not Path(state["out"]).exists()
+
+
+def test_no_test_recording_when_camera_is_not_moving(env):
+    state, s = env
+    state["vrchat"] = False
+    r = s.prepare()
+    assert "StartRecord" not in state["requests"] and r.test_ok is None and state["checked"] == []
+
+
+def test_test_recording_without_file_is_reported(env, monkeypatch):
+    state, s = env
+    monkeypatch.setattr(capture, "TEST_FILE_TIMEOUT", 0.0)
+    state["write"] = False
+    r = s.prepare()
+    assert r.test_ok is False and any(level == capture.NG and "ファイル" in t for level, t in r.lines)

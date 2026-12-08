@@ -339,7 +339,8 @@ class CapturePage(QWidget):
         self._set("lock_note", locked, self.rec_lock.setVisible)
         self._set("cam_note", self._camera_ok is False and not st.recording, self.rec_cam.setVisible)
         doing = {"prepare": "準備しています…（OBS が開くまで少し待ちます。初めてのときは、Windows の"
-                             "「ネットワークへのアクセスを許可」の確認が出たら「許可」を押してください）",
+                             "「ネットワークへのアクセスを許可」の確認が出たら「許可」を押してください。"
+                             "最後に数秒のテスト撮影をして、映りを確かめます）",
                  "start": "VRChat のドリーを再生してから、録画を始めています…",
                  "stop": "録画を止めています…", "finish": "撮影を終えています…"}
         self._set("prep", busy is None and not st.recording, self.b_prep.setEnabled)
