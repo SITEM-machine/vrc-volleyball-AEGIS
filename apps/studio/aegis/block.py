@@ -211,6 +211,35 @@ def advice(item: dict) -> str:
     return "・".join(parts) if parts else f"あと {max(1, _round(item['dist']))} マス"
 
 
+def gap_text(dx: float, dy: float) -> str:
+    """理想位置から見て、いる位置がどれだけずれているか（事実の言い方）。dx は画面の右、dy は下を正（マス）。
+    「下1マス、左1マス」。四捨五入で両方 0 になるときは、大きい方を 1 マスとして出す。"""
+    rx, ry = _round(dx), _round(dy)
+    if not rx and not ry:
+        if abs(dy) >= abs(dx):
+            ry = 1 if dy >= 0 else -1
+        else:
+            rx = 1 if dx >= 0 else -1
+    parts = []
+    if ry:
+        parts.append(f"{'下' if ry > 0 else '上'}{abs(ry)}マス")
+    if rx:
+        parts.append(f"{'右' if rx > 0 else '左'}{abs(rx)}マス")
+    return "、".join(parts)
+
+
+def gap(item: dict) -> str:
+    """ブロック担当が、理想ブロック位置（範囲）からどれだけずれていたか。「位置通り」「下1マス、左1マス」。"""
+    if item.get("dist") is None:
+        return "写っていない"
+    if item["reached"]:
+        return "位置通り"
+    u, v = court.to_court(*item["actual"])
+    (u0, v0), (u1, v1) = (court.to_court(*xy) for xy in item["zone"])
+    (u0, u1), (v0, v1) = sorted((u0, u1)), sorted((v0, v1))
+    return gap_text(u - _clamp(u, u0, u1), v - _clamp(v, v0, v1))
+
+
 def _round(x: float) -> int:
     """四捨五入（0.5 は遠い方へ）。"""
     return int(math.copysign(math.floor(abs(x) + 0.5), x))
