@@ -20,9 +20,11 @@ initial.ideal_initials）。ここでは映像やボールを読まない。
 from __future__ import annotations
 
 import math
+import zlib
 from dataclasses import dataclass, field
 
 from . import court, initial
+from . import grade_phrases as phrases
 
 SCENES = ("initial", "block", "dig")
 SCENE_LABEL = {"initial": "トス前", "block": "ブロック", "dig": "ディグ"}
@@ -193,24 +195,16 @@ def _lateral_words(scene: str, lat: float) -> str:
     return "クロス側に寄りすぎ" if lat > 0 else "ストレート側（サイド寄り）に寄りすぎ"
 
 
-def _tip(scene: str, axis: str, sign: float) -> str:
-    """ずれの向きごとの、直し方の一言。"""
-    if scene == "initial":
-        if axis == "depth":
-            return ("前衛はネットから 2〜3 マス、後衛はアタックラインの 1〜2 マス後ろで構える。" if sign > 0
-                    else "トスが上がる前は前衛 2.5 マス・後衛 7.5 マスまで下がって待つ。")
-        return ("セッターと自分の側のサイドラインの中間を目安に、外側へ開く。" if sign > 0
-                else "セッターと自分の側のサイドラインの中間まで、内側へ寄る。")
-    if scene == "block":
-        if axis == "depth":
-            return "スパイクの瞬間はネット際（張り付き〜1 マス）まで詰める。" if sign > 0 else "ネットに近づきすぎず、自分のコートで跳ぶ。"
-        return ("サイドライン沿いの 1 マスを空け、その内側 2.5 マスで締める。" if sign > 0
-                else "サイドライン沿いの 1 マスはストレートに任せ、もう少し内側で跳ぶ。")
-    if axis == "depth":
-        return ("理想位置まで前で構えてから、横か後ろへ動く（前へは取り返せない）。" if sign > 0
-                else "理想位置より前へは出ず、そこで止まって構える。")
-    return ("スパイカー側へ寄り、担当の位置で待つ。" if sign > 0
-            else "サイドへ寄りすぎず、担当の位置で待つ。")
+def _tip(scene: str, axis: str, sign: float, seed: str = "") -> str:
+    """ずれの向きごとの、直し方の一言（言い回しは grade_phrases.TIPS から選ぶ）。"""
+    key = (scene, axis, 1 if sign > 0 else -1)
+    return pick(phrases.TIPS[key], seed, "tip", *key)
+
+
+def pick(options: list[str], seed: str, *key, **fmt) -> str:
+    """言い回しを 1 つ選んで数字を入れる。seed（試合と人）と key（ルールと中身）が同じなら同じ文になる。"""
+    h = zlib.crc32("|".join(map(str, (seed, *key))).encode("utf-8"))
+    return options[h % len(options)].format(**fmt)
 
 
 def _trend(evs: list[Event]) -> tuple[str, float, int] | None:
@@ -230,10 +224,14 @@ def _trend(evs: list[Event]) -> tuple[str, float, int] | None:
     return best
 
 
-def review(g: PlayerGrade, label=lambda e: f"ラリー {e.rally + 1}") -> dict:
-    """1 人ぶんの総評。good: 良かった点の文, improve: 改善点の文, worst: 大きくずれた場面（Event）, empty: 場面が無いか。"""
+def review(g: PlayerGrade, label=lambda e: f"ラリー {e.rally + 1}", seed: str = "") -> dict:
+    """1 人ぶんの総評。good: 良かった点の文, improve: 改善点の文, worst: 大きくずれた場面（Event）, empty: 場面が無いか。
+
+    文の言い回しはルールごとに約 10 通り（grade_phrases）。seed（試合の名前など）と人とルールの中身で選ぶので、
+    同じ評価でも人や試合が違えば別の文になり、同じ試合の同じ人なら開き直しても同じ文になる。"""
     if not g.events:
         return {"good": [], "improve": [], "worst": [], "empty": True}
+    seed = f"{seed}|{g.pid}"
     good: list[str] = []
     improve: list[tuple[float, str]] = []  # (重さ, 文)
     stats = {}
@@ -245,7 +243,8 @@ def review(g: PlayerGrade, label=lambda e: f"ラリー {e.rally + 1}") -> dict:
     # 良かった点: 位置どおりが多い場面
     for sc, (n, k, _a) in sorted(stats.items(), key=lambda kv: -kv[1][1] / kv[1][0]):
         if n >= MIN_COUNT and k / n >= GOOD_RATE:
-            good.append(f"{SCENE_LABEL[sc]}は {n} 回中 {k} 回が位置どおり（{round(k / n * 100)}%）。")
+            good.append(pick(phrases.GOOD_SCENE, seed, "good_scene", sc, n, k,
+                             scene=SCENE_LABEL[sc], n=n, k=k, rate=round(k / n * 100)))
     # 良かった点: 役ごとに見て、位置どおりが続いた役
     roles: dict[tuple[str, str], list[Event]] = {}
     for e in g.events:
@@ -253,17 +252,19 @@ def review(g: PlayerGrade, label=lambda e: f"ラリー {e.rally + 1}") -> dict:
     for (sc, role), evs in roles.items():
         n, k = len(evs), sum(1 for e in evs if e.reached)
         if sc == "dig" and n >= MIN_COUNT and k / n >= 0.75 and stats["dig"][1] / stats["dig"][0] < GOOD_RATE:
-            good.append(f"ディグの{role}では {n} 回中 {k} 回が位置どおり。")
+            good.append(pick(phrases.GOOD_ROLE, seed, "good_role", role, n, k, role=role, n=n, k=k))
     # 良かった点: トスがアンテナまで届かない場面のクロス寄せ
     sh = [e for e in g.events if e.shifted]
-    if len(sh) >= MIN_COUNT and sum(1 for e in sh if e.reached) / len(sh) >= GOOD_RATE:
-        good.append(f"トスがアンテナまで届かない場面でも、内側への寄せについていけている（{len(sh)} 回中 "
-                    f"{sum(1 for e in sh if e.reached)} 回が位置どおり）。")
+    k_sh = sum(1 for e in sh if e.reached)
+    if len(sh) >= MIN_COUNT and k_sh / len(sh) >= GOOD_RATE:
+        good.append(pick(phrases.GOOD_SHIFT, seed, "good_shift", len(sh), k_sh, n=len(sh), k=k_sh))
     if not good and len(stats) > 1:
         sc = min(stats, key=lambda s: stats[s][2])
         n, k, a = stats[sc]
         if a < max(v[2] for v in stats.values()):
-            good.append(f"{SCENE_LABEL[sc]}がいちばん安定している（1 回あたり {_fmt(a)} マスのずれ）。")
+            good.append(pick(phrases.GOOD_STABLE, seed, "good_stable", sc, n, scene=SCENE_LABEL[sc], avg=_fmt(a)))
+    if not good:
+        good.append(pick(phrases.GOOD_NONE, seed, "good_none", g.count))
 
     # 改善点: 場面ごとの、目立つずれの向き
     for sc, (n, k, a) in stats.items():
@@ -274,23 +275,26 @@ def review(g: PlayerGrade, label=lambda e: f"ラリー {e.rally + 1}") -> dict:
             continue
         axis, m, cnt = tr
         words = _depth_words(sc, m) if axis == "depth" else _lateral_words(sc, m)
-        improve.append((a * (n - k), f"{SCENE_LABEL[sc]}で{words}が多い（{n} 回中 {cnt} 回、平均 {_fmt(abs(m))} マス）。"
-                                     + _tip(sc, axis, m)))
+        text = pick(phrases.IMPROVE_TREND, seed, "improve_trend", sc, axis, n, cnt,
+                    scene=SCENE_LABEL[sc], words=words, n=n, cnt=cnt, avg=_fmt(abs(m)))
+        improve.append((a * (n - k), text + _tip(sc, axis, m, seed)))
     # 改善点: クロスへ寄せる場面で遅れている
     plain = [e for e in g.events if not e.shifted and e.scene != "initial"]
     if len(sh) >= 2 and plain:
         a_sh, a_pl = _avg([e.minus for e in sh]), _avg([e.minus for e in plain])
         if a_sh - a_pl >= 1.0:
-            improve.append((a_sh * len(sh), f"トスがアンテナまで届かない場面でずれが大きい（1 回あたり {_fmt(a_sh)} マス、"
-                                            f"届いた場面は {_fmt(a_pl)} マス）。トスの終点を見て、内側へ寄せる。"))
-    # 改善点: 写っている場面が少ない役で、大きく外れた 1 回
+            improve.append((a_sh * len(sh), pick(phrases.IMPROVE_SHIFT, seed, "improve_shift", len(sh),
+                                                 sh=_fmt(a_sh), pl=_fmt(a_pl))))
+    # 改善点: 傾向が無いとき、大きく外れた 1 回
     if not improve:
         w = g.worst(1)
         if w and w[0].minus >= 2:
             e = w[0]
-            improve.append((e.minus, f"{label(e)}の{SCENE_LABEL[e.scene]}（{e.role}）で {_fmt(e.minus)} マスずれた。"))
+            improve.append((e.minus, pick(phrases.IMPROVE_WORST, seed, "improve_worst", e.frame,
+                                          where=label(e), scene=SCENE_LABEL[e.scene], role=e.role, minus=_fmt(e.minus))))
     improve.sort(key=lambda t: -t[0])
-    return {"good": good[:3], "improve": [t for _w, t in improve[:3]], "worst": g.worst(), "empty": False}
+    out = [t for _w, t in improve[:3]] or [pick(phrases.IMPROVE_NONE, seed, "improve_none", g.count)]
+    return {"good": good[:3], "improve": out, "worst": g.worst(), "empty": False}
 
 
 def worst_text(e: Event) -> str:

@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from aegis import block, court, dig, grade, initial
+from aegis import grade_phrases as phrases
 from aegis.grade import Event, PlayerGrade, collect, review, step, worst_text
 from aegis.project import PLAYER_IDS
 
@@ -94,13 +95,19 @@ def ev(scene, reached, depth=0.0, lateral=0.0, role="対角後衛", rally=0, shi
     return grade._event("red-3", scene, role, rally, 100 + rally, reached, depth, lateral, shifted)
 
 
+def forms(options, **fmt):
+    return {o.format(**fmt) for o in options}
+
+
 def test_review_points_out_good_scene_and_dig_too_deep():
     g = PlayerGrade("red-3")
     g.events += [ev("initial", True, rally=i) for i in range(4)]
     g.events += [ev("dig", False, depth=2.0, rally=i) for i in range(3)] + [ev("dig", True, rally=5)]
     rv = review(g)
-    assert rv["good"][0] == "トス前は 4 回中 4 回が位置どおり（100%）。"
-    assert rv["improve"][0].startswith("ディグで下がりすぎが多い（4 回中 3 回、平均 2 マス）。")
+    assert rv["good"][0] in forms(phrases.GOOD_SCENE, scene="トス前", n=4, k=4, rate=100)
+    trend = forms(phrases.IMPROVE_TREND, scene="ディグ", words="下がりすぎ", n=4, cnt=3, avg="2")
+    tips = set(phrases.TIPS[("dig", "depth", 1)])
+    assert any(rv["improve"][0] == t + tip for t in trend for tip in tips)
     assert len(rv["worst"]) == 3 and rv["worst"][0].minus == 2.0
     assert g.total == 94.0 and g.minus == 6.0 and g.count == 8 and g.reached == 5
     assert g.average == pytest.approx(0.75)
@@ -112,9 +119,39 @@ def test_review_initial_lateral_and_shift_delay():
     g.events += [ev("dig", False, lateral=-3.0, shifted=True, rally=i) for i in range(2)]
     g.events += [ev("dig", True, rally=i) for i in range(3, 6)]
     rv = review(g)
-    texts = "\n".join(rv["improve"])
-    assert "トス前でサイドに開きすぎが多い（3 回中 3 回、平均 2 マス）" in texts
-    assert "トスがアンテナまで届かない場面でずれが大きい" in texts
+    trend = forms(phrases.IMPROVE_TREND, scene="トス前", words="サイドに開きすぎ", n=3, cnt=3, avg="2")
+    assert any(t.startswith(x) for t in rv["improve"] for x in trend)
+    shift = forms(phrases.IMPROVE_SHIFT, sh="3", pl="0")
+    assert any(t in shift for t in rv["improve"])
+
+
+def test_phrases_have_about_ten_variants_each():
+    lists = [phrases.GOOD_SCENE, phrases.GOOD_ROLE, phrases.GOOD_SHIFT, phrases.GOOD_STABLE, phrases.GOOD_NONE,
+             phrases.IMPROVE_TREND, phrases.IMPROVE_SHIFT, phrases.IMPROVE_WORST, phrases.IMPROVE_NONE,
+             *phrases.TIPS.values()]
+    for opts in lists:
+        assert len(opts) >= 10 and len(set(opts)) == len(opts)
+    assert len(phrases.TIPS) == 12
+
+
+def test_same_evaluation_gets_different_wording():
+    """同じ評価でも、人や試合が違えば言い回しが変わる。同じ試合の同じ人なら同じ文。"""
+    def grade_of(pid):
+        g = PlayerGrade(pid)
+        g.events += [grade._event(pid, "dig", "対角後衛", i, 100 + i, i == 0, 2.0, 0.0) for i in range(4)]
+        g.events += [grade._event(pid, "initial", "初期後衛", i, 50 + i, True, 0, 0) for i in range(4)]
+        return g
+    texts = {tuple(review(grade_of(pid), seed=m)["improve"] + review(grade_of(pid), seed=m)["good"])
+             for pid in PLAYER_IDS for m in ("試合A", "試合B", "試合C")}
+    assert len(texts) >= 8
+    assert review(grade_of("red-1"), seed="試合A") == review(grade_of("red-1"), seed="試合A")
+
+
+def test_review_without_good_or_bad_says_so():
+    g = PlayerGrade("red-3")
+    g.events += [ev("dig", True, rally=0)]
+    rv = review(g)
+    assert rv["good"][0] in phrases.GOOD_NONE and rv["improve"][0] in phrases.IMPROVE_NONE
 
 
 def test_review_empty():

@@ -203,11 +203,11 @@ class GradeDialog(QDialog):
             grid.addWidget(tile, 0, i)
         lay.addLayout(grid)
 
-        rv = grade.review(g, lambda e: f"ラリー {e.rally + 1}")
+        rv = grade.review(g, lambda e: f"ラリー {e.rally + 1}", getattr(self.m, "name", ""))
         lay.addWidget(self._section("thumbs-up", theme.GREEN, "良かった点",
-                                    rv["good"] or ["位置どおりが続いた場面は、まだありません。"], "goodList"))
+                                    rv["good"], "goodList"))
         lay.addWidget(self._section("target", theme.ACCENT_DARK, "改善点",
-                                    rv["improve"] or ["目立つずれはありません。"], "improveList"))
+                                    rv["improve"], "improveList"))
         if rv["worst"]:
             head = QHBoxLayout()
             head.setSpacing(6)

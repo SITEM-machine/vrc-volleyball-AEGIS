@@ -282,6 +282,7 @@ def _sample_grades():
 def test_grade_dialog_shows_score_and_review(qapp, flags):
     from PySide6.QtWidgets import QLabel, QPushButton
 
+    from aegis import grade
     from aegis.ui.grade import GradeDialog
 
     d = GradeDialog(_Names(), _sample_grades(), first="red-3")
@@ -289,8 +290,8 @@ def test_grade_dialog_shows_score_and_review(qapp, flags):
     qapp.processEvents()
     assert d.findChild(QLabel, "detailScore").text() == "92.5 点"
     texts = "\n".join(lb.text() for lb in d.findChildren(QLabel))
-    assert "トス前は 4 回中 4 回が位置どおり" in texts
-    assert "ディグで下がりすぎが多い" in texts
+    rv = grade.review(_sample_grades()["red-3"], seed="")
+    assert rv["good"][0] in texts and rv["improve"][0] in texts
     jumped = []
     d.jump.connect(jumped.append)
     worst = [b for b in d.findChildren(QPushButton) if b.objectName() == "worstButton"]
