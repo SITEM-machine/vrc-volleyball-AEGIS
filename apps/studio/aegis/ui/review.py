@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QKeySequence, QPixmap, QShortcut
+from PySide6.QtGui import QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QDialog, QGridLayout, QHBoxLayout, QLineEdit, QMenu, QMessageBox, QPushButton,
     QScrollArea, QVBoxLayout, QWidget,
@@ -19,8 +19,8 @@ from ..analyze import ball_path, play_segment, score_after
 from ..project import OUTCOME_LABEL, PLAY_KINDS, PLAY_LABEL, PLAYER_IDS, Match
 from . import theme
 from .components import (
-    Card, Choice, FlowLayout, GapCard, Thumbnailer, Timeline, bgr_to_pixmap, button, gap_tone, icon_button, label,
-    player_crops, restyle, set_playing,
+    Card, Choice, FlowLayout, GapCard, Thumbnailer, Timeline, bgr_to_pixmap, button, gap_tone, icon_label, label,
+    player_crops, restyle, set_icon, set_playing,
 )
 from .video import VideoReader
 from .widgets import TacticsBoard, VideoView, fmt_time, nan_to_none
@@ -272,11 +272,12 @@ class RallyCard(Card):
             detail = "・".join(p for p in parts if p and p != "不明") or "決まり手はまだ"
         col.addWidget(label(detail, "sub"))
         lay.addLayout(col, 1)
-        badge = label("未確認" if r.get("provisional") else "✓")
         if r.get("provisional"):
+            badge = label("未確認")
             badge.setStyleSheet(f"background: #FFF0E6; color: {theme.ACCENT_DARK}; border-radius: 9px; padding: 2px 8px; font-size: 12px;")
         else:
-            badge.setStyleSheet(f"color: #2DAA6B; font-size: 18px; font-weight: 800;")
+            badge = icon_label("check", "#2DAA6B", 20)
+            badge.setToolTip("確認済み")
         lay.addWidget(badge)
         self.clicked.connect(lambda: self.picked.emit(self.idx))
 
@@ -314,7 +315,7 @@ class ReviewPage(QWidget):
 
         # ---- 上の帯
         top = QHBoxLayout()
-        top.addWidget(button("←  ホームへ", "ghost", self._back))
+        top.addWidget(button("ホームへ", "ghost", self._back, icon="arrow-left"))
         self.title = label("", "h2")
         self.title.setMinimumWidth(0)
         top.addWidget(self.title, 0)
@@ -324,8 +325,7 @@ class ReviewPage(QWidget):
         self.status = label("", "sub")
         top.addWidget(self.status)
         top.addWidget(button("選手に名前を付ける", None, self._edit_names))
-        more = button("⋯", "ghost", self._page_menu)
-        more.setStyleSheet("font-size: 20px;")
+        more = button("", "ghost", self._page_menu, "その他の操作", icon="ellipsis")
         top.addWidget(more)
         root.addLayout(top)
 
@@ -374,11 +374,11 @@ class ReviewPage(QWidget):
 
         ctl = QHBoxLayout()
         ctl.setSpacing(10)
-        ctl.addWidget(button("‹  前のラリー", "nav", self._prev_rally, "前のラリー（↑）"))
-        self.play_btn = icon_button("play", "round", self._toggle_play, "再生 / 停止（スペース）")
+        ctl.addWidget(button("前のラリー", "nav", self._prev_rally, "前のラリー（↑）", icon="chevron-left"))
+        self.play_btn = button("", "round", self._toggle_play, "再生 / 停止（スペース）", icon="play")
         ctl.addWidget(self.play_btn)
-        ctl.addWidget(icon_button("replay", "round", self._replay, "このラリーをはじめから再生（R）"))
-        ctl.addWidget(button("次のラリー  ›", "nav", self._next_rally, "次のラリー（↓）"))
+        ctl.addWidget(button("", "round", self._replay, "このラリーをはじめから再生（R）", icon="rotate-ccw"))
+        ctl.addWidget(button("次のラリー", "nav", self._next_rally, "次のラリー（↓）", icon="chevron-right", icon_right=True))
         self.speed_btn = button("1×", "nav", self._cycle_speed, "再生の速さ")
         ctl.addWidget(self.speed_btn)
         # ON/OFF の表示はまとめて 1 つのプルダウンに入れる（項目は VIEW_TOGGLES に足すだけで増やせる）
@@ -414,8 +414,7 @@ class ReviewPage(QWidget):
         self.d_score = label("")
         dh.addWidget(self.d_score)
         dh.addStretch()
-        self.d_more = button("⋯", "ghost", self._rally_menu, "このラリーのその他の操作")
-        self.d_more.setStyleSheet("font-size: 20px;")
+        self.d_more = button("", "ghost", self._rally_menu, "このラリーのその他の操作", icon="ellipsis")
         dh.addWidget(self.d_more)
         dl.addLayout(dh)
 
@@ -457,7 +456,7 @@ class ReviewPage(QWidget):
         self.initial_title, self.initials_list = self._gap_section(
             dl, "理想初期位置", "トスの 0.2 秒前の位置で、トスごとに 1 枠。押すとその場面へ")
         dl.addStretch()
-        self.done_btn = button("✓  確認OK、次のラリーへ", "primary", self._toggle_done)
+        self.done_btn = button("確認OK、次のラリーへ", "primary", self._toggle_done, icon="check")
         self.detail.layout().addWidget(self.done_btn)
         lower.addWidget(self.detail, 6)
         main.addLayout(lower, 4)
@@ -1058,20 +1057,21 @@ class ReviewPage(QWidget):
             chip.customContextMenuRequested.connect(lambda _pt, k=k: self._play_menu(k))
             self.plays_flow.addWidget(chip)
             if k < len(r["plays"]) - 1:
-                arrow = label("›")
-                arrow.setStyleSheet(f"color: {theme.SUB}; font-size: 18px;")
+                arrow = icon_label("chevron-right", theme.SUB, 16)
                 self.plays_flow.addWidget(arrow)
         if not r.get("inferred") or r.get("start") is not None:
-            add = button("＋ この場面にプレーを足す", "ghost", self._add_play, "いま映っている場面にプレーを足す")
+            add = button("この場面にプレーを足す", "ghost", self._add_play, "いま映っている場面にプレーを足す", icon="plus")
             self.plays_flow.addWidget(add)
         self.plays_box.updateGeometry()
         self._fill_gaps(r)
         if r.get("provisional"):
-            self.done_btn.setText("✓  確認OK、次のラリーへ（Enter）")
+            self.done_btn.setText("確認OK、次のラリーへ（Enter）")
             self.done_btn.setProperty("kind", "primary")
+            set_icon(self.done_btn, "check")
         else:
             self.done_btn.setText("確認済み — 未確認に戻す")
             self.done_btn.setProperty("kind", None)
+            self.done_btn.setIcon(QIcon())
         self.done_btn.style().unpolish(self.done_btn)
         self.done_btn.style().polish(self.done_btn)
 

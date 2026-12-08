@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 
 from .. import inquiry
 from ..applog import log_dir
-from . import theme
+from . import icons, theme
 from .components import Card, button, label
 
 PLACEHOLDER = {
@@ -52,7 +52,7 @@ class InquiryPage(QWidget):
         col.addWidget(label("不具合の報告やご提案、ご質問を送れます。送った内容は開発チームが確かめ、直すときは新しい版でお知らせします。",
                             "sub", wrap=True))
         head.addLayout(col, 1)
-        head.addWidget(button("←  ホームへ", "ghost", win.show_home))
+        head.addWidget(button("ホームへ", "ghost", win.show_home, icon="arrow-left"))
         root.addLayout(head)
         root.addSpacing(16)
 
@@ -86,7 +86,7 @@ class InquiryPage(QWidget):
         self.attach_log = QCheckBox("動作の記録（最後の数十行）を添える　— 不具合の原因を探す手がかりになります。ユーザー名は伏せます")
         lay.addWidget(self.attach_log)
 
-        warn = label("⚠ 送った内容は GitHub で<b>公開</b>されます。名前・メールアドレス・パスワードなど、"
+        warn = label(f"{icons.img_tag('triangle-alert', '#D99A00')}&nbsp;送った内容は GitHub で<b>公開</b>されます。名前・メールアドレス・パスワードなど、"
                      "人に見られて困ることは書かないでください。返事も公開の Issue に書きます。", "sub", wrap=True)
         warn.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(warn)

@@ -13,20 +13,21 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import QHBoxLayout, QMessageBox, QScrollArea, QVBoxLayout, QWidget
 
 from .. import capture, obs
-from . import theme
+from . import icons, theme
 from .components import Card, button, label
 from .setup import GREEN, VRC_PLUS_NOTE
 
 log = logging.getLogger(__name__)
 
-_MARK = {capture.OK: ("✓", GREEN), capture.WARN: ("!", "#D99A00"), capture.NG: ("✗", theme.RED)}
+# 結果の印。文字の ✓ ✗ はフォントで形が変わるので、アイコンの画像にする
+_MARK = {capture.OK: ("check", GREEN), capture.WARN: ("circle-alert", "#D99A00"), capture.NG: ("x", theme.RED)}
 
 
 def report_html(report: capture.Report) -> str:
     rows = []
     for level, text in report.lines:
-        mark, color = _MARK[level]
-        rows.append(f'<p style="margin:4px 0;"><b style="color:{color};">{mark}</b>　{text}</p>')
+        name, color = _MARK[level]
+        rows.append(f'<p style="margin:4px 0;">{icons.img_tag(name, color)}　{text}</p>')
     return "".join(rows)
 
 
@@ -61,7 +62,7 @@ class CapturePage(QWidget):
                             "上から順に押してください。", "sub", wrap=True))
         head.addLayout(col, 1)
         head.addWidget(button("撮影の準備", "ghost", lambda: win.show_setup("capture")))
-        head.addWidget(button("←  ホームへ", "ghost", win.show_home))
+        head.addWidget(button("ホームへ", "ghost", win.show_home, icon="arrow-left"))
         root.addLayout(head)
         root.addSpacing(16)
 
@@ -277,7 +278,7 @@ class CapturePage(QWidget):
             self.rec_state.setText(doing.get(busy, ""))
             self.rec_state.setStyleSheet(f"color: {theme.SUB}; font-weight: 700;")
         elif st.recording:
-            self.rec_state.setText(f"● 録画中　{fmt_duration(st.duration_ms)}")
+            self.rec_state.setText(f"{icons.img_tag('circle', theme.RED, 14)}&nbsp;録画中　{fmt_duration(st.duration_ms)}")
             self.rec_state.setStyleSheet(f"color: {theme.RED}; font-weight: 800; font-size: 18px;")
         elif st.connected:
             self.rec_state.setText("止まっています。「録画をはじめる」で撮り始めます。何度でも撮り直せます")

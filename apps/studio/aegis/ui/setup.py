@@ -15,7 +15,7 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from .. import obs, recording_check, vrchat
-from . import theme
+from . import icons, theme
 from .components import Card, button, label
 
 log = logging.getLogger(__name__)
@@ -60,9 +60,8 @@ class _Step(Card):
 
     def set_state(self, done: bool, state: str, detail: str = "", blocked: bool = False) -> None:
         if done:
-            self.badge.setText("✓")
-            self.badge.setStyleSheet(
-                f"background: {GREEN}; color: white; border-radius: 19px; font-size: 18px; font-weight: 800;")
+            self.badge.setPixmap(icons.pixmap("check", "white", 22))
+            self.badge.setStyleSheet(f"background: {GREEN}; border-radius: 19px;")
             self.state.setStyleSheet(f"color: {GREEN}; font-weight: 700;")
         else:
             bg = "#C3C7D1" if blocked else theme.ACCENT
@@ -86,15 +85,16 @@ class _CheckThread(QThread):
         self.done.emit(recording_check.check(self.path))
 
 
-_MARK = {recording_check.OK: ("✓", GREEN), recording_check.WARN: ("!", "#D99A00"), recording_check.NG: ("✗", theme.RED)}
+# 結果の印。文字の ✓ ✗ はフォントで形が変わるので、アイコンの画像にする
+_MARK = {recording_check.OK: ("check", GREEN), recording_check.WARN: ("circle-alert", "#D99A00"), recording_check.NG: ("x", theme.RED)}
 
 
 def findings_html(findings: list) -> str:
     rows = []
     for f in findings:
-        mark, color = _MARK[f.level]
+        name, color = _MARK[f.level]
         fix = f'<br><span style="color:{theme.SUB};">→ {f.fix}</span>' if f.fix else ""
-        rows.append(f'<p style="margin:4px 0;"><b style="color:{color};">{mark}</b>　{f.title}{fix}</p>')
+        rows.append(f'<p style="margin:4px 0;">{icons.img_tag(name, color)}　{f.title}{fix}</p>')
     return "".join(rows)
 
 
@@ -110,9 +110,9 @@ class SetupPage(QWidget):
         col.addWidget(label("上から順に進めると、AEGIS に取り込める形で試合を録画できるようになります。"
                             "済んだ手順には ✓ が付きます。", "sub", wrap=True))
         head.addLayout(col, 1)
-        head.addWidget(button("↻ 再チェック", "ghost", self.refresh,
+        head.addWidget(button("再チェック", "ghost", self.refresh, icon="rotate-cw",
                               tip="OBS や Spout2 を入れ終えたら押してください。手順の状態を調べ直し、済んだ手順に ✓ を付けます"))
-        self.b_back = button("←  ホームへ", "ghost", self._go_back)
+        self.b_back = button("ホームへ", "ghost", self._go_back, icon="arrow-left")
         head.addWidget(self.b_back)
         self._back = "home"
         root.addLayout(head)
@@ -243,7 +243,7 @@ class SetupPage(QWidget):
         """「戻る」の行き先を決める。「試合を録画する」から来たときだけそこへ戻し、
         ホームやチュートリアルから来たときはホームへ戻す（いきなり録画の画面に出ても迷うため）。"""
         self._back = "capture" if back == "capture" else "home"
-        self.b_back.setText("←  試合を録画するへ戻る" if self._back == "capture" else "←  ホームへ")
+        self.b_back.setText("試合を録画するへ戻る" if self._back == "capture" else "ホームへ")
 
     def _go_back(self) -> None:
         if self._back == "capture":

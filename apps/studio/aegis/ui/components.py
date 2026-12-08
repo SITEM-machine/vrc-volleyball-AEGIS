@@ -1,20 +1,19 @@
 """画面で使い回す部品: カード、チップの折り返し並び、選択ボタン列、ラリーのタイムライン、範囲付きスライダー、サムネイル。"""
 from __future__ import annotations
 
-import math
 import threading
 from pathlib import Path
 
 import cv2
 import numpy as np
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout, QPushButton, QSizePolicy, QSlider, QStyle,
     QStyleOptionSlider, QWidget,
 )
 
-from . import theme
+from . import icons, theme
 
 
 def label(text: str = "", role: str | None = None, wrap: bool = False) -> QLabel:
@@ -25,7 +24,14 @@ def label(text: str = "", role: str | None = None, wrap: bool = False) -> QLabel
     return lb
 
 
-def button(text: str, kind: str | None = None, slot=None, tip: str | None = None) -> QPushButton:
+# ボタンの種類ごとの、アイコンの色（文字の色に合わせる）
+_ICON_COLOR = {"primary": "white", "danger": "white", "round": "white", "ghost": theme.SUB,
+               "help": theme.ACCENT_DARK}
+
+
+def button(text: str, kind: str | None = None, slot=None, tip: str | None = None,
+           icon: str | None = None, icon_right: bool = False) -> QPushButton:
+    """ボタン。icon は assets/icons/ の名前（"arrow-left" など）で、文字の左（icon_right なら右）に出す。"""
     b = QPushButton(text)
     if kind:
         b.setProperty("kind", kind)
@@ -35,69 +41,34 @@ def button(text: str, kind: str | None = None, slot=None, tip: str | None = None
         b.setToolTip(tip)
     if kind == "round":
         b.setFixedSize(52, 52)
+    if icon:
+        set_icon(b, icon)
+    if icon_right:
+        # 「次へ →」のように、アイコンを文字の右に置く
+        b.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
     b.setCursor(Qt.CursorShape.PointingHandCursor)
     return b
 
 
-def media_icon(name: str, color: str = "white", size: int = 22) -> QIcon:
-    """再生・停止・はじめから のアイコンを図形で描く。
-
-    「▶」「⏸」などの文字は Windows のフォントによってカラー絵文字で出てしまうため、
-    文字を使わずに自前で描いて、どの環境でも同じ形・色にする。
-    """
-    scale = 3  # 高 DPI の画面でもぼやけないよう大きめに描いて縮小表示させる
-    px = QPixmap(size * scale, size * scale)
-    px.fill(Qt.GlobalColor.transparent)
-    p = QPainter(px)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.scale(scale, scale)
-    c = QColor(color)
-    s = float(size)
-    if name == "play":
-        # 見た目の重心を合わせるため、三角形をわずかに右へ寄せる
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(c)
-        p.drawPolygon(QPolygonF([QPointF(s * 0.30, s * 0.18), QPointF(s * 0.30, s * 0.82), QPointF(s * 0.84, s * 0.50)]))
-    elif name == "pause":
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(c)
-        w = s * 0.20
-        p.drawRoundedRect(QRectF(s * 0.24, s * 0.18, w, s * 0.64), s * 0.04, s * 0.04)
-        p.drawRoundedRect(QRectF(s * 0.56, s * 0.18, w, s * 0.64), s * 0.04, s * 0.04)
-    elif name == "replay":
-        # 左回りの矢印（約 300° の弧の先に矢じり）
-        pen = QPen(c, s * 0.11)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        p.setPen(pen)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        r = QRectF(s * 0.20, s * 0.20, s * 0.60, s * 0.60)
-        p.drawArc(r, 100 * 16, 290 * 16)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(c)
-        # 弧の始点（上やや左）に、左向きの矢じりを置く
-        ang = math.radians(100)
-        cx, cy, rad = s * 0.5, s * 0.5, s * 0.30
-        tip = QPointF(cx + rad * math.cos(ang), cy - rad * math.sin(ang))
-        p.drawPolygon(QPolygonF([
-            QPointF(tip.x() - s * 0.16, tip.y()),
-            QPointF(tip.x() + s * 0.06, tip.y() - s * 0.15),
-            QPointF(tip.x() + s * 0.06, tip.y() + s * 0.15),
-        ]))
-    p.end()
-    return QIcon(px)
-
-
-def icon_button(icon: str, kind: str | None = None, slot=None, tip: str | None = None) -> QPushButton:
-    """文字の代わりにアイコンを載せたボタン（再生・停止など）。"""
-    b = button("", kind, slot, tip)
-    b.setIcon(media_icon(icon))
-    b.setIconSize(QSize(22, 22))
-    return b
+def set_icon(b: QPushButton, name: str, color: str | None = None) -> None:
+    """ボタンのアイコンを替える。色を言わなければボタンの種類に合わせる。"""
+    kind = b.property("kind")
+    n = 22 if kind == "round" else 18
+    b.setIcon(icons.icon(name, color or _ICON_COLOR.get(kind, theme.TEXT), n))
+    b.setIconSize(icons.size(n))
 
 
 def set_playing(b: QPushButton, playing: bool) -> None:
     """再生ボタンの見た目を、再生中なら停止、止まっていれば再生のアイコンにする。"""
-    b.setIcon(media_icon("pause" if playing else "play"))
+    set_icon(b, "pause" if playing else "play")
+
+
+def icon_label(name: str, color: str, size: int) -> QLabel:
+    """アイコンだけの印（絵文字の代わり）。"""
+    lb = QLabel()
+    lb.setPixmap(icons.pixmap(name, color, size))
+    lb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    return lb
 
 
 def restyle(w: QWidget) -> None:
@@ -177,7 +148,7 @@ class GapCard(QFrame):
     @staticmethod
     def _head(text: str, team: str | None) -> QLabel:
         color = theme.TEAM.get(team or "", theme.SUB)
-        lb = QLabel(f"<span style='color:{color}'>●</span>&nbsp;{text}")
+        lb = QLabel(f"{icons.img_tag('circle', color, 9)}&nbsp;{text}")
         lb.setStyleSheet(f"color: {theme.SUB}; font-size: 12px; font-weight: 700; padding-bottom: 2px;")
         return lb
 
