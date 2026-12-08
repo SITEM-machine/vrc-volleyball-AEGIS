@@ -20,7 +20,7 @@ import math
 import numpy as np
 
 from . import court
-from .block import BLOCK_U, BLOCK_V, _foot, _round, _team, attack_side
+from .block import BLOCK_U, BLOCK_V, _foot, _round, _team, attack_side, gap_text
 from .timebase import BASE_FPS, frames
 
 ATTACK_LINE = 6.0  # ネットからアタックラインまで（マス）
@@ -40,6 +40,18 @@ ROLES = [
 def spiker_sideline(v: float) -> float:
     """スパイカーに近い方のサイドライン（横軸 0 = 上 / 18 = 下）。真ん中ちょうどは上とみなす。"""
     return 0.0 if v <= CENTER_V else 18.0
+
+
+def lane(side: int, sideline: float) -> str:
+    """スパイカーから見た打った側。ネットを向いて左手側のサイドならレフト、右手側ならライト。
+    左の半面（side -1）から右を向くと左手は上（横軸 0）、右の半面（side +1）から左を向くと左手は下（横軸 18）。"""
+    return "レフト" if (side < 0) == (sideline == 0.0) else "ライト"
+
+
+def inside_label(v: float, sideline: float) -> str:
+    """スパイクの接触点の、スパイカー側サイドラインからの内側への距離。「サイドから2マス内側」。"""
+    n = _round(abs(v - sideline))
+    return "サイド際" if n == 0 else f"サイドから{n}マス内側"
 
 
 def targets(side: int, sideline: float) -> dict[str, tuple[float, float]]:
@@ -179,6 +191,18 @@ def advice(spot: dict) -> str:
     elif back < 0:
         parts.append(f"{-back} マス下がりすぎ")  # 前へは動かないので、最初の位置から直す
     return "・".join(parts) if parts else f"あと {max(1, _round(spot['dist']))} マス"
+
+
+def gap(spot: dict) -> str:
+    """担当の人が、理想位置からどれだけずれていたか（事実の言い方）。「位置通り」「下1マス、左1マス」。
+    理想初期位置（initial）も同じ形で使う。"""
+    if spot.get("dist") is None:
+        return "写っていない"
+    if spot["reached"]:
+        return "位置通り"
+    u, v = court.to_court(*spot["actual"])
+    iu, iv = court.to_court(*spot["ideal"])
+    return gap_text(u - iu, v - iv)
 
 
 def current(items: list[dict], f: int) -> dict | None:

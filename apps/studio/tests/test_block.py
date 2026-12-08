@@ -179,3 +179,23 @@ def test_side_comes_from_attacking_team_when_contact_is_over_net(au):
 def test_contact_on_net_without_players_is_skipped():
     ball, _players = make()
     assert ideal_blocks(spike_rally(ax=0.0), None, ball, PLAYER_IDS) == []
+
+
+def test_gap_from_block_zone():
+    """ギャップはブロック範囲から見て、いる位置がどちらへ何マスずれていたか。"""
+    from aegis.block import gap, gap_text
+
+    ball, players = make()
+    put(players, "red-1", 1.0, 7.2)
+    put(players, "red-2", 3.0, 9.0)
+    put(players, "red-3", 7.0, 9.0)
+    put(players, "red-4", 5.5, 0.5)
+    it = ideal_blocks(spike_rally(ay=2.0), players, ball, PLAYER_IDS)[0]
+    assert gap(it) == "下4マス"  # 範囲の下端は横 3.5
+    put(players, "red-1", 4.0, 2.0)
+    it = ideal_blocks(spike_rally(ay=2.0), players, ball, PLAYER_IDS)[0]
+    assert gap(it) == "右2マス"  # 範囲の奥は 2 マス
+    put(players, "red-1", 0.4, 3.0)
+    assert gap(ideal_blocks(spike_rally(ay=2.0), players, ball, PLAYER_IDS)[0]) == "位置通り"
+    assert gap_text(-0.3, 0.4) == "下1マス"  # 四捨五入で両方 0 でも、ずれは出す
+    assert gap_text(-1.2, -2.6) == "上3マス、左1マス"

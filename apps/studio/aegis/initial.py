@@ -131,6 +131,13 @@ def ideal_initials(rally: dict, players: np.ndarray | None, player_ids: list[str
     return out
 
 
+def toss_lean(toss_v: float) -> str:
+    """トスの接触点が、コートの横のどちら寄りか。真ん中から 1.5 マス以内は「中央」。"""
+    if abs(toss_v - dig.CENTER_V) <= 1.5:
+        return "中央"
+    return "上寄り" if toss_v < dig.CENTER_V else "下寄り"
+
+
 def current(items: list[dict], f: int) -> dict | None:
     """フレーム f が、トスの前のプレーからトスの手前までに入っている理想初期位置。"""
     for it in items:
