@@ -107,7 +107,7 @@ def read_frames(path: str | Path, info: VideoInfo, start: int, count: int):
     ]
     proc = subprocess.Popen(
         cmd, stdout=subprocess.PIPE, bufsize=FRAME_W * FRAME_H * 3,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0),
     )
     size = FRAME_W * FRAME_H * 3
     try:
@@ -320,6 +320,25 @@ def detect_frame(ov: np.ndarray, sb: np.ndarray):
 
 # ---------------------------------------------------------------- 一括
 
+def _lower_priority() -> None:
+    """検出の子プロセスの優先度を下げる（VRChat や画面の操作に CPU を先に回す）。
+
+    空いている CPU は今までどおり使うので、ほかに何も動いていなければ解析の速さは変わらない。
+    子の ffmpeg も BELOW_NORMAL で起動する。
+    """
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            BELOW_NORMAL = 0x4000
+            k32 = ctypes.windll.kernel32
+            k32.SetPriorityClass(k32.GetCurrentProcess(), BELOW_NORMAL)
+        else:
+            os.nice(5)
+    except (OSError, AttributeError):
+        pass
+
+
 def _detect_chunk(args):
     path, info_t, start, count, out_path = args
     cv2.setNumThreads(1)
@@ -403,7 +422,7 @@ def run_detection(
         return done / total
 
     if pending:
-        with ProcessPoolExecutor(max_workers=workers) as ex:
+        with ProcessPoolExecutor(max_workers=workers, initializer=_lower_priority) as ex:
             futs = [ex.submit(_detect_chunk, j) for j in pending]
             import time
 
