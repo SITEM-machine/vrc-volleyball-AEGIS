@@ -196,3 +196,25 @@ def test_running_obs_waits_before_asking_restart(env, monkeypatch):
     state["running"], state["ws_ok"] = True, False
     with pytest.raises(capture.ObsNeedsRestart, match="許可"):
         s.prepare()
+
+
+@pytest.mark.parametrize("check, name", [(lambda: capture.vrchat_running(), "VRChat.exe"),
+                                         (lambda: obs.is_running(), "obs64.exe")])
+def test_running_checks_survive_non_utf8_tasklist_output(monkeypatch, check, name):
+    """tasklist の日本語（cp932）を UTF-8 モードで読んでも、落ちずに「動いていない」と答える。"""
+    import subprocess
+    import sys
+    import types
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0, raising=False)
+    raw = "情報: 指定された条件に一致するタスクは実行されていません。\r\n".encode("cp932")
+
+    def run(args, **kw):  # text=True の読み方を UTF-8 で再現する
+        out = raw.decode("utf-8", kw.get("errors", "strict")) if kw.get("text") else raw
+        return types.SimpleNamespace(stdout=out, returncode=1)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert check() is False
+    raw = f'"{name}","1234","Console","1","100 K"\r\n'.encode("cp932")
+    assert check() is True

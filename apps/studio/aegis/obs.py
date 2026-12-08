@@ -104,7 +104,7 @@ def gpu_names() -> list[str]:
         out = subprocess.run(
             ["powershell", "-NoProfile", "-NonInteractive", "-Command",
              "Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name }"],
-            capture_output=True, text=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW,
+            capture_output=True, text=True, errors="replace", timeout=15, creationflags=subprocess.CREATE_NO_WINDOW,
         ).stdout
     except (OSError, subprocess.SubprocessError):
         return []
@@ -196,7 +196,7 @@ def is_running() -> bool:
         return False
     out = subprocess.run(
         ["tasklist", "/FI", "IMAGENAME eq obs64.exe", "/NH", "/FO", "CSV"],
-        capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW,
+        capture_output=True, text=True, errors="replace", creationflags=subprocess.CREATE_NO_WINDOW,
     ).stdout
     return "obs64.exe" in out.lower()
 
@@ -331,7 +331,7 @@ def close() -> bool:
     if sys.platform != "win32" or not is_running():
         return False
     # /F を付けない taskkill は窓に WM_CLOSE を送る。OBS は設定を書き戻してから終わる。
-    r = subprocess.run(["taskkill", "/IM", "obs64.exe"], capture_output=True, text=True,
+    r = subprocess.run(["taskkill", "/IM", "obs64.exe"], capture_output=True, text=True, errors="replace",
                        creationflags=subprocess.CREATE_NO_WINDOW)
     return r.returncode == 0
 

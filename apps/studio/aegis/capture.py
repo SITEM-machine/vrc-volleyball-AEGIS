@@ -80,9 +80,12 @@ class Status:
 def vrchat_running() -> bool:
     if sys.platform != "win32":
         return False
+    # tasklist は動いていないとき「情報: …」を Windows の文字コード（cp932）で返す。UTF-8 モードの Python
+    # （test_launch や、Windows の「UTF-8 を使う」設定）だと読めずに stdout が None になり、状態を読めなくなる。
+    # 見たいのは英字のプロセス名だけなので、読めない字は置き換えて読む（obs.is_running も同じ）
     out = subprocess.run(
         ["tasklist", "/FI", "IMAGENAME eq VRChat.exe", "/NH", "/FO", "CSV"],
-        capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW,
+        capture_output=True, text=True, errors="replace", creationflags=subprocess.CREATE_NO_WINDOW,
     ).stdout
     return "vrchat.exe" in out.lower()
 
