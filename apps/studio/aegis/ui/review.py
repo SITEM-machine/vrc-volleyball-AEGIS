@@ -36,7 +36,7 @@ SPEEDS = [1.0, 0.5, 0.25]
 
 @dataclass(frozen=True)
 class ViewToggle:
-    """見直し画面の「重ね表示」プルダウンの 1 項目（ON/OFF を設定に残す）。"""
+    """見直し画面の「ガイド表示」プルダウンの 1 項目（ON/OFF を設定に残す）。"""
     key: str
     label: str  # 単独で読んで分かる名前（ツールチップやキー操作の説明にもそのまま出す）
     flag: str
@@ -47,10 +47,10 @@ class ViewToggle:
     when: str = ""  # いつ出るか（項目名の後ろに小さく添える）
 
 
-VIEW_MENU_TITLE = "重ね表示"
+VIEW_MENU_TITLE = "ガイド表示"
 VIEW_MENU_TIP = "映像と作戦ボードに重ねて出すもの（ガイドや検出マーカー）を選ぶ"
 
-# 表示の ON/OFF。新しい重ね表示はここに 1 行足して、_render で self.shown[key] を見る
+# 表示の ON/OFF。新しい重ね表示（ガイド）はここに 1 行足して、_render で self.shown[key] を見る
 VIEW_TOGGLES = [
     ViewToggle("block", "理想のブロック位置", BLOCK_FLAG, True, "B",
                "スパイクの前後、作戦ボードと映像にクロスブロックの理想の位置（ストレートを 1 マス空けた横 2.5 マス）を出す",
@@ -71,7 +71,7 @@ VIEW_TOGGLES = [
 
 
 def layers_icon(color: str = theme.TEXT, size: int = 18):
-    """「重ね表示」ボタンの絵: 重なった 2 枚の板（地図アプリや画像編集アプリのレイヤーの絵と同じ形）。"""
+    """「ガイド表示」ボタンの絵: 重なった 2 枚の板（地図アプリや画像編集アプリのレイヤーの絵と同じ形）。"""
     from PySide6.QtCore import QPointF
     from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPolygonF
 
