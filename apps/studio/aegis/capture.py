@@ -41,6 +41,9 @@ TEST_FILE_TIMEOUT = 10.0
 # VRChat はモードを変えた直後の指示を落とすことがあるので、少し待ってから次を送る
 MODE_SETTLE = 0.6
 STEP_GAP = 0.3
+# カメラを閉じる指示。値の形を変えて順に送り、閉じた返事（/usercamera/Mode 0）を待つ
+CLOSE_ARGS = ((True,), (1,), ())
+CLOSE_WAIT = 1.0
 
 
 class CaptureError(Exception):
@@ -246,17 +249,36 @@ class Session:
                 report.add(WARN, "VRChat のカメラに指示を送りました（返事を聞くポート 9001 を他のアプリが使っているため、"
                                  "動いたかは確かめられません）。VRChat の画面で確かめてください")
 
-    def _stop_camera(self) -> None:
-        if not vrchat_running():
-            return
+    def _stop_camera(self, report: Report) -> None:
+        """ドリーを止め、Spout を切り、カメラを閉じる。閉じたかは 9001 に返る /usercamera/Mode 0 で確かめる。
+
+        VRChat は /usercamera/Close の値の形を公開していないので、届かなかったときは形を変えて送り直し、
+        それでも閉じなければ /usercamera/Mode 0（オフ）も送る。閉じられなかったときは「閉じました」と言わず、
+        人に VRChat で閉じてもらう。
+        """
         send = self.osc.send
-        send("/dolly/Play", False)
-        self.sleep(STEP_GAP)
-        send("/usercamera/Streaming", False)
-        self.sleep(STEP_GAP)
-        send("/usercamera/Mode", osc.MODE_OFF)
-        self.sleep(STEP_GAP)
-        send("/usercamera/Close", True)
+        with osc.Listener() as heard:
+            send("/dolly/Play", False)
+            self.sleep(STEP_GAP)
+            send("/usercamera/Streaming", False)
+            self.sleep(STEP_GAP)
+            closed = False
+            for args in CLOSE_ARGS:
+                send("/usercamera/Close", *args)
+                if heard.wait_for("/usercamera/Mode", osc.MODE_OFF, timeout=CLOSE_WAIT) is not None:
+                    closed = True
+                    break
+            if not closed:
+                send("/usercamera/Mode", osc.MODE_OFF)
+                closed = heard.wait_for("/usercamera/Mode", osc.MODE_OFF, timeout=CLOSE_WAIT) is not None
+        if closed:
+            report.add(OK, "VRChat のドリーを止め、カメラを閉じました")
+        elif heard.available:
+            report.add(WARN, "VRChat のカメラが閉じたか確かめられませんでした。VRChat でカメラが残っていたら、"
+                             "手で閉じてください（カメラのメニューを閉じていると、アプリから閉じられません）")
+        else:
+            report.add(WARN, "VRChat のドリーとカメラに閉じる指示を送りました（返事を聞くポート 9001 を他のアプリが"
+                             "使っているため、閉じたかは確かめられません）。VRChat の画面で確かめてください")
 
     # -------------------------------------------------------------- 外から呼ぶ
     def prepare(self, restart_obs: bool = False) -> Report:
@@ -409,8 +431,7 @@ class Session:
                 except obs_ws.WsError:
                     pass
             if vrchat_running():
-                self._stop_camera()
-                report.add(OK, "VRChat のドリーを止め、カメラを閉じました")
+                self._stop_camera(report)
             if obs.is_running():
                 if self._quit_obs():
                     report.add(OK, "OBS を終了しました")

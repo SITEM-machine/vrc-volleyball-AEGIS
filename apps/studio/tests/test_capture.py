@@ -131,8 +131,31 @@ def test_finish_stops_everything(env):
     s.osc.sent.clear()
     report, saved = s.finish()
     assert saved.name == "a.mp4" and not state["recording"] and not state["running"]
-    assert [a for a, _ in s.osc.sent] == ["/dolly/Play", "/usercamera/Streaming", "/usercamera/Mode", "/usercamera/Close"]
+    assert [a for a, _ in s.osc.sent] == ["/dolly/Play", "/usercamera/Streaming", "/usercamera/Close"]
     assert report.ok, report.lines
+
+
+def test_finish_retries_close_and_warns_when_camera_stays(env):
+    """閉じた返事（/usercamera/Mode 0）が来なければ、Close の形を変えて送り直し、最後にモードをオフにして、人に知らせる。"""
+    state, s = env
+    s.prepare()
+    s.osc.sent.clear()
+    FakeListener.reply = None
+    report, _ = s.finish()
+    assert s.osc.sent == [("/dolly/Play", (False,)), ("/usercamera/Streaming", (False,)),
+                          ("/usercamera/Close", (True,)), ("/usercamera/Close", (1,)), ("/usercamera/Close", ()),
+                          ("/usercamera/Mode", (osc.MODE_OFF,))]
+    assert not report.ok
+    assert any("手で閉じて" in t for _, t in report.lines)
+
+
+def test_finish_without_reply_port_says_unconfirmed(env, monkeypatch):
+    state, s = env
+    s.prepare()
+    FakeListener.reply = None
+    monkeypatch.setattr(FakeListener, "available", False)
+    report, _ = s.finish()
+    assert any(level == capture.WARN and "確かめられません" in t for level, t in report.lines)
 
 
 def test_running_obs_without_websocket_asks_restart(env):

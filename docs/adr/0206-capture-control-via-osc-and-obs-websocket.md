@@ -4,7 +4,7 @@
 
 - **まとめて準備する**: OBS が閉じていれば、OBS 同梱の obs-websocket を有効にして（`%APPDATA%\obs-studio\plugin_config\obs-websocket\config.json`）、AEGIS のプロファイルとシーンコレクションで開く。開いていて別のプロファイルなら、WebSocket で AEGIS のものに切り替える。VRChat には OSC（127.0.0.1:9000）で `/dolly/Play false` → `/usercamera/Mode 2`（ストリーム）→ `/usercamera/Streaming true`（Spout）→ `/dolly/Import <同梱 json の中身>` → `/dolly/Play true` を送る。VRChat はモードを変えた直後の指示を落とすことがあるので、間を空ける。
 - **録画開始・録画停止**: 録画開始は、先に VRChat のドリーを頭から再生し（`/dolly/Play false` → `/dolly/Play true`、返事の `/dolly/Play true` を待つ）、Spout の映像が届くまで 1 秒置いてから obs-websocket の `StartRecord` を送る。ドリーのアニメーションは再生しないと 2 視点が動かないので、録画のたびに再生する。録画停止は `StopRecord`。停止で返る保存先から、そのまま取り込みへ進める。何度でも繰り返せる。
-- **撮影を終える**: 録画中なら止め、`/dolly/Play false`・`/usercamera/Streaming false`・`/usercamera/Mode 0`・`/usercamera/Close` を送り、OBS を強制ではない終了（WM_CLOSE）で閉じる。
+- **撮影を終える**: 録画中なら止め、`/dolly/Play false`・`/usercamera/Streaming false`・`/usercamera/Close` を送る。カメラが閉じたかは VRChat が 9001 に返す `/usercamera/Mode 0` で確かめ、返らなければ Close を値の形を変えて（true・1・値なし）送り直し、最後に `/usercamera/Mode 0` も送る。それでも返事が無ければ「閉じました」とは出さず、VRChat で手で閉じるよう知らせる（カメラのメニューを閉じていると、VRChat はカメラへの OSC を受け付けない）。そのあと OBS を強制ではない終了（WM_CLOSE）で閉じる。
 
 WebSocket はパスワードを掛けて有効にする（サーバーは PC の外からも届くため）。その人が決めたポートとパスワードがあればそのまま使う。OBS が開いていて WebSocket が使えないときは、閉じて開き直すかを人に聞く（WebSocket の設定は OBS が閉じているときしか書けない）。WebSocket は標準ライブラリだけで話し、依存を増やさない。
 
