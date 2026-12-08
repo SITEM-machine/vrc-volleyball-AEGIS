@@ -287,7 +287,7 @@ def test_grade_dialog_shows_score_and_review(qapp, flags):
     d = GradeDialog(_Names(), _sample_grades(), first="red-3")
     d.show()
     qapp.processEvents()
-    assert d.findChild(QLabel, "detailScore").text() == "−7.5"
+    assert d.findChild(QLabel, "detailScore").text() == "92.5 点"
     texts = "\n".join(lb.text() for lb in d.findChildren(QLabel))
     assert "トス前は 4 回中 4 回が位置どおり" in texts
     assert "ディグで下がりすぎが多い" in texts
@@ -306,3 +306,12 @@ def test_review_has_grade_button(qapp, flags):
     page = _page(qapp)
     assert page.grade_btn.text() == "守備の採点"
     assert all(not g.events for g in page.grades().values())  # 試合を開いていなければ空
+
+
+def test_score_text():
+    from aegis.ui.grade import minus_text, score_text
+
+    assert score_text(100.0) == "100 点"
+    assert score_text(87.5) == "87.5 点"
+    assert score_text(-20.0) == "−20 点"
+    assert minus_text(0) == "0" and minus_text(18.5) == "−18.5"

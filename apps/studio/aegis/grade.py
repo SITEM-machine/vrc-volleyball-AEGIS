@@ -8,7 +8,7 @@
 
 位置どおり（それぞれの判定の範囲内）なら 0。外れたら、理想位置（ブロックは範囲）までの縦（ネットからの距離）と
 横のずれを足し、0.5 マス単位に丸めた値を減点にする。足元円が写っていない場面は数えない。
-点数は 0 から引いていく（-12.5 など）。場面の数は試合ごとに違うので、1 回あたりの平均も出す。
+点数は 100 点から引いていく（すべて位置どおりなら 100 点。マイナスにもなる）。場面の数は試合ごとに違うので、1 回あたりの平均も出す。
 
 総評はルールで作る。良かった点は「位置どおりが多い場面」、改善点は「ずれが大きい場面と、そのずれの向き」
 （下がりすぎ・前に出すぎ・クロス側／ストレート側・センター寄り／サイド寄り）と、トスがアンテナまで届かない
@@ -26,6 +26,7 @@ from . import court, initial
 
 SCENES = ("initial", "block", "dig")
 SCENE_LABEL = {"initial": "トス前", "block": "ブロック", "dig": "ディグ"}
+FULL = 100.0  # 満点。すべて位置どおりならこの点
 STEP = 0.5  # 減点の単位（マス）
 TREND_MIN = 1.0  # ずれの向きを「〜しがち」と言う、平均のずれ（マス）
 GOOD_RATE = 0.6  # 位置どおりがこの割合以上なら良かった点に挙げる
@@ -64,9 +65,14 @@ class PlayerGrade:
     events: list[Event] = field(default_factory=list)
 
     @property
+    def minus(self) -> float:
+        """減点の合計（マス）。"""
+        return sum(e.minus for e in self.events)
+
+    @property
     def total(self) -> float:
-        """点数（0 から引いた値。-12.5 など）。"""
-        return -sum(e.minus for e in self.events)
+        """点数。満点（FULL）から減点の合計を引いた値（87.5 など）。マイナスにもなる。"""
+        return FULL - self.minus
 
     @property
     def count(self) -> int:

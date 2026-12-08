@@ -15,17 +15,29 @@ from .components import Card, HelpMark, button, icon_label, label
 
 HELP_GRADE = [
     ("場面", "トス前・ブロック・ディグ（守る側のとき）"),
-    ("減点", "位置どおりなら 0\n外れたら縦と横のずれのマス数（0.5 単位）"),
+    ("点数", "100 点から引く（マイナスもある）\n位置どおりなら 0、外れたら縦と横のずれのマス数（0.5 単位）"),
     ("数えない", "足元円が写っていない場面"),
 ]
 
 
+def num_text(v: float) -> str:
+    """「87.5」「100」「−12」。小数は 0.5 単位なので 1 桁まで。マイナスは全角の長い線。"""
+    s = f"{abs(v):.1f}".rstrip("0").rstrip(".")
+    return f"−{s}" if v < 0 else s
+
+
 def score_text(v: float) -> str:
-    """点数（0 から引いた値）。0 は「0」、ほかは「−12.5」。"""
-    if v == 0:
-        return "0"
-    s = f"{-v:.1f}".rstrip("0").rstrip(".")
-    return f"−{s}"
+    """点数（100 点から引いた値）。「87.5 点」。"""
+    return f"{num_text(v)} 点"
+
+
+def minus_text(v: float) -> str:
+    """減点（マス）。0 は「0」、ほかは「−12.5」。"""
+    return num_text(-v) if v else "0"
+
+
+def score_color(g: grade.PlayerGrade) -> str:
+    return theme.TEXT if g.minus == 0 else theme.ACCENT_DARK
 
 
 def team_of(pid: str) -> str:
@@ -55,7 +67,7 @@ class PlayerRow(Card):
         lay.addLayout(col, 1)
         sc = label(score_text(g.total) if g.count else "—")
         sc.setObjectName("gradeScore")
-        sc.setStyleSheet(f"font-size: 20px; font-weight: 800; color: {theme.TEXT if g.total == 0 else theme.ACCENT_DARK};")
+        sc.setStyleSheet(f"font-size: 20px; font-weight: 800; color: {score_color(g)};")
         lay.addWidget(sc)
         self.clicked.connect(lambda: self.picked.emit(self.pid))
 
@@ -82,7 +94,7 @@ class GradeDialog(QDialog):
         head.addWidget(mark)
         head.addStretch()
         root.addLayout(head)
-        root.addWidget(label("1 試合を通して、理想位置からのずれを減点しています。", "sub", wrap=True))
+        root.addWidget(label("1 試合を通して、理想位置からのずれを 100 点から引いています。", "sub", wrap=True))
 
         body = QHBoxLayout()
         body.setSpacing(theme.GAP + 4)
@@ -160,14 +172,14 @@ class GradeDialog(QDialog):
         if g.count:
             sc = label(score_text(g.total))
             sc.setObjectName("detailScore")
-            sc.setStyleSheet(f"font-size: 30px; font-weight: 800; color: {theme.TEXT if g.total == 0 else theme.ACCENT_DARK};")
+            sc.setStyleSheet(f"font-size: 30px; font-weight: 800; color: {score_color(g)};")
             top.addWidget(sc)
         lay.addLayout(top)
         if not g.count:
             lay.addWidget(label("守る側で写っている場面がありません。", "sub", wrap=True))
             lay.addStretch()
             return
-        lay.addWidget(label(f"{g.count} 場面のうち位置どおり {g.reached} 回、1 回あたり {grade._fmt(g.average)} マスのずれ", "sub", wrap=True))
+        lay.addWidget(label(f"100 点から {minus_text(g.minus)}　{g.count} 場面のうち位置どおり {g.reached} 回、1 回あたり {grade._fmt(g.average)} マスのずれ", "sub", wrap=True))
 
         # 場面ごとの内訳
         grid = QGridLayout()
@@ -181,7 +193,7 @@ class GradeDialog(QDialog):
             tl.setSpacing(2)
             tl.addWidget(label(grade.SCENE_LABEL[sc_key], "sub"))
             minus = sum(e.minus for e in evs)
-            v = label(score_text(-minus) if evs else "—")
+            v = label(minus_text(minus) if evs else "—")
             v.setStyleSheet(f"font-size: 20px; font-weight: 800; color: {theme.TEXT if minus == 0 else theme.ACCENT_DARK};")
             tl.addWidget(v)
             k = sum(1 for e in evs if e.reached)

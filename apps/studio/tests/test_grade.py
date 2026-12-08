@@ -56,16 +56,16 @@ def test_rally_scores_each_defender_in_each_scene():
     g = collect([items(toss_rally(), players)], PLAYER_IDS)
     assert {pid for pid, pg in g.items() if pg.events} == {"red-1", "red-2", "red-3", "red-4"}
     assert [e.scene for e in g["red-1"].events] == ["initial", "block"]
-    assert all(e.reached for e in g["red-1"].events) and g["red-1"].total == 0
+    assert all(e.reached for e in g["red-1"].events) and g["red-1"].total == 100
     r3 = {e.scene: e for e in g["red-3"].events}
     assert r3["initial"].reached and r3["initial"].frame == 74
     d = r3["dig"]
     assert d.role == "対角後衛" and d.frame == 100 and not d.reached
     assert d.depth == pytest.approx(2.0, abs=1e-3)  # 後ろ
     assert d.minus == 2.0
-    assert g["red-3"].total == -2.0
+    assert g["red-3"].total == 98.0 and g["red-3"].minus == 2.0
     # red-4（ストレート）は (5.5, 0.5) が理想どおり → 0
-    assert g["red-4"].total == 0
+    assert g["red-4"].total == 100
     # 攻める側は採点しない
     assert g["blue-1"].events == []
 
@@ -102,7 +102,7 @@ def test_review_points_out_good_scene_and_dig_too_deep():
     assert rv["good"][0] == "トス前は 4 回中 4 回が位置どおり（100%）。"
     assert rv["improve"][0].startswith("ディグで下がりすぎが多い（4 回中 3 回、平均 2 マス）。")
     assert len(rv["worst"]) == 3 and rv["worst"][0].minus == 2.0
-    assert g.total == -6.0 and g.count == 8 and g.reached == 5
+    assert g.total == 94.0 and g.minus == 6.0 and g.count == 8 and g.reached == 5
     assert g.average == pytest.approx(0.75)
 
 
@@ -120,3 +120,10 @@ def test_review_initial_lateral_and_shift_delay():
 def test_review_empty():
     rv = review(PlayerGrade("blue-1"))
     assert rv["empty"] and rv["good"] == [] and rv["improve"] == []
+
+
+def test_score_starts_from_100_and_can_go_negative():
+    g = PlayerGrade("red-3")
+    assert g.total == 100
+    g.events += [ev("dig", False, depth=3.0, rally=i) for i in range(40)]
+    assert g.minus == 120.0 and g.total == -20.0
