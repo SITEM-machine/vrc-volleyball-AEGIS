@@ -435,10 +435,7 @@ def run_detection(
                 if on_progress:
                     on_progress(progress())
                 if should_stop and should_stop():
-                    for f in futs:
-                        f.cancel()
                     _kill_workers(ex)
-                    ex.shutdown(wait=False, cancel_futures=True)
                     raise InterruptedError("検出を止めました")
                 time.sleep(0.5)
             for f in futs:
@@ -455,8 +452,15 @@ def _kill_workers(ex: ProcessPoolExecutor) -> None:
     録画のあいだ解析を休むときは、すぐに CPU を空けたいので子プロセスごと終わらせる。
     書きかけのチャンクは残らない（_detect_chunk は別名に書いてから置き換える）ので、再開で頭から読み直す。
     子の ffmpeg は、読み手が居なくなると書けなくなって終わる。
+
+    待っているチャンクの取り消しはプール自身（cancel_futures）に任せ、こちらで f.cancel() しない。
+    取り消し済みの Future が残ったまま子が消えると、Python 3.10 のプール管理スレッドが
+    そこへ BrokenProcessPool を書き込もうとして InvalidStateError で落ちる（録画開始時の「思わぬ問題」）。
+    shutdown は _processes を空にするので、子プロセスは先に控えておく。
     """
-    for proc in list((getattr(ex, "_processes", None) or {}).values()):
+    procs = list((getattr(ex, "_processes", None) or {}).values())
+    ex.shutdown(wait=False, cancel_futures=True)
+    for proc in procs:
         try:
             proc.terminate()
         except (OSError, AttributeError):
