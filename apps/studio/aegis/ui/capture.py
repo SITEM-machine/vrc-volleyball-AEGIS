@@ -27,6 +27,9 @@ _MARK = {capture.OK: ("check", GREEN), capture.WARN: ("circle-alert", theme.WARN
 # 状態を OBS に聞く間隔（秒）。録画中の経過時間は手元の時計で 1 秒ごとに進め、OBS には時々だけ聞いて合わせる
 POLL_RECORDING_S = 5
 POLL_IDLE_S = 3
+# 録画を始めた・止めた直後の OBS は、まだ前の状態（止まっている・録画中）を返すことがある。
+# この秒数のあいだは、操作の結果と食い違う返事を受け取らない（解析を休む・続けるが行ったり来たりしないように）
+SETTLE_S = 8
 
 
 def report_html(report: capture.Report) -> str:
@@ -58,6 +61,7 @@ class CapturePage(QWidget):
         self._busy: str | None = None
         self._status = capture.Status(False, False, False)
         self._status_at = time.monotonic()  # _status を受け取った時刻（録画の経過時間を手元で進める基準）
+        self._expect: tuple[bool, float] | None = None  # 録画を始めた・止めた直後の (録画中か, 待つ期限)
         self._saved: list[Path] = []
         self._camera_ok: bool | None = None  # 最後に確かめた VRChat のカメラの返事（capture.Report.camera_ok）
         self._ticks = 0
@@ -221,7 +225,8 @@ class CapturePage(QWidget):
                 QMessageBox.warning(self, "試合を録画する", str(err) if isinstance(err, capture.CaptureError) else
                                     f"うまくいきませんでした。\n{err}")
         elif name == "poll":
-            self._set_status(result)
+            if not self._settling(result):
+                self._set_status(result)
         elif name == "prepare":
             log.info("撮影の準備: %s", result.lines)
             self._camera_ok = result.camera_ok
@@ -239,6 +244,7 @@ class CapturePage(QWidget):
                 self._saved.append(result)
                 log.info("録画を保存: %s", result)
             self._set_status(capture.Status(True, True, name == "start"))
+            self._expect = (name == "start", time.monotonic() + SETTLE_S)
             self._poll()
         elif name == "finish":
             report, saved = result
@@ -275,6 +281,16 @@ class CapturePage(QWidget):
         if self._saved and self._saved[-1].is_file():
             self.win.show_import()
             self.win.import_page._load(str(self._saved[-1]))
+
+    def _settling(self, st: capture.Status) -> bool:
+        """録画を始めた・止めた直後で、OBS の返事がまだ追いついていないなら True（その返事は使わない）。"""
+        if self._expect is None:
+            return False
+        recording, until = self._expect
+        if st.recording == recording or not st.connected or time.monotonic() >= until:
+            self._expect = None
+            return False
+        return True
 
     def _set_status(self, st: capture.Status) -> None:
         self._status = st
