@@ -228,3 +228,37 @@ def test_asks_before_recording_when_camera_is_silent(qapp, monkeypatch):
     page._toggle_record()
     assert ran == ["start", "start", "start"] and asked == [1, 1]
     page.shutdown()
+
+
+def test_late_obs_status_right_after_start_or_stop_does_not_flip_the_lock(qapp, monkeypatch):
+    """録画を始めた・止めた直後に OBS がまだ前の状態を返しても、解析の休みと再開を行ったり来たりしない。"""
+    import aegis.ui.capture as ui_capture
+
+    page, q = _capture_page(monkeypatch)
+    monkeypatch.setattr(page, "_poll", lambda: None)
+    now = [1000.0]
+    monkeypatch.setattr(ui_capture.time, "monotonic", lambda: now[0])
+    flips = []
+    q.pause = lambda: (flips.append("pause"), setattr(q, "paused", True)) if not q.paused else None
+    q.resume = lambda: (flips.append("resume"), setattr(q, "paused", False)) if q.paused else None
+
+    page._busy = "start"
+    page._render()
+    page._finished("start", capture.Report(), None)
+    page._finished("poll", capture.Status(True, True, False), None)  # まだ録画が始まっていない返事
+    assert q.paused and not page.b_home.isEnabled()
+    page._finished("poll", capture.Status(True, True, True, 2000), None)
+    assert q.paused and flips == ["pause"]
+
+    page._busy = "stop"
+    page._render()
+    page._finished("stop", None, None)
+    assert not q.paused
+    page._finished("poll", capture.Status(True, True, True, 30_000), None)  # まだ録画中と返す
+    assert not q.paused and page.b_home.isEnabled()
+    assert flips == ["pause", "resume"]
+
+    now[0] += ui_capture.SETTLE_S + 1  # 待っても録画中と返すなら、OBS の言うことに従う（OBS 側で録画を始めた）
+    page._finished("poll", capture.Status(True, True, True, 40_000), None)
+    assert q.paused and flips == ["pause", "resume", "pause"]
+    page.shutdown()
