@@ -304,7 +304,9 @@ class Shooter:
         tl = r.view.mapTo(win, r.view.rect().topLeft())
         area = QRect(tl.x(), tl.y(), r.view.width(), r.board.mapTo(win, r.board.rect().bottomLeft()).y() - tl.y())
         step = max(1, int(round(m.fps / 8)))
-        r.play_btn.setText("⏸")  # 再生しているように見せる
+        from aegis.ui.components import set_playing
+
+        set_playing(r.play_btn, True)  # 再生しているように見せる（停止のアイコン）
         for k in range(CLIP_FRAMES):
             f = first + k * step
             r.reader.seek(m.start_frame + f)
