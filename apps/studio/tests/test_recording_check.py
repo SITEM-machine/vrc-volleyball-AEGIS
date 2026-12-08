@@ -76,3 +76,20 @@ def test_unreadable_file(tmp_path):
     p.write_bytes(b"not a video")
     out = rc.check(p)
     assert not rc.passed(out) and "読めません" in out[0].title
+
+
+def side_with_court(far_y: float) -> np.ndarray:
+    img = side()
+    pts = np.array([[579, far_y], [1339, far_y], [1809, 900], [110, 900]], np.int32)
+    cv2.fillPoly(img, [pts], ORANGE)
+    return img
+
+
+def test_old_camera_layout_is_flagged():
+    """横カメラが旧配置の高さのままなら、撮り直してもらう（ADR 0218）。"""
+    from aegis import camera_layout as cl
+
+    out = rc.check_frames([frame(overhead(), side_with_court(cl.LEGACY.side_far_line_y + 1))] * 3)
+    assert any(f.level == rc.NG and "旧配置" in f.title for f in out)
+    out = rc.check_frames([frame(overhead(), side_with_court(cl.CENTERED.side_far_line_y + 1))] * 3)
+    assert not any("配置" in f.title for f in out)

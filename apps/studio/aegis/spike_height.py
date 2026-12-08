@@ -22,7 +22,13 @@ import numpy as np
 from . import court, side_camera
 from .timebase import BASE_FPS, frames
 
-ANTENNA_TOP = side_camera.ANTENNA_TOP
+
+def __getattr__(name: str):
+    if name == "ANTENNA_TOP":  # アンテナの先の高さ（マス）。カメラ配置ごとに横画像から読んだ値
+        return side_camera.antenna_top()
+    raise AttributeError(name)
+
+
 VERSION = 1  # 求め方を変えたら上げる（保存した高さを読み直す）
 
 # コマ数は 30fps での値。使うところで timebase で映像の fps に直す
@@ -142,7 +148,7 @@ def is_high(height: float | None) -> bool | None:
     """高打点スパイク（ボールの中心がアンテナの先より上）か。高さが分からなければ None。"""
     if height is None:
         return None
-    return height > ANTENNA_TOP
+    return height > side_camera.antenna_top()
 
 
 def window(f: int, fps: float = BASE_FPS) -> tuple[int, int]:

@@ -5,7 +5,7 @@ import cv2
 import numpy as np
 import pytest
 
-from aegis import court, side_camera, spike_height as sh
+from aegis import camera_layout, court, side_camera, spike_height as sh
 
 
 # ---------------------------------------------------------------- 横カメラの写り方
@@ -28,12 +28,22 @@ def test_higher_points_are_higher_on_screen():
 
 
 def test_net_post_height_matches_real_net():
-    # 手前の支柱（v ≒ 20）の上端は横画像の y ≒ 519。実際のネット（約 2.43 m = 4.9 マス）とそろう
-    assert side_camera.height_at(0.0, 20.0, 519.0) == pytest.approx(5.0, abs=0.15)
+    # 旧配置: 手前の支柱（v ≒ 20）の上端は横画像の y ≒ 519。実際のネット（約 2.43 m = 4.9 マス）とそろう
+    with camera_layout.use(camera_layout.LEGACY):
+        assert side_camera.height_at(0.0, 20.0, 519.0) == pytest.approx(5.0, abs=0.15)
 
 
-def test_antenna_top_is_about_three_meters():
-    assert 5.6 < sh.ANTENNA_TOP < 6.3
+@pytest.mark.parametrize("layout", list(camera_layout.LAYOUTS.values()), ids=lambda lay: lay.id)
+def test_antenna_top_is_about_three_meters(layout):
+    with camera_layout.use(layout):
+        assert 5.6 < sh.ANTENNA_TOP < 6.3
+
+
+def test_centered_side_camera_sees_antenna_at_eye_level():
+    # 中央合わせの横カメラは高さ 2.98 m で、アンテナの先（約 3 m）とほぼ同じ高さ。画面の真ん中の行に写る
+    with camera_layout.use(camera_layout.CENTERED):
+        assert abs(side_camera.to_side(0.0, 18.0, sh.ANTENNA_TOP)[1] - 540) < 3
+        assert abs(side_camera.to_side(0.0, 0.0, sh.ANTENNA_TOP)[1] - 540) < 3
 
 
 # ---------------------------------------------------------------- 打点の求め方

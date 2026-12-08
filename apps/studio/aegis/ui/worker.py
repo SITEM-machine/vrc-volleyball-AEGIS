@@ -6,7 +6,7 @@ import threading
 
 from PySide6.QtCore import QObject, Signal
 
-from .. import spike_height
+from .. import camera_layout, spike_height
 from ..analyze import analyze
 from ..detect import run_detection
 from ..messages import explain
@@ -142,6 +142,11 @@ class AnalysisQueue(QObject):
             self.changed.emit(str(m.folder))
 
     def _process(self, m: Match) -> None:
+        # コート四隅・スコア帯などは、その試合を撮ったカメラ配置の値を使う
+        with camera_layout.use(m.camera_layout):
+            self._process_in_layout(m)
+
+    def _process_in_layout(self, m: Match) -> None:
         m.set_analysis("detecting", 0.0, "")
         self.changed.emit(str(m.folder))
 

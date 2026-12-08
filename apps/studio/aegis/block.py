@@ -241,8 +241,11 @@ def gap(item: dict) -> str:
 
 
 def _round(x: float) -> int:
-    """四捨五入（0.5 は遠い方へ）。"""
-    return int(math.copysign(math.floor(abs(x) + 0.5), x))
+    """四捨五入（0.5 は遠い方へ）。
+
+    位置はピクセル（float32）とマスを行き来するので、ちょうど 0.5 が 0.4999… になることがある。
+    わずかな誤差は 0.5 とみなす。"""
+    return int(math.copysign(math.floor(abs(x) + 0.5 + 1e-3), x))
 
 
 def current(items: list[dict], f: int) -> dict | None:
