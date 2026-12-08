@@ -6,6 +6,7 @@ OBS・VRChat への操作は時間がかかるので、1 本の裏のスレッ�
 from __future__ import annotations
 
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -21,6 +22,11 @@ log = logging.getLogger(__name__)
 
 # 結果の印。文字の ✓ ✗ はフォントで形が変わるので、アイコンの画像にする
 _MARK = {capture.OK: ("check", GREEN), capture.WARN: ("circle-alert", "#D99A00"), capture.NG: ("x", theme.RED)}
+
+
+# 状態を OBS に聞く間隔（秒）。録画中の経過時間は手元の時計で 1 秒ごとに進め、OBS には時々だけ聞いて合わせる
+POLL_RECORDING_S = 5
+POLL_IDLE_S = 3
 
 
 def report_html(report: capture.Report) -> str:
@@ -51,7 +57,10 @@ class CapturePage(QWidget):
         self._bridge.done.connect(self._finished)
         self._busy: str | None = None
         self._status = capture.Status(False, False, False)
+        self._status_at = time.monotonic()  # _status を受け取った時刻（録画の経過時間を手元で進める基準）
         self._saved: list[Path] = []
+        self._ticks = 0
+        self._shown: dict[str, object] = {}  # 画面に出した値（変わったときだけ描き直す）
 
         root = QVBoxLayout(self)
         root.setContentsMargins(36, 28, 36, 20)
@@ -61,8 +70,11 @@ class CapturePage(QWidget):
         col.addWidget(label("OBS の録画と VRChat のカメラを、ここからまとめて操作します。"
                             "上から順に押してください。", "sub", wrap=True))
         head.addLayout(col, 1)
-        head.addWidget(button("撮影の準備", "ghost", lambda: win.show_setup("capture")))
-        head.addWidget(button("ホームへ", "ghost", win.show_home, icon="arrow-left"))
+        # 録画のあいだはほかの画面へ移れないようにする（ほかの画面の処理を走らせず、VRChat と OBS を軽く保つ）
+        self.b_setup_head = button("撮影の準備", "ghost", lambda: win.show_setup("capture"))
+        self.b_home = button("ホームへ", "ghost", win.show_home, icon="arrow-left")
+        head.addWidget(self.b_setup_head)
+        head.addWidget(self.b_home)
         root.addLayout(head)
         root.addSpacing(16)
 
@@ -128,6 +140,10 @@ class CapturePage(QWidget):
         self.rec_saved = label("", "sub", wrap=True)
         rc.addWidget(self.rec_state)
         rc.addWidget(self.rec_saved)
+        self.rec_lock = label("録画のあいだは AEGIS を軽くするため、解析を休み、ほかの画面へは移れません。"
+                              "録画を止めると元に戻ります。", "sub", wrap=True)
+        self.rec_lock.setVisible(False)
+        rc.addWidget(self.rec_lock)
         self.rec_note = label("", wrap=True)
         self.rec_note.setStyleSheet("color: #D99A00;")
         self.rec_note.setVisible(False)
@@ -160,7 +176,7 @@ class CapturePage(QWidget):
 
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
-        self._timer.timeout.connect(self._poll)
+        self._timer.timeout.connect(self._tick)
         self._render()
 
     # ------------------------------------------------------------------ 裏で走らせる
@@ -203,7 +219,7 @@ class CapturePage(QWidget):
                 QMessageBox.warning(self, "試合を録画する", str(err) if isinstance(err, capture.CaptureError) else
                                     f"うまくいきませんでした。\n{err}")
         elif name == "poll":
-            self._status = result
+            self._set_status(result)
         elif name == "prepare":
             log.info("撮影の準備: %s", result.lines)
             self.prep_text.setText(report_html(result))
@@ -217,7 +233,7 @@ class CapturePage(QWidget):
             if name == "stop" and result is not None:
                 self._saved.append(result)
                 log.info("録画を保存: %s", result)
-            self._status = capture.Status(True, True, name == "start")
+            self._set_status(capture.Status(True, True, name == "start"))
             self._poll()
         elif name == "finish":
             report, saved = result
@@ -225,7 +241,7 @@ class CapturePage(QWidget):
                 self._saved.append(saved)
             log.info("撮影を終える: %s", report.lines)
             self.end_text.setText(report_html(report))
-            self._status = capture.Status(False, False, False)
+            self._set_status(capture.Status(False, False, False))
         self._render()
 
     # ------------------------------------------------------------------ 操作
@@ -249,6 +265,19 @@ class CapturePage(QWidget):
             self.win.show_import()
             self.win.import_page._load(str(self._saved[-1]))
 
+    def _set_status(self, st: capture.Status) -> None:
+        self._status = st
+        self._status_at = time.monotonic()
+
+    def _tick(self) -> None:
+        """1 秒ごと。録画中は経過時間だけ手元で進め、OBS には数秒に 1 回だけ聞く。"""
+        self._ticks += 1
+        every = POLL_RECORDING_S if self._status.recording else POLL_IDLE_S
+        if self._ticks % every == 0:
+            self._poll()
+        elif self._status.recording:
+            self._render()
+
     def _poll(self) -> None:
         if self._busy is None:
             # 状態の読み取りは操作と同じスレッドに積む（同時に OBS へ話しかけない）
@@ -261,42 +290,65 @@ class CapturePage(QWidget):
             return None, e
 
     # ------------------------------------------------------------------ 表示
+    def _set(self, key: str, value, apply) -> None:
+        """前に出した値と違うときだけ画面へ出す（毎秒の描き直しやスタイルの当て直しを避ける）。"""
+        if self._shown.get(key, ...) != value:
+            self._shown[key] = value
+            apply(value)
+
     def _render(self) -> None:
         st, busy = self._status, self._busy
+        # 録画のあいだ（始める・止めるの途中も）は、解析を休み、ほかの画面へ移れないようにする
+        locked = st.recording or busy in ("start", "stop")
+        queue = getattr(self.win, "queue", None)
+        if queue is not None:
+            if locked:
+                queue.pause()
+            else:
+                queue.resume()
+        tip = "録画中はほかの画面へ移れません（AEGIS を軽くして、VRChat と OBS に力を回すため）。録画を止めると移れます"
+        for b in (self.b_home, self.b_setup_head, self.b_setup):
+            self._set(f"lock{id(b)}", locked, lambda v, b=b: (b.setEnabled(not v), b.setToolTip(tip if v else "")))
+        self._set("lock_note", locked, self.rec_lock.setVisible)
         doing = {"prepare": "準備しています…（OBS が開くまで少し待ちます。初めてのときは、Windows の"
                              "「ネットワークへのアクセスを許可」の確認が出たら「許可」を押してください）",
                  "start": "VRChat のドリーを再生してから、録画を始めています…",
                  "stop": "録画を止めています…", "finish": "撮影を終えています…"}
-        self.b_prep.setEnabled(busy is None and not st.recording)
-        self.b_end.setEnabled(busy is None and (st.obs_running or bool(self._saved)))
-        self.b_rec.setEnabled(busy is None and st.connected)
-        self.b_rec.setText("録画を止めて保存" if st.recording else "録画をはじめる")
-        self.b_rec.setProperty("kind", "danger" if st.recording else "primary")
-        self.b_rec.style().unpolish(self.b_rec)
-        self.b_rec.style().polish(self.b_rec)
+        self._set("prep", busy is None and not st.recording, self.b_prep.setEnabled)
+        self._set("end", busy is None and (st.obs_running or bool(self._saved)), self.b_end.setEnabled)
+        self._set("rec", busy is None and st.connected, self.b_rec.setEnabled)
+        self._set("rec_text", "録画を止めて保存" if st.recording else "録画をはじめる", self.b_rec.setText)
+
+        def kind(v):
+            self.b_rec.setProperty("kind", v)
+            self.b_rec.style().unpolish(self.b_rec)
+            self.b_rec.style().polish(self.b_rec)
+        self._set("rec_kind", "danger" if st.recording else "primary", kind)
         if busy:
-            self.rec_state.setText(doing.get(busy, ""))
-            self.rec_state.setStyleSheet(f"color: {theme.SUB}; font-weight: 700;")
+            text, style = doing.get(busy, ""), f"color: {theme.SUB}; font-weight: 700;"
         elif st.recording:
-            self.rec_state.setText(f"{icons.img_tag('circle', theme.RED, 14)}&nbsp;録画中　{fmt_duration(st.duration_ms)}")
-            self.rec_state.setStyleSheet(f"color: {theme.RED}; font-weight: 800; font-size: 18px;")
+            ms = st.duration_ms + int((time.monotonic() - self._status_at) * 1000)
+            text = f"{icons.img_tag('circle', theme.RED, 14)}&nbsp;録画中　{fmt_duration(ms)}"
+            style = f"color: {theme.RED}; font-weight: 800; font-size: 18px;"
         elif st.connected:
-            self.rec_state.setText("止まっています。「録画をはじめる」で撮り始めます。何度でも撮り直せます")
-            self.rec_state.setStyleSheet(f"color: {theme.TEXT}; font-weight: 700;")
+            text = "止まっています。「録画をはじめる」で撮り始めます。何度でも撮り直せます"
+            style = f"color: {theme.TEXT}; font-weight: 700;"
         elif st.obs_running:
-            self.rec_state.setText("OBS は開いていますが、まだつながっていません。① を押してください")
-            self.rec_state.setStyleSheet(f"color: {theme.SUB}; font-weight: 700;")
+            text, style = "OBS は開いていますが、まだつながっていません。① を押してください", f"color: {theme.SUB}; font-weight: 700;"
         else:
-            self.rec_state.setText("OBS が開いていません。① を押すと開きます")
-            self.rec_state.setStyleSheet(f"color: {theme.SUB}; font-weight: 700;")
+            text, style = "OBS が開いていません。① を押すと開きます", f"color: {theme.SUB}; font-weight: 700;"
+        self._set("state_text", text, self.rec_state.setText)
+        self._set("state_style", style, self.rec_state.setStyleSheet)
         if self._saved:
             names = "、".join(p.name for p in self._saved[-3:])
-            self.rec_saved.setText(f"この撮影で {len(self._saved)} 本保存しました（最新: {names}）")
-        self.rec_saved.setVisible(bool(self._saved))
-        self.b_import.setVisible(bool(self._saved) and not st.recording and busy is None)
+            self._set("saved", f"この撮影で {len(self._saved)} 本保存しました（最新: {names}）", self.rec_saved.setText)
+        self._set("saved_vis", bool(self._saved), self.rec_saved.setVisible)
+        self._set("import_vis", bool(self._saved) and not st.recording and busy is None, self.b_import.setVisible)
 
     def refresh_setup(self) -> None:
         """撮影の準備が済んでいなければ、いちばん上にその案内を出す。"""
+        if self._status.recording:  # 録画できているなら準備は済んでいる。VRChat から戻るたびに調べ直さない
+            return
         left = obs.readiness().remaining
         self.need_setup_text.setText(
             f"録画には OBS Studio と、AEGIS 用の設定が要ります。あと {left} つの手順で準備ができます。"

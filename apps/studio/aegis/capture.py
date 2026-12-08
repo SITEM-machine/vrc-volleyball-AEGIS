@@ -241,7 +241,19 @@ class Session:
             return report
 
     def status(self) -> Status:
+        """OBS の状態。画面が開いているあいだ数秒ごとに呼ぶので、軽くする。
+
+        つながっていれば WebSocket で聞くだけにする（録画中はこれだけで、tasklist を起動しない）。
+        つながっていないときは、先に OBS が開いているかをプロセスの一覧で確かめる。Windows では閉じた
+        ポートへの接続が断られるまで約 2 秒かかるので、OBS が閉じているときは接続を試さない。
+        """
         with self._lock:
+            if self._ws is not None:
+                try:
+                    r = self._call("GetRecordStatus")
+                    return Status(True, True, bool(r.get("outputActive")), int(r.get("outputDuration") or 0))
+                except obs_ws.WsError:
+                    pass
             if not obs.is_running():
                 self._drop()
                 return Status(False, False, False)

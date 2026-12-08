@@ -14,6 +14,9 @@ from ..project import Match
 
 log = logging.getLogger(__name__)
 
+# 録画のあいだ休んでいる試合に出す文。録画を止めると続きから進む
+PAUSED_MESSAGE = "録画中は解析を休んでいます（録画を止めると続きから進みます）"
+
 
 class AnalysisQueue(QObject):
     changed = Signal(str)  # 試合フォルダのパス
@@ -26,6 +29,7 @@ class AnalysisQueue(QObject):
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._closing = False
+        self._paused = False
 
     @property
     def current(self) -> Match | None:
@@ -37,7 +41,7 @@ class AnalysisQueue(QObject):
                 self._current and self._current.folder == m.folder
             ):
                 return
-            m.set_analysis("pending", message="")
+            m.set_analysis("pending", message=PAUSED_MESSAGE if self._paused else "")
             if front:
                 self._queue.insert(0, m)
             else:
@@ -55,6 +59,39 @@ class AnalysisQueue(QObject):
             if self._current and self._current.folder == m.folder:
                 self._stop.set()
 
+    @property
+    def paused(self) -> bool:
+        return self._paused
+
+    def pause(self) -> None:
+        """録画のあいだ解析を休む（VRChat と OBS に CPU を空ける）。
+
+        走っている検出は子プロセスごとすぐ終わらせ、その試合は待ち行列の先頭へ戻す。
+        終わったチャンクは残るので、resume() で続きから進む。人が止めたのではないので「止めています」にはしない。
+        """
+        with self._lock:
+            if self._paused:
+                return
+            self._paused = True
+            if self._current is not None:
+                self._stop.set()
+            queued = list(self._queue)
+        for q in queued:
+            q.set_analysis(message=PAUSED_MESSAGE)
+            self.changed.emit(str(q.folder))
+
+    def resume(self) -> None:
+        """録画が終わったら、休んでいた解析を続ける。"""
+        with self._lock:
+            if not self._paused:
+                return
+            self._paused = False
+            queued = list(self._queue)
+        for q in queued:
+            q.set_analysis(message="")
+            self.changed.emit(str(q.folder))
+        self._kick()
+
     def shutdown(self, timeout: float = 120.0) -> bool:
         """アプリを閉じる前に解析を止め、検出の子プロセスまで終わるのを待つ（更新で入れ替えるため）。
 
@@ -71,7 +108,7 @@ class AnalysisQueue(QObject):
         return True
 
     def _kick(self) -> None:
-        if self._closing:
+        if self._closing or self._paused:
             return
         if self._thread and self._thread.is_alive():
             return
@@ -81,7 +118,7 @@ class AnalysisQueue(QObject):
     def _run(self) -> None:
         while True:
             with self._lock:
-                if not self._queue:
+                if not self._queue or self._paused:
                     self._current = None
                     return
                 m = self._queue.pop(0)
@@ -92,6 +129,11 @@ class AnalysisQueue(QObject):
             except InterruptedError:
                 if self._closing:  # アプリを閉じるための中断。状態はそのままにして次の起動で続ける
                     log.info("アプリを閉じるため解析を中断: %s", m.folder)
+                elif self._paused:  # 録画のあいだ休む。先頭へ戻し、録画が終わったら続きから進む
+                    log.info("録画のあいだ解析を休む: %s", m.folder)
+                    m.set_analysis("pending", message=PAUSED_MESSAGE)
+                    with self._lock:
+                        self._queue.insert(0, m)
                 else:
                     m.set_analysis("stopped", message="止めました（再開すると続きから進みます）")
             except Exception as e:  # noqa: BLE001

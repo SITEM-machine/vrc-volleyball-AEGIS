@@ -1,0 +1,198 @@
+"""録画のあいだは AEGIS の処理を減らす: 解析を休み、ほかの画面へ移れず、OBS には時々だけ聞く。"""
+import os
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+
+from aegis import capture, detect, obs  # noqa: E402
+from aegis.project import Match  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
+@pytest.fixture
+def match(tmp_path, monkeypatch):
+    monkeypatch.setenv("AEGIS_HOME", str(tmp_path / "app"))
+    src = tmp_path / "rec.mp4"
+    src.write_bytes(b"x")
+    return Match.create("試合", str(src), 0, 99, 30.0, 3840, 1080)
+
+
+def _wait(cond, timeout=5.0):
+    end = time.monotonic() + timeout
+    while not cond():
+        if time.monotonic() > end:
+            raise AssertionError("待ちきれませんでした")
+        time.sleep(0.01)
+
+
+def test_pause_stops_detection_and_resume_continues(match, monkeypatch):
+    """録画を始めたら検出を止めて先頭へ戻し、録画を止めたら続きから進める。人が止めた扱いにはしない。"""
+    from aegis.ui import worker
+
+    runs = []
+    finished = threading.Event()
+
+    def fake_detection(*a, should_stop, **kw):
+        runs.append("run")
+        if len(runs) == 1:  # 1 回目は録画で止められるまで走り続ける
+            while not should_stop():
+                time.sleep(0.01)
+            raise InterruptedError
+        return "det"
+
+    def fake_process_rest(m):
+        finished.set()
+
+    monkeypatch.setattr(worker, "run_detection", fake_detection)
+    monkeypatch.setattr(worker, "analyze", lambda *a: {"rallies": []})
+    monkeypatch.setattr(Match, "load_tracks", lambda self: None)
+    monkeypatch.setattr(Match, "save_rallies", lambda self, r: finished.set())
+
+    q = worker.AnalysisQueue()
+    q.enqueue(match)
+    _wait(lambda: runs)
+    q.pause()
+    _wait(lambda: q.current is None)
+    st = Match.load(match.folder).analysis
+    assert st.status == "pending" and st.message == worker.PAUSED_MESSAGE
+    time.sleep(0.05)
+    assert runs == ["run"]  # 休んでいるあいだは始めない
+
+    q.resume()
+    assert finished.wait(5)
+    _wait(lambda: Match.load(match.folder).analysis.status == "done")
+    assert runs == ["run", "run"]
+
+
+def test_enqueue_while_paused_waits(match, monkeypatch):
+    from aegis.ui import worker
+
+    runs = []
+    monkeypatch.setattr(worker, "run_detection", lambda *a, **kw: runs.append(1))
+    q = worker.AnalysisQueue()
+    q.pause()
+    q.enqueue(match)
+    time.sleep(0.05)
+    assert runs == [] and Match.load(match.folder).analysis.message == worker.PAUSED_MESSAGE
+
+
+def _busy_chunk(args):
+    end = time.monotonic() + 30
+    while time.monotonic() < end:
+        pass
+
+
+def test_stopping_detection_kills_running_chunks(tmp_path, monkeypatch):
+    """止めたら、走り出したチャンクの終わりを待たずに子プロセスごと終わらせる（すぐ CPU を空ける）。"""
+    import multiprocessing
+
+    monkeypatch.setattr(detect, "probe", lambda v: detect.VideoInfo(3840, 1080, 30.0, 100))
+    monkeypatch.setattr(detect, "_detect_chunk", _busy_chunk)
+    stop = threading.Event()
+    threading.Timer(0.8, stop.set).start()
+    with pytest.raises(InterruptedError):
+        detect.run_detection("v.mp4", 0, 99, tmp_path, workers=2, should_stop=stop.is_set)
+    time.sleep(0.5)
+    assert not [c for c in multiprocessing.active_children() if c.is_alive()]
+
+
+def test_chunk_is_written_under_another_name_first(tmp_path, monkeypatch):
+    """書きかけのチャンクを、再開のときに読み終えたものと見なさない。"""
+    import numpy as np
+
+    seen = []
+    real = np.savez_compressed
+
+    def spy(path, **kw):
+        seen.append(str(path))
+        real(path, **kw)
+    monkeypatch.setattr(detect.np, "savez_compressed", spy)
+    monkeypatch.setattr(detect, "read_frames", lambda *a: iter([]))
+    out = str(tmp_path / "c00000000_10.npz")
+    detect._detect_chunk(("v.mp4", (3840, 1080, 30.0, 10), 0, 10, out))
+    assert seen and seen[0] != out and os.path.exists(out) and not os.path.exists(seen[0])
+
+
+def test_status_does_not_list_processes_while_connected(monkeypatch):
+    """つながっているあいだは tasklist を起動しない（録画中に毎回プロセスを立てない）。"""
+    calls = []
+    monkeypatch.setattr(obs, "is_running", lambda: calls.append(1) or True)
+    s = capture.Session(client=SimpleNamespace(send=lambda *a: None))
+    s._ws = SimpleNamespace(request=lambda kind, data=None: {"outputActive": True, "outputDuration": 1000},
+                            close=lambda: None)
+    st = s.status()
+    assert st.recording and st.connected and calls == []
+
+
+def test_status_checks_process_only_when_not_connected(monkeypatch):
+    monkeypatch.setattr(obs, "is_running", lambda: True)
+    monkeypatch.setattr(obs, "websocket", lambda cfg=None: obs.Websocket(True, 4455, None))
+
+    def refuse(*a, **kw):
+        raise capture.obs_ws.WsError("つながりません")
+    monkeypatch.setattr(capture.obs_ws, "Obs", refuse)
+    st = capture.Session(client=SimpleNamespace(send=lambda *a: None)).status()
+    assert st.obs_running and not st.connected
+
+
+def test_status_does_not_try_to_connect_when_obs_is_closed(monkeypatch):
+    """Windows では閉じたポートへの接続が断られるまで約 2 秒かかるので、OBS が閉じていれば接続しない。"""
+    tried = []
+    monkeypatch.setattr(obs, "is_running", lambda: False)
+    monkeypatch.setattr(capture.obs_ws, "Obs", lambda *a, **kw: tried.append(1))
+    st = capture.Session(client=SimpleNamespace(send=lambda *a: None)).status()
+    assert not st.obs_running and tried == []
+
+
+def _capture_page(monkeypatch):
+    from aegis.ui.capture import CapturePage
+
+    monkeypatch.setattr(obs, "readiness", lambda cfg=None: SimpleNamespace(remaining=0))
+    q = SimpleNamespace(paused=False)
+    q.pause = lambda: setattr(q, "paused", True)
+    q.resume = lambda: setattr(q, "paused", False)
+    win = SimpleNamespace(queue=q, show_home=lambda: None, show_setup=lambda back: None)
+    page = CapturePage(win)
+    return page, q
+
+
+def test_recording_locks_other_screens_and_pauses_analysis(qapp, monkeypatch):
+    page, q = _capture_page(monkeypatch)
+    page._set_status(capture.Status(True, True, False))
+    page._render()
+    assert page.b_home.isEnabled() and page.b_setup_head.isEnabled() and not q.paused
+
+    page._busy = "start"
+    page._render()
+    assert not page.b_home.isEnabled() and q.paused  # 始める途中から休む
+
+    page._busy = None
+    page._set_status(capture.Status(True, True, True, 61_000))
+    page._render()
+    assert not page.b_home.isEnabled() and not page.b_setup_head.isEnabled() and q.paused
+    assert "01:01" in page.rec_state.text()
+
+    page._set_status(capture.Status(True, True, False))
+    page._render()
+    assert page.b_home.isEnabled() and not q.paused
+    page.shutdown()
+
+
+def test_recording_asks_obs_only_every_few_seconds(qapp, monkeypatch):
+    page, _q = _capture_page(monkeypatch)
+    polls = []
+    monkeypatch.setattr(page, "_poll", lambda: polls.append(1))
+    page._set_status(capture.Status(True, True, True, 0))
+    for _ in range(10):
+        page._tick()
+    assert len(polls) == 10 // 5
+    page.shutdown()

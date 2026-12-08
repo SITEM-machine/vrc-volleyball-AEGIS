@@ -339,8 +339,11 @@ def _detect_chunk(args):
         done = i + 1
         if done % 30 == 0:
             _progress_write(out_path, done)
+    # 途中で止める（録画のあいだ休む・アプリを閉じる）と子プロセスごと終わらせるので、書きかけを完成品と
+    # 見なさないよう、別名に書いてから置き換える
+    tmp_path = out_path + ".tmp.npz"
     np.savez_compressed(
-        out_path,
+        tmp_path,
         circles=np.array(circ_rows, np.float32).reshape(-1, 5),
         feats=np.array(feats, np.float32).reshape(-1, FEAT_DIM),
         balls=np.array(ball_rows, np.float32).reshape(-1, BALL_COLS),
@@ -348,6 +351,7 @@ def _detect_chunk(args):
         start=np.int64(start),
         count=np.int64(done),
     )
+    os.replace(tmp_path, out_path)
     _progress_write(out_path, done, final=True)
     return out_path
 
@@ -409,6 +413,7 @@ def run_detection(
                 if should_stop and should_stop():
                     for f in futs:
                         f.cancel()
+                    _kill_workers(ex)
                     ex.shutdown(wait=False, cancel_futures=True)
                     raise InterruptedError("検出を止めました")
                 time.sleep(0.5)
@@ -417,6 +422,21 @@ def run_detection(
     if on_progress:
         on_progress(1.0)
     return merge_chunks([Path(j[4]) for j in jobs], out_dir / "detections.npz", start, total)
+
+
+def _kill_workers(ex: ProcessPoolExecutor) -> None:
+    """走っている子プロセスを終わらせる。
+
+    cancel では走り出したチャンクは止まらず、終わるまで（1 チャンクで数十秒）CPU を使い続ける。
+    録画のあいだ解析を休むときは、すぐに CPU を空けたいので子プロセスごと終わらせる。
+    書きかけのチャンクは残らない（_detect_chunk は別名に書いてから置き換える）ので、再開で頭から読み直す。
+    子の ffmpeg は、読み手が居なくなると書けなくなって終わる。
+    """
+    for proc in list((getattr(ex, "_processes", None) or {}).values()):
+        try:
+            proc.terminate()
+        except (OSError, AttributeError):
+            pass
 
 
 def _pad_ball_rows(b: np.ndarray) -> np.ndarray:
