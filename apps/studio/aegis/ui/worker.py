@@ -8,7 +8,7 @@ import numpy as np
 
 from PySide6.QtCore import QObject, Signal
 
-from .. import ball_height, camera_layout, spike_height
+from .. import ball_height, camera_layout, spike_height, under_net
 from ..analyze import analyze
 from ..detect import run_detection
 from ..messages import explain
@@ -187,4 +187,7 @@ class AnalysisQueue(QObject):
 
             ball_height.measure(m.video, m.start_frame, ball_height.rally_spans(result), tr["ball"], m.fps,
                                 should_stop=self._stop.is_set, on_span=keep)
+            # ネットより下で触って上へ返したボールは、スパイクではなくレシーブ（止まった分は見直しで直す）
+            if under_net.relabel(result["rallies"], bh, done, m.fps):
+                m.save_rallies(result)
         m.set_analysis("done", 1.0, f"{len(result['rallies'])} ラリー")
