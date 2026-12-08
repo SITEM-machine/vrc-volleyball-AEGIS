@@ -9,7 +9,7 @@ import numpy as np
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
-    QButtonGroup, QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QSizePolicy, QSlider, QStyle,
+    QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout, QPushButton, QSizePolicy, QSlider, QStyle,
     QStyleOptionSlider, QWidget,
 )
 
@@ -96,6 +96,75 @@ class Card(QFrame):
             self.clicked.emit()
         super().mouseReleaseEvent(e)
 
+
+
+GAP_TONE = {"ok": "#1E9E5A", "off": theme.ACCENT_DARK, "muted": theme.SUB}
+
+
+def gap_tone(text: str) -> str:
+    """ギャップの文字の色分け。位置通りは緑、ずれはオレンジ、写っていないは灰色。"""
+    if text == "位置通り":
+        return "ok"
+    if text == "写っていない" or text == "—":
+        return "muted"
+    return "off"
+
+
+class GapCard(QFrame):
+    """1 枠の中を左右に分け、左に攻撃側、右に守る側の「理想位置とのギャップ」を 1 行ずつ並べるカード。
+    rows は (見出し, 値, 色分け None/"ok"/"off"/"muted") のリスト。押すと clicked。"""
+    clicked = Signal()
+
+    def __init__(self, attack_team: str | None, defend_team: str | None,
+                 left: list[tuple], right: list[tuple], parent=None):
+        super().__init__(parent)
+        self.setObjectName("gapCard")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.setStyleSheet(
+            f"QFrame#gapCard {{ background: {theme.CARD}; border: 1px solid {theme.LINE}; border-radius: 12px; }}"
+            f"QFrame#gapCard:hover {{ border-color: {theme.ACCENT}; }}"
+            f"QFrame#gapCard QLabel {{ background: transparent; border: none; }}"
+            f"QFrame#gapDivider {{ background: {theme.LINE}; border: none; }}"
+        )
+        g = QGridLayout(self)
+        g.setContentsMargins(14, 10, 14, 10)
+        g.setHorizontalSpacing(14)
+        g.setVerticalSpacing(4)
+        g.addWidget(self._head("攻撃側", attack_team), 0, 0)
+        g.addWidget(self._head("理想位置とのギャップ", defend_team), 0, 2)
+        for i, row in enumerate(left):
+            g.addWidget(self._row(*row), i + 1, 0)
+        for i, row in enumerate(right):
+            g.addWidget(self._row(*row), i + 1, 2)
+        n = max(len(left), len(right))
+        div = QFrame()
+        div.setObjectName("gapDivider")
+        div.setFixedWidth(1)
+        g.addWidget(div, 0, 1, n + 1, 1)
+        g.setColumnStretch(0, 1)
+        g.setColumnStretch(2, 1)
+
+    @staticmethod
+    def _head(text: str, team: str | None) -> QLabel:
+        color = theme.TEAM.get(team or "", theme.SUB)
+        lb = QLabel(f"{icons.img_tag('circle', color, 9)}&nbsp;{text}")
+        lb.setStyleSheet(f"color: {theme.SUB}; font-size: 12px; font-weight: 700; padding-bottom: 2px;")
+        return lb
+
+    @staticmethod
+    def _row(key: str, value: str, tone: str | None = None) -> QLabel:
+        color = GAP_TONE.get(tone or "", theme.TEXT)
+        lb = QLabel(f"<span style='color:{theme.SUB}'>{key}：</span>"
+                    f"<span style='color:{color}; font-weight:700'>{value}</span>")
+        lb.setStyleSheet("font-size: 14px;")
+        lb.setWordWrap(True)
+        return lb
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton and self.rect().contains(e.position().toPoint()):
+            self.clicked.emit()
+        super().mouseReleaseEvent(e)
 
 
 class Callout(QWidget):

@@ -129,3 +129,27 @@ def test_current_prefers_after_spike():
     assert current([a, b], 130) is b
     assert current([a, b], 70) is None
     assert current([a, b], 150) is None
+
+
+def test_gap_says_where_the_player_is_from_the_ideal():
+    """ギャップは「理想位置から見て、どちらへ何マスずれていたか」という事実の言い方。"""
+    from aegis.dig import gap
+
+    players = players_at({"red-1": (1.0, 2.5), "red-2": (3.0, 9.5), "red-3": (8.6, 12.0), "red-4": (3.5, 0.5)})
+    spots = {s["role"]: s for s in ideal_digs(spike_rally(), players, PLAYER_IDS)[0]["spots"]}
+    assert gap(spots["inner"]) == "位置通り"
+    # 対角後衛: 理想 (7, 9) に対して (8.6, 12) → 下に 3 マス、右（自分のコートの奥）に 2 マス
+    assert gap(spots["cross"]) == "下3マス、右2マス"
+    # ストレート: 理想 (5.5, 0.5) に対して (3.5, 0.5) → 左（ネット寄り）に 2 マス
+    assert gap(spots["straight"]) == "左2マス"
+    assert gap({"dist": None}) == "写っていない"
+
+
+def test_lane_and_inside_label():
+    from aegis.dig import inside_label, lane
+
+    # 左の半面から右を向いて打つと、上のサイドが左手（レフト）
+    assert lane(-1, 0.0) == "レフト" and lane(-1, 18.0) == "ライト"
+    assert lane(1, 18.0) == "レフト" and lane(1, 0.0) == "ライト"
+    assert inside_label(2.2, 0.0) == "サイドから2マス内側"
+    assert inside_label(17.8, 18.0) == "サイド際"

@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from aegis import court, dig
-from aegis.initial import current, halves, ideal_initials, targets
+from aegis.initial import current, halves, ideal_initials, targets, toss_lean
 from aegis.project import PLAYER_IDS
 
 
@@ -151,3 +151,9 @@ def test_current_until_toss():
     assert current([it], 60) is it
     assert current([it], 79) is it
     assert current([it], 80) is None
+
+
+def test_toss_lean():
+    assert toss_lean(3.0) == "上寄り"
+    assert toss_lean(9.5) == "中央"
+    assert toss_lean(15.0) == "下寄り"

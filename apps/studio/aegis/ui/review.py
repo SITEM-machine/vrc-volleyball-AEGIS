@@ -19,8 +19,8 @@ from ..analyze import ball_path, play_segment, score_after
 from ..project import OUTCOME_LABEL, PLAY_KINDS, PLAY_LABEL, PLAYER_IDS, Match
 from . import theme
 from .components import (
-    Card, Choice, FlowLayout, Thumbnailer, Timeline, bgr_to_pixmap, button, icon_label, label, player_crops, restyle,
-    set_icon, set_playing,
+    Card, Choice, FlowLayout, GapCard, Thumbnailer, Timeline, bgr_to_pixmap, button, gap_tone, icon_label, label,
+    player_crops, restyle, set_icon, set_playing,
 )
 from .video import VideoReader
 from .widgets import TacticsBoard, VideoView, fmt_time, nan_to_none
@@ -410,21 +410,13 @@ class ReviewPage(QWidget):
         self.plays_box = QWidget()
         self.plays_flow = FlowLayout(self.plays_box, spacing=6)
         dl.addWidget(self.plays_box)
-        self.block_title = label("理想ブロック位置（クロスブロック・スパイクごと・押すとスパイクの場面へ）", "sub", wrap=True)
-        dl.addWidget(self.block_title)
-        self.blocks_box = QWidget()
-        self.blocks_flow = FlowLayout(self.blocks_box, spacing=6)
-        dl.addWidget(self.blocks_box)
-        self.dig_title = label("理想レシーブ位置（スパイクごと・押すとスパイクの場面へ）", "sub", wrap=True)
-        dl.addWidget(self.dig_title)
-        self.digs_box = QWidget()
-        self.digs_flow = FlowLayout(self.digs_box, spacing=6)
-        dl.addWidget(self.digs_box)
-        self.initial_title = label("理想初期位置（トスの 0.2 秒前・トスごと・押すとその場面へ）", "sub", wrap=True)
-        dl.addWidget(self.initial_title)
-        self.initials_box = QWidget()
-        self.initials_flow = FlowLayout(self.initials_box, spacing=6)
-        dl.addWidget(self.initials_box)
+        # 理想位置の 3 つ。スパイク（トス）ごとに 1 枠で、左に攻撃側、右に理想位置とのギャップ。押すとその場面へ
+        self.block_title, self.blocks_list = self._gap_section(
+            dl, "理想ブロック位置", "クロスブロックを基準に、スパイクごとに 1 枠。押すとスパイクの場面へ")
+        self.dig_title, self.digs_list = self._gap_section(
+            dl, "理想レシーブ位置", "スパイクの瞬間の位置で、スパイクごとに 1 枠。押すとスパイクの場面へ")
+        self.initial_title, self.initials_list = self._gap_section(
+            dl, "理想初期位置", "トスの 0.2 秒前の位置で、トスごとに 1 枠。押すとその場面へ")
         dl.addStretch()
         self.done_btn = button("確認OK、次のラリーへ", "primary", self._toggle_done, icon="check")
         self.detail.layout().addWidget(self.done_btn)
@@ -444,6 +436,26 @@ class ReviewPage(QWidget):
         for t in VIEW_TOGGLES:
             if t.shortcut:
                 QShortcut(QKeySequence(t.shortcut), self, lambda k=t.key: self._set_view(k, not self.shown[k]))
+
+    @staticmethod
+    def _gap_section(dl, title: str, tip: str) -> tuple:
+        head = label(title, "sub")
+        head.setStyleSheet(f"color: {theme.TEXT}; font-size: 14px; font-weight: 700; padding-top: 6px;")
+        head.setToolTip(tip)
+        dl.addWidget(head)
+        box = QWidget()
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        dl.addWidget(box)
+        return head, lay
+
+    @staticmethod
+    def _clear(lay) -> None:
+        while lay.count():
+            w = lay.takeAt(0).widget()
+            if w is not None:
+                w.deleteLater()
 
     # ================================================================ 読み込み
     def load(self, m: Match) -> None:
@@ -949,12 +961,10 @@ class ReviewPage(QWidget):
         for w in (self.c_scorer, self.c_outcome, self.c_who, self.done_btn, self.d_more):
             w.setEnabled(r is not None)
         self.plays_flow.clear()
-        self.blocks_flow.clear()
-        self.block_title.setVisible(False)
-        self.digs_flow.clear()
-        self.dig_title.setVisible(False)
-        self.initials_flow.clear()
-        self.initial_title.setVisible(False)
+        for lay, head in ((self.blocks_list, self.block_title), (self.digs_list, self.dig_title),
+                          (self.initials_list, self.initial_title)):
+            self._clear(lay)
+            head.setVisible(False)
         if r is None:
             self.d_title.setText("ラリーを選んでください")
             self.d_score.setText("")
@@ -1003,72 +1013,7 @@ class ReviewPage(QWidget):
             add = button("この場面にプレーを足す", "ghost", self._add_play, "いま映っている場面にプレーを足す", icon="plus")
             self.plays_flow.addWidget(add)
         self.plays_box.updateGeometry()
-        items = self._blocks(r)
-        self.block_title.setVisible(bool(items))
-        for it in items:
-            team = it["defend"]
-            who = self.m.player_label(it["nearest"]) if it.get("nearest") else ""
-            passed = "" if it.get("net_in") is None else ("（スパイクは範囲の中）" if it["net_in"] else "（スパイクは範囲の外）")
-            chip = QPushButton(f"{PLAY_LABEL['attack']} {m.player_label(it['attack'].get('player'))}"
-                               f"  →  {self._block_where(it)}\n{(who + '：') if who else ''}{block.advice(it)}{passed}"
-                               f"\n{self._height_text(it)}")
-            chip.setCursor(Qt.CursorShape.PointingHandCursor)
-            chip.setStyleSheet(
-                f"QPushButton {{ background: {theme.TEAM_SOFT.get(team, theme.BG)}; color: {theme.TEXT};"
-                f" border: 1px dashed {theme.TEAM.get(team, theme.LINE)}; border-radius: 12px; padding: 6px 12px; font-size: 13px; }}"
-                f"QPushButton:hover {{ border-width: 2px; }}"
-            )
-            tip = "スパイカー側のサイドラインから内側 1〜3.5 マス、ネット際（張り付き〜1 マス離れ）がクロスブロックの位置です"
-            if it.get("net_in") is not None and not it["seen"]:
-                tip += "。ボールがネットの手前で見えなくなったので、通った所は向きから延ばして推定しています"
-            chip.setToolTip(f"{fmt_time(it['frame'], m.fps)}　{tip}")
-            chip.clicked.connect(lambda _=False, f=it["frame"]: self._seek(f))
-            self.blocks_flow.addWidget(chip)
-        self.blocks_box.updateGeometry()
-        items = self._digs(r)
-        self.dig_title.setVisible(bool(items))
-        for it in items:
-            team = it["defend"]
-            head = f"{PLAY_LABEL['attack']} {m.player_label(it['attack'].get('player'))}" \
-                   f"（{'上' if it['sideline'] == 0 else '下'}のサイドから）"
-            rows = [f"・{sp['name']}　{self.m.player_label(sp['who']) + '：' if sp.get('who') else ''}{dig.advice(sp)}"
-                    for sp in it["spots"]]
-            chip = QPushButton("\n".join([head] + rows))
-            chip.setCursor(Qt.CursorShape.PointingHandCursor)
-            chip.setStyleSheet(
-                f"QPushButton {{ background: {theme.TEAM_SOFT.get(team, theme.BG)}; color: {theme.TEXT};"
-                f" border: 1px dashed {theme.TEAM.get(team, theme.LINE)}; border-radius: 12px; padding: 6px 12px;"
-                f" font-size: 13px; text-align: left; }}"
-                f"QPushButton:hover {{ border-width: 2px; }}"
-            )
-            blocker = self.m.player_label(it["blocker"]) if it.get("blocker") else "—"
-            chip.setToolTip(f"{fmt_time(it['frame'], m.fps)}　スパイクの瞬間の位置で比べています（ブロック担当: {blocker}）。"
-                            "ディグは横か後ろへだけ動くので、理想位置より後ろにいたら「下がりすぎ」です")
-            chip.clicked.connect(lambda _=False, f=it["frame"]: self._seek(f))
-            self.digs_flow.addWidget(chip)
-        self.digs_box.updateGeometry()
-        items = self._initials(r)
-        self.initial_title.setVisible(bool(items))
-        for it in items:
-            team = it["defend"]
-            head = f"{PLAY_LABEL['toss']} {m.player_label(it['toss'].get('player'))}" \
-                   f"（セット位置 {court.mas_label(it['toss']['x'], it['toss']['y'])}）"
-            rows = [f"・{sp['name']}　{self.m.player_label(sp['who']) + '：' if sp.get('who') else ''}{dig.advice(sp)}"
-                     for sp in it["spots"]]
-            chip = QPushButton("\n".join([head] + rows))
-            chip.setCursor(Qt.CursorShape.PointingHandCursor)
-            chip.setStyleSheet(
-                f"QPushButton {{ background: {theme.TEAM_SOFT.get(team, theme.BG)}; color: {theme.TEXT};"
-                f" border: 1px solid {theme.TEAM.get(team, theme.LINE)}; border-radius: 12px; padding: 6px 12px;"
-                f" font-size: 13px; text-align: left; }}"
-                f"QPushButton:hover {{ border-width: 2px; }}"
-            )
-            chip.setToolTip(f"{fmt_time(it['judge'], m.fps)}　トスの 0.2 秒前の位置で比べています。"
-                            "担当は続くスパイクの理想レシーブ位置と同じです。ディグは前へは動かないので、"
-                            "理想初期位置より後ろにいたら「下がりすぎ」です")
-            chip.clicked.connect(lambda _=False, f=it["judge"]: self._seek(f))
-            self.initials_flow.addWidget(chip)
-        self.initials_box.updateGeometry()
+        self._fill_gaps(r)
         if r.get("provisional"):
             self.done_btn.setText("確認OK、次のラリーへ（Enter）")
             self.done_btn.setProperty("kind", "primary")
@@ -1079,6 +1024,85 @@ class ReviewPage(QWidget):
             self.done_btn.setIcon(QIcon())
         self.done_btn.style().unpolish(self.done_btn)
         self.done_btn.style().polish(self.done_btn)
+
+    def _fill_gaps(self, r: dict) -> None:
+        """理想ブロック・理想レシーブ・理想初期位置の枠。左に攻撃側、右に理想位置とのギャップ（事実の言い方）。"""
+        m = self.m
+        items = self._blocks(r)
+        self.block_title.setVisible(bool(items))
+        for it in items:
+            gap = block.gap(it)
+            card = GapCard(
+                team_of(it["attack"].get("player")) or it["attack"].get("team"), it["defend"],
+                [(PLAY_LABEL["attack"], m.player_label(it["attack"].get("player")) or "—"),
+                 ("打点", *self._height_short(it["frame"]))],
+                [("ブロック", m.player_label(it.get("nearest")) or "—"),
+                 ("ポジション適正", gap, gap_tone(gap))])
+            tip = [fmt_time(it["frame"], m.fps), f"理想ブロック（クロス）：{self._block_where(it)}",
+                   self._height_text(it)]
+            if it.get("net_in") is not None:
+                tip.append("スパイクはブロック範囲の" + ("中を通った" if it["net_in"] else "外を通った")
+                           + ("" if it["seen"] else "（ネットの手前で見えなくなったので向きから推定）"))
+            tip.append("スパイカー側のサイドラインから内側 1〜3.5 マス、ネット際（張り付き〜1 マス離れ）がクロスブロックの位置です")
+            card.setToolTip("\n".join(tip))
+            card.clicked.connect(lambda f=it["frame"]: self._seek(f))
+            self.blocks_list.addWidget(card)
+        items = self._digs(r)
+        self.dig_title.setVisible(bool(items))
+        for it in items:
+            a = it["attack"]
+            sv = court.to_court(a["x"], a["y"])[1]
+            card = GapCard(
+                team_of(a.get("player")) or a.get("team"), it["defend"],
+                [(PLAY_LABEL["attack"], f"{m.player_label(a.get('player')) or '—'}（{dig.lane(it['side'], it['sideline'])}）"),
+                 ("位置", dig.inside_label(sv, it["sideline"])),
+                 ("打点", *self._height_short(it["frame"]))],
+                self._spot_rows(it["spots"]))
+            blocker = m.player_label(it["blocker"]) if it.get("blocker") else "—"
+            card.setToolTip("\n".join([
+                f"{fmt_time(it['frame'], m.fps)}　スパイクの瞬間の位置で比べています",
+                self._roles_text(it["spots"]) + f"　ブロック：{blocker}",
+                "ギャップは、理想位置から見ていまどちらへ何マスずれていたかです（上下左右は作戦ボードの向き）"]))
+            card.clicked.connect(lambda f=it["frame"]: self._seek(f))
+            self.digs_list.addWidget(card)
+        items = self._initials(r)
+        self.initial_title.setVisible(bool(items))
+        for it in items:
+            t = it["toss"]
+            card = GapCard(
+                team_of(t.get("player")) or t.get("team"), it["defend"],
+                [(PLAY_LABEL["toss"], m.player_label(t.get("player")) or "—"),
+                 ("位置", initial.toss_lean(it["toss_v"]))],
+                self._spot_rows(it["spots"]))
+            card.setToolTip("\n".join([
+                f"{fmt_time(it['judge'], m.fps)}　トスの 0.2 秒前の位置で比べています（セット位置 {court.mas_label(t['x'], t['y'])}）",
+                self._roles_text(it["spots"]),
+                "担当は続くスパイクの理想レシーブ位置と同じです",
+                "ギャップは、理想位置から見ていまどちらへ何マスずれていたかです（上下左右は作戦ボードの向き）"]))
+            card.clicked.connect(lambda f=it["judge"]: self._seek(f))
+            self.initials_list.addWidget(card)
+
+    def _spot_rows(self, spots: list[dict]) -> list[tuple]:
+        """担当ごとのギャップを、人の番号順に 1 行ずつ。担当の人がいなければ担当の名前で出す。"""
+        order = {p: k for k, p in enumerate(PLAYER_IDS)}
+        rows = []
+        for sp in sorted(spots, key=lambda sp: order.get(sp.get("who"), len(order))):
+            gap = dig.gap(sp)
+            rows.append((self.m.player_label(sp.get("who")) or sp["name"], gap, gap_tone(gap)))
+        return rows
+
+    def _roles_text(self, spots: list[dict]) -> str:
+        """「担当　青1＝逆サイド前衛・青2＝対角後衛」。"""
+        return "担当　" + "・".join(f"{self.m.player_label(sp['who'])}＝{sp['name']}" for sp in spots if sp.get("who"))
+
+    def _height_short(self, f: int) -> tuple[str, str | None]:
+        """枠に出す、打点の高さの一言と色分け。"""
+        if not self._height_known(f):
+            return "調べています…", "muted"
+        high = spike_height.is_high(self.heights[int(f)])
+        if high is None:
+            return "不明", "muted"
+        return ("高打点", "off") if high else ("低打点", None)
 
     def _save(self, relist: bool = True):
         if self.m and self.data is not None:
