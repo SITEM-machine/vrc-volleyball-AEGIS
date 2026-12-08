@@ -136,11 +136,12 @@ def test_vrchat_not_running_or_silent_is_warned(env):
     state, s = env
     state["vrchat"] = False
     r = s.prepare()
-    assert not r.ok and s.osc.sent == []
+    assert not r.ok and s.osc.sent == [] and r.camera_ok is False
     state["vrchat"] = True
     FakeListener.reply = None
     r = s.prepare()
     assert any(level == capture.WARN and "OSC" in text for level, text in r.lines)
+    assert r.camera_ok is False
 
 
 def test_obs_missing(env, monkeypatch):
@@ -170,7 +171,7 @@ def test_start_warns_when_dolly_is_silent(env):
     s.prepare()
     FakeListener.reply = None
     r = s.start()
-    assert state["recording"] and not r.ok
+    assert state["recording"] and not r.ok and r.camera_ok is False
 
 
 def test_first_launch_blocked_by_windows_permission_then_retry(env, monkeypatch):

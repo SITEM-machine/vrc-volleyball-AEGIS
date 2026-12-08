@@ -57,6 +57,9 @@ FIREWALL_HINT = ("Windows の「ネットワークへのアクセスを許可し
 class Report:
     """一括操作の結果。lines は (OK/WARN/NG, 文) の並びで、そのまま画面に出す。"""
     lines: list[tuple[str, str]] = field(default_factory=list)
+    # VRChat のカメラが動いたか。True: 返事があった / False: 返事が無い・VRChat が開いていない /
+    # None: 確かめていない・確かめられない（返事を聞くポート 9001 を他のアプリが使っている）
+    camera_ok: bool | None = None
 
     def add(self, level: str, text: str) -> None:
         self.lines.append((level, text))
@@ -190,12 +193,14 @@ class Session:
     # -------------------------------------------------------------- VRChat
     def _start_camera(self, report: Report) -> None:
         if not vrchat_running():
+            report.camera_ok = False
             report.add(WARN, "VRChat が開いていないので、カメラは動かしていません。"
                              "VRChat でカメラを開いてから、もう一度押してください")
             return
         try:
             path = dolly_json()
         except vrchat.VrchatError as e:
+            report.camera_ok = False
             report.add(NG, str(e))
             return
         send = self.osc.send
@@ -211,8 +216,10 @@ class Session:
             send("/dolly/Play", True)
             playing = heard.wait_for("/dolly/Play", True, timeout=3.0)
             if playing is not None:
+                report.camera_ok = True
                 report.add(OK, "VRChat のカメラをストリームにし、Spout を ON にして、2 視点のパスで再生しました")
             elif heard.available:
+                report.camera_ok = False
                 report.add(WARN, "VRChat から返事がありませんでした。VRChat で OSC が有効か、"
                                  "カメラを開いているかを確かめて、もう一度押してください")
             else:
@@ -266,6 +273,7 @@ class Session:
     def _play_dolly(self, report: Report) -> None:
         """ドリーを頭から再生する。録画の前に呼ぶ。"""
         if not vrchat_running():
+            report.camera_ok = False
             report.add(WARN, "VRChat が開いていないので、ドリーは再生していません")
             return
         with osc.Listener() as heard:
@@ -274,8 +282,10 @@ class Session:
             self.osc.send("/dolly/Play", True)
             playing = heard.wait_for("/dolly/Play", True, timeout=3.0)
         if playing is not None:
+            report.camera_ok = True
             report.add(OK, "VRChat のドリーを再生しました")
         elif heard.available:
+            report.camera_ok = False
             report.add(WARN, "VRChat のドリーから返事がありませんでした。VRChat でカメラが開いているか確かめてください")
         else:
             report.add(WARN, "VRChat のドリーに再生を送りました（動いたかは確かめられません）")

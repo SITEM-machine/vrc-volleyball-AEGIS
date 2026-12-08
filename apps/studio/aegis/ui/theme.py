@@ -19,6 +19,19 @@ RED = "#F0483E"
 BLUE_SOFT = "#E8EEFF"
 RED_SOFT = "#FFE9E7"
 
+GREEN = "#1FA971"
+WARN = "#D99A00"
+
+# ---- 形と余白のきまり（どの画面もこれを使う。数字を画面ごとに書かない）
+PAGE_MARGINS = (32, 24, 32, 20)   # 画面のふち（左・上・右・下）
+CARD_PAD = (20, 16, 20, 16)       # カードの内側
+GAP = 12                          # カードとカード、部品と部品のあいだ
+HEAD_GAP = 14                     # 見出しの帯と中身のあいだ
+RADIUS_CARD = 14                  # カード
+RADIUS_CTRL = 10                  # ボタン・入力欄・カードの中の小さな枠
+CTRL_H = 38                       # ボタン・入力欄の高さ（並べたときに高さがそろう）
+ROUND = 40                        # 丸い再生ボタンの直径
+
 TEAM = {"blue": BLUE, "red": RED}
 TEAM_SOFT = {"blue": BLUE_SOFT, "red": RED_SOFT}
 TEAM_NAME = {"blue": "青チーム", "red": "赤チーム"}
@@ -40,55 +53,50 @@ _CONTROLS = """
 @P QPushButton {
     background: @CARD; color: @TEXT;
     border: 1px solid @LINE;
-    border-radius: 12px;
-    padding: 8px 16px;
+    border-radius: @RC;
+    padding: 0 16px; min-height: @H1;
     font-size: 14px;
 }
 @P QPushButton:hover { border-color: @ACCENT; }
 @P QPushButton:pressed { background: @BG; }
 @P QPushButton:disabled { color: #A9AEBB; background: @CARD; border-color: @LINE; }
 @P QPushButton[kind="primary"] {
-    background: @ACCENT; color: white; border: none; font-weight: 700; font-size: 15px; padding: 12px 22px;
+    background: @ACCENT; color: white; border: none; font-weight: 700; padding: 0 18px; min-height: @H0;
 }
 @P QPushButton[kind="primary"]:hover { background: @ACCENT_DARK; }
 @P QPushButton[kind="primary"]:pressed { background: #CC5612; }
 @P QPushButton[kind="primary"]:disabled { background: #F6C3A6; color: white; }
 @P QPushButton[kind="danger"] {
-    background: @RED; color: white; border: none; font-weight: 700; font-size: 15px; padding: 12px 22px;
+    background: @RED; color: white; border: none; font-weight: 700; padding: 0 18px; min-height: @H0;
 }
 @P QPushButton[kind="danger"]:hover { background: #D63A31; }
 @P QPushButton[kind="danger"]:disabled { background: #F7B5B0; color: white; }
-@P QPushButton[kind="ghost"] { background: transparent; border: none; color: @SUB; padding: 6px 10px; }
-@P QPushButton[kind="ghost"]:hover { color: @TEXT; background: @LINE; border-radius: 8px; }
+@P QPushButton[kind="ghost"] { background: transparent; border: none; color: @SUB; padding: 0 10px; min-height: @H0; border-radius: 8px; }
+@P QPushButton[kind="ghost"]:hover { color: @TEXT; background: @LINE; }
 @P QPushButton[kind="ghost"]:disabled { color: #C3C7D1; background: transparent; }
 @P QPushButton[kind="help"] {
-    background: #FFF0E6; color: @ACCENT_DARK; border: 1px solid #FFD2B5; border-radius: 15px;
-    padding: 7px 16px; font-size: 14px; font-weight: 700;
+    background: #FFF0E6; color: @ACCENT_DARK; border: 1px solid #FFD2B5; border-radius: @PILL;
+    padding: 0 16px; font-weight: 700;
 }
 @P QPushButton[kind="help"]:hover { border-color: @ACCENT; }
 @P QPushButton[kind="help"]:pressed { background: #FFE2CF; }
 @P QPushButton[kind="round"] {
-    background: @ACCENT; color: white; border: none; border-radius: 26px; padding: 0; font-size: 20px;
+    background: @ACCENT; color: white; border: none; border-radius: @ROUNDR; padding: 0; min-height: 0;
 }
 @P QPushButton[kind="round"]:hover { background: @ACCENT_DARK; }
-@P QPushButton[kind="nav"] {
-    border-radius: 22px; min-height: 44px; padding: 0 18px; font-size: 14px;
-}
-@P QPushButton[kind="toggle"] {
-    border-radius: 18px; padding: 8px 16px; font-size: 14px;
-}
+@P QPushButton[kind="toggle"] { border-radius: @PILL; padding: 0 16px; }
 @P QPushButton[kind="toggle"]:checked { background: @TEXT; color: white; border-color: @TEXT; font-weight: 700; }
 @P QPushButton[kind="toggle"][team="blue"]:checked { background: @BLUE; border-color: @BLUE; }
 @P QPushButton[kind="toggle"][team="red"]:checked { background: @RED; border-color: @RED; }
 @P QPushButton[kind="toggle"]:checked:disabled { background: #9DA2B0; border-color: #9DA2B0; color: white; }
 
 @P QLineEdit {
-    background: @CARD; color: @TEXT; border: 1px solid @LINE; border-radius: 10px; padding: 10px 12px; font-size: 15px;
+    background: @CARD; color: @TEXT; border: 1px solid @LINE; border-radius: @RC; padding: 0 12px; min-height: @H1; font-size: 14px;
     selection-background-color: @ACCENT; selection-color: white;
 }
 @P QLineEdit:focus { border-color: @ACCENT; }
 @P QPlainTextEdit {
-    background: @CARD; color: @TEXT; border: 1px solid @LINE; border-radius: 10px; padding: 8px 10px; font-size: 15px;
+    background: @CARD; color: @TEXT; border: 1px solid @LINE; border-radius: @RC; padding: 8px 10px; font-size: 14px;
     selection-background-color: @ACCENT; selection-color: white;
 }
 @P QPlainTextEdit:focus { border-color: @ACCENT; }
@@ -98,13 +106,13 @@ _CONTROLS = """
 }
 @P QProgressBar::chunk { background: @ACCENT; border-radius: 4px; }
 
-@P QMenu { background: @CARD; color: @TEXT; border: 1px solid @LINE; border-radius: 10px; padding: 6px; }
+@P QMenu { background: @CARD; color: @TEXT; border: 1px solid @LINE; border-radius: @RC; padding: 6px; }
 @P QMenu::item { padding: 8px 28px 8px 28px; border-radius: 6px; background: transparent; color: @TEXT; }
 @P QMenu::item:selected { background: #FFF0E6; color: @TEXT; }
 @P QMenu::item:disabled { color: @SUB; }
 @P QMenu::separator { height: 1px; background: @LINE; margin: 4px 8px; }
 
-@P QComboBox { background: @CARD; color: @TEXT; border: 1px solid @LINE; border-radius: 10px; padding: 6px 10px; }
+@P QComboBox { background: @CARD; color: @TEXT; border: 1px solid @LINE; border-radius: @RC; padding: 0 12px; min-height: @H1; }
 @P QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: center right; width: 24px; border: none; background: transparent; }
 @P QComboBox::down-arrow { image: url(@CHEVRON); width: 12px; height: 8px; }
 @P QComboBox QAbstractItemView {
@@ -123,6 +131,9 @@ def _controls(prefix: str) -> str:
     for k in ("ACCENT_DARK", "ACCENT", "CARD", "TEXT", "LINE", "SUB", "BLUE", "RED", "BG"):
         out = out.replace("@" + k, globals()[k])
     out = out.replace("@CHEVRON", _CHEVRON)
+    # 高さ: 枠線のある部品は上下 1px ずつ引く。丸みはきまりの値
+    out = (out.replace("@H1", f"{CTRL_H - 2}px").replace("@H0", f"{CTRL_H}px").replace("@RC", f"{RADIUS_CTRL}px")
+           .replace("@PILL", f"{CTRL_H // 2 - 1}px").replace("@ROUNDR", f"{ROUND // 2 - 1}px"))
     out = out.replace("@P ", prefix)
     return out
 
@@ -137,15 +148,16 @@ QWidget {{
     font-size: 14px;
 }}
 QLabel {{ background: transparent; }}
-QLabel[role="title"] {{ font-size: 26px; font-weight: 700; }}
-QLabel[role="h2"] {{ font-size: 18px; font-weight: 700; }}
+QLabel[role="title"] {{ font-size: 24px; font-weight: 700; }}
+QLabel[role="h2"] {{ font-size: 17px; font-weight: 700; }}
+QLabel[role="field"] {{ font-size: 14px; font-weight: 700; }}
 QLabel[role="sub"] {{ color: {SUB}; font-size: 13px; }}
 QLabel[role="big"] {{ font-size: 34px; font-weight: 800; }}
 
 QFrame[role="card"] {{
     background: {CARD};
     border: 1px solid {LINE};
-    border-radius: 16px;
+    border-radius: {RADIUS_CARD}px;
 }}
 QFrame[role="card"] QWidget {{ background: transparent; }}
 QFrame[role="card"]:hover[clickable="true"] {{ border: 2px solid {ACCENT}; }}

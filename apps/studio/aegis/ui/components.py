@@ -10,7 +10,7 @@ from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSiz
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout, QPushButton, QSizePolicy, QSlider, QStyle,
-    QStyleOptionSlider, QWidget,
+    QStyleOptionSlider, QVBoxLayout, QWidget,
 )
 
 from . import icons, theme
@@ -40,7 +40,7 @@ def button(text: str, kind: str | None = None, slot=None, tip: str | None = None
     if tip:
         b.setToolTip(tip)
     if kind == "round":
-        b.setFixedSize(52, 52)
+        b.setFixedSize(theme.ROUND, theme.ROUND)
     if icon:
         set_icon(b, icon)
     if icon_right:
@@ -77,6 +77,92 @@ def restyle(w: QWidget) -> None:
     w.update()
 
 
+def page_root(w: QWidget) -> QVBoxLayout:
+    """画面の外枠。ふちの余白と、見出しの帯から中身までの間をきまりの値にする。"""
+    root = QVBoxLayout(w)
+    root.setContentsMargins(*theme.PAGE_MARGINS)
+    root.setSpacing(theme.HEAD_GAP)
+    return root
+
+
+class PageHeader(QWidget):
+    """画面のいちばん上の帯。どの画面も同じ形にする:
+    左から「← 戻る先」（あれば）・題・（右へ寄せて）操作ボタン。題の下に一行の説明（あれば）。
+    戻るボタンは self.back、説明は self.sub。"""
+
+    def __init__(self, title: str, sub: str = "", back: tuple[str, object] | None = None,
+                 actions: list[QWidget] | None = None, parent=None):
+        super().__init__(parent)
+        # 説明は題の真下（戻るボタンの右）にそろえる
+        g = QGridLayout(self)
+        g.setContentsMargins(0, 0, 0, 0)
+        g.setHorizontalSpacing(8)
+        g.setVerticalSpacing(2)
+        self.back: QPushButton | None = None
+        if back:
+            self.back = button(back[0], "ghost", back[1], icon="arrow-left")
+            g.addWidget(self.back, 0, 0)
+        self.title = label(title, "title")
+        g.addWidget(self.title, 0, 1)
+        acts = QHBoxLayout()
+        acts.setContentsMargins(0, 0, 0, 0)
+        acts.setSpacing(8)
+        for a in actions or []:
+            acts.addWidget(a)
+        g.addLayout(acts, 0, 3)
+        g.setColumnStretch(2, 1)
+        self.sub = label(sub, "sub", wrap=True)
+        self.sub.setVisible(bool(sub))
+        g.addWidget(self.sub, 1, 1, 1, 3)
+
+
+def card_row(card: QFrame, vertical: bool = False) -> QHBoxLayout | QVBoxLayout:
+    """カードの中の並び。内側の余白と間をきまりの値にする。"""
+    lay = QVBoxLayout(card) if vertical else QHBoxLayout(card)
+    lay.setContentsMargins(*theme.CARD_PAD)
+    lay.setSpacing(theme.GAP)
+    return lay
+
+
+class StepBadge(QLabel):
+    """手順の番号の丸。todo（オレンジ）・blocked（灰色）・done（緑に ✓）。"""
+
+    SIZE = 28
+
+    def __init__(self, number: int, parent=None):
+        super().__init__(parent)
+        self.number = number
+        self.setFixedSize(self.SIZE, self.SIZE)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.set_state("todo")
+
+    def set_state(self, state: str) -> None:
+        r = self.SIZE // 2
+        if state == "done":
+            self.setText("")
+            self.setPixmap(icons.pixmap("check", "white", 16))
+            self.setStyleSheet(f"background: {theme.GREEN}; border-radius: {r}px;")
+            return
+        self.setPixmap(QPixmap())
+        self.setText(str(self.number))
+        bg = "#C3C7D1" if state == "blocked" else theme.ACCENT
+        self.setStyleSheet(f"background: {bg}; color: white; border-radius: {r}px; font-size: 14px; font-weight: 800;")
+
+
+def step_title(number: int, text: str, stretch: bool = True) -> tuple[QHBoxLayout, StepBadge, QLabel]:
+    """番号の丸 + 見出し（手順のカードの頭）。"""
+    row = QHBoxLayout()
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(10)
+    badge = StepBadge(number)
+    row.addWidget(badge)
+    t = label(text, "h2")
+    row.addWidget(t)
+    if stretch:
+        row.addStretch(1)
+    return row, badge, t
+
+
 class Card(QFrame):
     clicked = Signal()
 
@@ -98,7 +184,7 @@ class Card(QFrame):
 
 
 
-GAP_TONE = {"ok": "#1E9E5A", "off": theme.ACCENT_DARK, "muted": theme.SUB}
+GAP_TONE = {"ok": theme.GREEN, "off": theme.ACCENT_DARK, "muted": theme.SUB}
 
 
 def gap_tone(text: str) -> str:
@@ -122,7 +208,7 @@ class GapCard(QFrame):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.setStyleSheet(
-            f"QFrame#gapCard {{ background: {theme.CARD}; border: 1px solid {theme.LINE}; border-radius: 12px; }}"
+            f"QFrame#gapCard {{ background: {theme.CARD}; border: 1px solid {theme.LINE}; border-radius: {theme.RADIUS_CTRL}px; }}"
             f"QFrame#gapCard:hover {{ border-color: {theme.ACCENT}; }}"
             f"QFrame#gapCard QLabel {{ background: transparent; border: none; }}"
             f"QFrame#gapDivider {{ background: {theme.LINE}; border: none; }}"
@@ -187,9 +273,9 @@ class Callout(QWidget):
         lay.addWidget(self.text)
         ok = QPushButton("わかった")
         ok.setCursor(Qt.CursorShape.PointingHandCursor)
-        ok.setStyleSheet("QPushButton { background: white; color: %s; border: none; border-radius: 8px;"
-                         " padding: 6px 12px; font-weight: 700; } QPushButton:hover { background: %s; }"
-                         % (theme.ACCENT_DARK, theme.BG))
+        ok.setStyleSheet("QPushButton { background: white; color: %s; border: none; border-radius: %dpx;"
+                         " padding: 6px 12px; min-height: 0; font-weight: 700; } QPushButton:hover { background: %s; }"
+                         % (theme.ACCENT_DARK, theme.RADIUS_CTRL, theme.BG))
         ok.clicked.connect(self.dismiss)
         lay.addWidget(ok)
         self._timer = QTimer(self)

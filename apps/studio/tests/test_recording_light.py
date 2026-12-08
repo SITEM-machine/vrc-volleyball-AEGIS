@@ -196,3 +196,35 @@ def test_recording_asks_obs_only_every_few_seconds(qapp, monkeypatch):
         page._tick()
     assert len(polls) == 10 // 5
     page.shutdown()
+
+
+def test_asks_before_recording_when_camera_is_silent(qapp, monkeypatch):
+    """VRChat のカメラから返事が無いときは、② に注意を出し、録画を始める前に確かめる。"""
+    page, _q = _capture_page(monkeypatch)
+    ran = []
+    monkeypatch.setattr(page, "_run", lambda name, fn, *a: ran.append(name))
+    page._set_status(capture.Status(True, True, False))
+    asked = []
+    No, Yes = QtWidgets.QMessageBox.StandardButton.No, QtWidgets.QMessageBox.StandardButton.Yes
+    answer = [No]
+    monkeypatch.setattr(QtWidgets.QMessageBox, "question", lambda *a, **k: (asked.append(1), answer[0])[1])
+
+    page._camera_ok = True  # 返事があった: 聞かずに始める
+    page._toggle_record()
+    assert ran == ["start"] and asked == []
+
+    page._camera_ok = False
+    page._render()
+    assert not page.rec_cam.isHidden()
+    page._toggle_record()  # 「いいえ」: 始めない
+    assert ran == ["start"] and asked == [1]
+    answer[0] = Yes
+    page._toggle_record()  # 「はい」: そのまま録画する
+    assert ran == ["start", "start"]
+
+    page._camera_ok = None  # 確かめられない（ポート 9001 が使われている）ときは今までどおり
+    page._render()
+    assert page.rec_cam.isHidden()
+    page._toggle_record()
+    assert ran == ["start", "start", "start"] and asked == [1, 1]
+    page.shutdown()

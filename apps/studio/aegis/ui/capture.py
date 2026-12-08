@@ -11,17 +11,17 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtWidgets import QHBoxLayout, QMessageBox, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QMessageBox, QScrollArea, QVBoxLayout, QWidget
 
 from .. import capture, obs
 from . import icons, theme
-from .components import Card, button, label
+from .components import Card, PageHeader, button, card_row, label, page_root, step_title
 from .setup import GREEN, VRC_PLUS_NOTE
 
 log = logging.getLogger(__name__)
 
 # 結果の印。文字の ✓ ✗ はフォントで形が変わるので、アイコンの画像にする
-_MARK = {capture.OK: ("check", GREEN), capture.WARN: ("circle-alert", "#D99A00"), capture.NG: ("x", theme.RED)}
+_MARK = {capture.OK: ("check", GREEN), capture.WARN: ("circle-alert", theme.WARN), capture.NG: ("x", theme.RED)}
 
 
 # 状態を OBS に聞く間隔（秒）。録画中の経過時間は手元の時計で 1 秒ごとに進め、OBS には時々だけ聞いて合わせる
@@ -59,38 +59,31 @@ class CapturePage(QWidget):
         self._status = capture.Status(False, False, False)
         self._status_at = time.monotonic()  # _status を受け取った時刻（録画の経過時間を手元で進める基準）
         self._saved: list[Path] = []
+        self._camera_ok: bool | None = None  # 最後に確かめた VRChat のカメラの返事（capture.Report.camera_ok）
         self._ticks = 0
         self._shown: dict[str, object] = {}  # 画面に出した値（変わったときだけ描き直す）
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(36, 28, 36, 20)
-        head = QHBoxLayout()
-        col = QVBoxLayout()
-        col.addWidget(label("試合を録画する", "title"))
-        col.addWidget(label("OBS の録画と VRChat のカメラを、ここからまとめて操作します。"
-                            "上から順に押してください。", "sub", wrap=True))
-        head.addLayout(col, 1)
+        root = page_root(self)
         # 録画のあいだはほかの画面へ移れないようにする（ほかの画面の処理を走らせず、VRChat と OBS を軽く保つ）
         self.b_setup_head = button("撮影の準備", "ghost", lambda: win.show_setup("capture"))
-        self.b_home = button("ホームへ", "ghost", win.show_home, icon="arrow-left")
-        head.addWidget(self.b_setup_head)
-        head.addWidget(self.b_home)
-        root.addLayout(head)
-        root.addSpacing(16)
+        header = PageHeader("試合を録画する", "OBS の録画と VRChat のカメラを、ここからまとめて操作します。",
+                            back=("ホームへ", win.show_home), actions=[self.b_setup_head])
+        self.b_home = header.back
+        root.addWidget(header)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         inner = QWidget()
         lay = QVBoxLayout(inner)
-        lay.setSpacing(14)
+        lay.setSpacing(theme.GAP)
         lay.setContentsMargins(0, 0, 0, 0)
 
         # 撮影の準備がまだのとき（初めての人）は、まずそちらへ案内する
         self.need_setup = Card()
-        nl = QHBoxLayout(self.need_setup)
-        nl.setContentsMargins(22, 18, 22, 18)
+        nl = card_row(self.need_setup)
         nc = QVBoxLayout()
+        nc.setSpacing(2)
         nc.addWidget(label("先に、撮影の準備が要ります（最初の 1 回だけ）", "h2"))
         self.need_setup_text = label("", "sub", wrap=True)
         nc.addWidget(self.need_setup_text)
@@ -100,29 +93,31 @@ class CapturePage(QWidget):
         self.need_setup.set_selected(True)  # オレンジの枠で目立たせる
         lay.addWidget(self.need_setup)
 
-        # 先に VRChat の中でしておくこと（OSC には無い操作）
+        # 撮影のたびに VRChat の中で確かめること（OSC には無い操作）。ふだんドリーを使う人は設定を
+        # 変えていることがあるので、最初の 1 回だけにせず毎回の確かめとして並べる
         before = Card()
-        bl = QVBoxLayout(before)
-        bl.setContentsMargins(22, 18, 22, 18)
-        bl.addWidget(label("はじめに VRChat でしておくこと", "h2"))
+        bl = card_row(before, vertical=True)
+        bl.setSpacing(4)
+        bl.addWidget(label("撮影のたびに VRChat で確かめること", "h2"))
+        dot = icons.img_tag("circle-check-big", theme.SUB, 14)
         note = label(
-            "<b>最初の 1 回だけ</b>：VRChat の設定で <b>OSC</b> を有効にし、カメラドリーの <b>ストリーミング</b> を "
-            "<b>複数</b>、カメラの <b>アンカー</b> を <b>ワールド</b> にしておきます。<br>"
-            "<b>撮影のたび</b>：VRC Volleyball のワールドに入り、<b>カメラを開いておきます</b>"
-            "（VRChat の OSC にはカメラを開く操作が無いため、ここだけは手で開きます）。"
-            + VRC_PLUS_NOTE, "sub", wrap=True)
+            "&nbsp;&nbsp;&nbsp;&nbsp;".join(f"{dot}&nbsp;{t}" for t in (
+                "VRC Volleyball のワールドで<b>カメラを開く</b>", "設定で <b>OSC</b> が有効",
+                "ドリーの<b>ストリーミング</b>が<b>複数</b>", "カメラの<b>アンカー</b>が<b>ワールド</b>"))
+            + "<br>カメラを開く操作と上の設定はアプリからできないため、VRChat の中で行います。" + VRC_PLUS_NOTE,
+            "sub", wrap=True)
         note.setTextFormat(Qt.TextFormat.RichText)
         bl.addWidget(note)
         lay.addWidget(before)
 
         # ① 準備
         self.prep = Card()
-        pl = QHBoxLayout(self.prep)
-        pl.setContentsMargins(22, 18, 22, 18)
+        pl = card_row(self.prep)
         pc = QVBoxLayout()
-        pc.addWidget(label("① 録画できる状態にする", "h2"))
-        self.prep_text = label("OBS を AEGIS の設定で開き、VRChat のカメラをストリームにして Spout を ON にし、"
-                               "見下ろしと横の 2 視点のパスを読み込んで再生します。", "sub", wrap=True)
+        pc.setSpacing(4)
+        pc.addLayout(step_title(1, "準備")[0])
+        self.prep_text = label("OBS を AEGIS の設定で開き、VRChat のカメラを Spout で流して、2 視点のパスを再生します。",
+                               "sub", wrap=True)
         self.prep_text.setTextFormat(Qt.TextFormat.RichText)
         pc.addWidget(self.prep_text)
         pl.addLayout(pc, 1)
@@ -132,20 +127,27 @@ class CapturePage(QWidget):
 
         # ② 録画
         self.rec = Card()
-        rl = QHBoxLayout(self.rec)
-        rl.setContentsMargins(22, 18, 22, 18)
+        rl = card_row(self.rec)
         rc = QVBoxLayout()
-        rc.addWidget(label("② 録画", "h2"))
+        rc.setSpacing(4)
+        rc.addLayout(step_title(2, "録画")[0])
         self.rec_state = label("", wrap=True)
         self.rec_saved = label("", "sub", wrap=True)
         rc.addWidget(self.rec_state)
         rc.addWidget(self.rec_saved)
-        self.rec_lock = label("録画のあいだは AEGIS を軽くするため、解析を休み、ほかの画面へは移れません。"
-                              "録画を止めると元に戻ります。", "sub", wrap=True)
+        self.rec_lock = label("録画のあいだは AEGIS を軽くするため、解析を休み、ほかの画面へは移れません。",
+                              "sub", wrap=True)
         self.rec_lock.setVisible(False)
         rc.addWidget(self.rec_lock)
+        # VRChat のカメラから返事が無いとき（開いていないなど）。録画を始める前に確認も出す
+        self.rec_cam = label(f"{icons.img_tag('circle-alert', theme.WARN)}&nbsp;VRChat のカメラから返事がありません。"
+                             "カメラを開いてから ① をもう一度押してください", wrap=True)
+        self.rec_cam.setTextFormat(Qt.TextFormat.RichText)
+        self.rec_cam.setStyleSheet(f"color: {theme.WARN}; font-weight: 700;")
+        self.rec_cam.setVisible(False)
+        rc.addWidget(self.rec_cam)
         self.rec_note = label("", wrap=True)
-        self.rec_note.setStyleSheet("color: #D99A00;")
+        self.rec_note.setStyleSheet(f"color: {theme.WARN};")
         self.rec_note.setVisible(False)
         rc.addWidget(self.rec_note)
         rl.addLayout(rc, 1)
@@ -158,11 +160,11 @@ class CapturePage(QWidget):
 
         # ③ 終える
         self.end = Card()
-        el = QHBoxLayout(self.end)
-        el.setContentsMargins(22, 18, 22, 18)
+        el = card_row(self.end)
         ec = QVBoxLayout()
-        ec.addWidget(label("③ 撮影を終える", "h2"))
-        self.end_text = label("録画中なら止めてから、VRChat のドリーを止めてカメラを閉じ、OBS を終了します。", "sub", wrap=True)
+        ec.setSpacing(4)
+        ec.addLayout(step_title(3, "撮影を終える")[0])
+        self.end_text = label("録画を止め、VRChat のドリーとカメラを閉じ、OBS を終了します。", "sub", wrap=True)
         self.end_text.setTextFormat(Qt.TextFormat.RichText)
         ec.addWidget(self.end_text)
         el.addLayout(ec, 1)
@@ -222,11 +224,14 @@ class CapturePage(QWidget):
             self._set_status(result)
         elif name == "prepare":
             log.info("撮影の準備: %s", result.lines)
+            self._camera_ok = result.camera_ok
             self.prep_text.setText(report_html(result))
             self._poll()
         elif name in ("start", "stop"):
             if name == "start":
                 log.info("録画をはじめる: %s", result.lines)
+                if result.camera_ok is not None:
+                    self._camera_ok = result.camera_ok
                 warns = [t for level, t in result.lines if level != capture.OK]
                 self.rec_note.setText("　".join(f"! {t}" for t in warns))
                 self.rec_note.setVisible(bool(warns))
@@ -252,6 +257,12 @@ class CapturePage(QWidget):
         if self._status.recording:
             self._run("stop", self.session.stop)
         else:
+            if self._camera_ok is False and QMessageBox.question(
+                    self, "試合を録画する",
+                    "VRChat のカメラから返事がありません（カメラが開いていない、OSC が無効など）。\n"
+                    "このまま録画すると、カメラの映像が入らないことがあります。\n\nこのまま録画しますか？",
+            ) != QMessageBox.StandardButton.Yes:
+                return
             self._run("start", self.session.start)
 
     def _finish(self) -> None:
@@ -310,6 +321,7 @@ class CapturePage(QWidget):
         for b in (self.b_home, self.b_setup_head, self.b_setup):
             self._set(f"lock{id(b)}", locked, lambda v, b=b: (b.setEnabled(not v), b.setToolTip(tip if v else "")))
         self._set("lock_note", locked, self.rec_lock.setVisible)
+        self._set("cam_note", self._camera_ok is False and not st.recording, self.rec_cam.setVisible)
         doing = {"prepare": "準備しています…（OBS が開くまで少し待ちます。初めてのときは、Windows の"
                              "「ネットワークへのアクセスを許可」の確認が出たら「許可」を押してください）",
                  "start": "VRChat のドリーを再生してから、録画を始めています…",
@@ -331,12 +343,12 @@ class CapturePage(QWidget):
             text = f"{icons.img_tag('circle', theme.RED, 14)}&nbsp;録画中　{fmt_duration(ms)}"
             style = f"color: {theme.RED}; font-weight: 800; font-size: 18px;"
         elif st.connected:
-            text = "止まっています。「録画をはじめる」で撮り始めます。何度でも撮り直せます"
+            text = "止まっています（何度でも撮り直せます）"
             style = f"color: {theme.TEXT}; font-weight: 700;"
         elif st.obs_running:
-            text, style = "OBS は開いていますが、まだつながっていません。① を押してください", f"color: {theme.SUB}; font-weight: 700;"
+            text, style = "OBS につながっていません。① を押してください", f"color: {theme.SUB}; font-weight: 700;"
         else:
-            text, style = "OBS が開いていません。① を押すと開きます", f"color: {theme.SUB}; font-weight: 700;"
+            text, style = "OBS が開いていません。① で開きます", f"color: {theme.SUB}; font-weight: 700;"
         self._set("state_text", text, self.rec_state.setText)
         self._set("state_style", style, self.rec_state.setStyleSheet)
         if self._saved:
@@ -351,8 +363,7 @@ class CapturePage(QWidget):
             return
         left = obs.readiness().remaining
         self.need_setup_text.setText(
-            f"録画には OBS Studio と、AEGIS 用の設定が要ります。あと {left} つの手順で準備ができます。"
-            "済んだら、ここへ戻って録画を始めます。")
+            f"OBS Studio と AEGIS 用の設定が要ります（あと {left} 手順）。")
         self.need_setup.setVisible(left > 0)
 
     def showEvent(self, e):

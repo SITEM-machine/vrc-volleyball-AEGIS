@@ -245,7 +245,7 @@ class RallyCard(Card):
         self.idx = idx
         scorer = r.get("scorer")
         color = theme.TEAM.get(scorer or "", theme.SUB)
-        self.setStyleSheet(f"QFrame[role='card'] {{ border-left: 6px solid {color}; border-radius: 12px; }}")
+        self.setStyleSheet(f"QFrame[role='card'] {{ border-left: 6px solid {color}; border-radius: {theme.RADIUS_CTRL}px; }}")
         lay = QHBoxLayout(self)
         lay.setContentsMargins(12, 8, 12, 8)
         lay.setSpacing(10)
@@ -310,8 +310,9 @@ class ReviewPage(QWidget):
         self.cards: list[RallyCard] = []
 
         root = QVBoxLayout(self)
+        # 見直しは映像・ボード・一覧を広く取りたいので、ふちだけ他の画面より狭くする
         root.setContentsMargins(20, 14, 20, 16)
-        root.setSpacing(12)
+        root.setSpacing(theme.GAP)
 
         # ---- 上の帯
         top = QHBoxLayout()
@@ -330,7 +331,7 @@ class ReviewPage(QWidget):
         root.addLayout(top)
 
         body = QHBoxLayout()
-        body.setSpacing(16)
+        body.setSpacing(theme.GAP + 4)
         root.addLayout(body, 1)
 
         # ---- 左: ラリー
@@ -374,17 +375,17 @@ class ReviewPage(QWidget):
 
         ctl = QHBoxLayout()
         ctl.setSpacing(10)
-        ctl.addWidget(button("前のラリー", "nav", self._prev_rally, "前のラリー（↑）", icon="chevron-left"))
+        ctl.addWidget(button("前のラリー", None, self._prev_rally, "前のラリー（↑）", icon="chevron-left"))
         self.play_btn = button("", "round", self._toggle_play, "再生 / 停止（スペース）", icon="play")
         ctl.addWidget(self.play_btn)
         ctl.addWidget(button("", "round", self._replay, "このラリーをはじめから再生（R）", icon="rotate-ccw"))
-        ctl.addWidget(button("次のラリー", "nav", self._next_rally, "次のラリー（↓）", icon="chevron-right", icon_right=True))
-        self.speed_btn = button("1×", "nav", self._cycle_speed, "再生の速さ")
+        ctl.addWidget(button("次のラリー", None, self._next_rally, "次のラリー（↓）", icon="chevron-right", icon_right=True))
+        self.speed_btn = button("1×", None, self._cycle_speed, "再生の速さ")
         ctl.addWidget(self.speed_btn)
         # ON/OFF の表示はまとめて 1 つのプルダウンに入れる（項目は VIEW_TOGGLES に足すだけで増やせる）
         self.shown = {t.key: settings.flag(t.flag, t.default) for t in VIEW_TOGGLES}
         self.view.show_overlay = self.shown["overlay"]
-        self.view_btn = button("", "nav", self._view_menu, VIEW_MENU_TIP)
+        self.view_btn = button("", None, self._view_menu, VIEW_MENU_TIP)
         self.view_btn.setIcon(layers_icon())
         # 開く印（下向きの山形）は、文字の ▾ ではなくアイコン画像をボタンの右端に置く
         self.view_btn.setStyleSheet("QPushButton { padding-right: 40px; }")  # 子のアイコンには効かせない
@@ -405,7 +406,7 @@ class ReviewPage(QWidget):
         main.addLayout(ctl)
 
         lower = QHBoxLayout()
-        lower.setSpacing(14)
+        lower.setSpacing(theme.GAP)
         board_card = Card()
         bl = QVBoxLayout(board_card)
         bl.setContentsMargins(10, 10, 10, 10)
@@ -415,7 +416,7 @@ class ReviewPage(QWidget):
 
         self.detail = Card()
         dl = QVBoxLayout(self.detail)
-        dl.setContentsMargins(18, 14, 18, 14)
+        dl.setContentsMargins(*theme.CARD_PAD)
         dl.setSpacing(8)
         dh = QHBoxLayout()
         self.d_title = label("ラリーを選んでください", "h2")
@@ -1054,7 +1055,7 @@ class ReviewPage(QWidget):
             chip.setCursor(Qt.CursorShape.PointingHandCursor)
             chip.setStyleSheet(
                 f"QPushButton {{ background: {theme.TEAM_SOFT.get(team, theme.BG)}; color: {theme.TEXT};"
-                f" border: 1px solid {theme.TEAM.get(team, theme.LINE)}; border-radius: 12px; padding: 6px 12px; font-size: 13px; }}"
+                f" border: 1px solid {theme.TEAM.get(team, theme.LINE)}; border-radius: {theme.RADIUS_CTRL}px; padding: 6px 12px; min-height: 0; font-size: 13px; }}"
                 f"QPushButton:hover {{ border-width: 2px; }}"
             )
             tip = f"{fmt_time(p['frame'], m.fps)}　{court.mas_label(p.get('x'), p.get('y'))}"

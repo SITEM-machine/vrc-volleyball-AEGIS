@@ -230,7 +230,7 @@ class Shooter:
         from PySide6.QtWidgets import QLabel
 
         before = next(w for w in c.findChildren(type(c.prep))
-                      if any(lb.text().startswith("はじめに VRChat") for lb in w.findChildren(QLabel)))
+                      if any(lb.text().startswith("撮影のたびに VRChat") for lb in w.findChildren(QLabel)))
         self.shot("capture_idle.png", capture_before=before, capture_prep=c.b_prep)
         rep = capture.Report()
         rep.add(capture.OK, "OBS を AEGIS の設定で開きました")

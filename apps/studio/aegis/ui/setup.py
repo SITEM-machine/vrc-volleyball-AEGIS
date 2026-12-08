@@ -16,13 +16,13 @@ from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPu
 
 from .. import obs, recording_check, vrchat
 from . import icons, theme
-from .components import Card, button, label
+from .components import Card, PageHeader, StepBadge, button, card_row, label, page_root
 
 log = logging.getLogger(__name__)
 
-GREEN = "#1FA971"
+GREEN = theme.GREEN
 # カメラドリーは VRChat+ の機能（ADR 0202）
-VRC_PLUS_NOTE = "<p style='margin-top:6px;'><b>※ カメラドリーを使うには VRChat+ への加入が必要です。</b></p>"
+VRC_PLUS_NOTE = "<br><b>※ カメラドリーは VRChat+ の機能です。</b>"
 
 
 class _Step(Card):
@@ -31,24 +31,23 @@ class _Step(Card):
     def __init__(self, number: int, title: str):
         super().__init__()
         self.number = number
-        row = QHBoxLayout(self)
-        row.setContentsMargins(22, 18, 22, 18)
-        row.setSpacing(18)
-        self.badge = QLabel()
-        self.badge.setFixedSize(38, 38)
-        self.badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        row = card_row(self)
+        self.badge = StepBadge(number)
         row.addWidget(self.badge, 0, Qt.AlignmentFlag.AlignTop)
         col = QVBoxLayout()
-        col.setSpacing(4)
+        col.setSpacing(2)
+        # 見出しと状態は 1 行に並べる（「OBS Studio を入れる　入っています」）
+        head = QHBoxLayout()
+        head.setSpacing(10)
         self.title = label(title, "h2")
         self.state = label("", wrap=True)
+        head.addWidget(self.title)
+        head.addWidget(self.state, 1)
+        col.addLayout(head)
         self.detail = label("", "sub", wrap=True)
         self.detail.setTextFormat(Qt.TextFormat.RichText)
         self.detail.setOpenExternalLinks(True)
-        col.addWidget(self.title)
-        col.addWidget(self.state)
         col.addWidget(self.detail)
-        col.addStretch()
         row.addLayout(col, 1)
         self.actions = QHBoxLayout()
         self.actions.setSpacing(8)
@@ -59,16 +58,9 @@ class _Step(Card):
         return b
 
     def set_state(self, done: bool, state: str, detail: str = "", blocked: bool = False) -> None:
-        if done:
-            self.badge.setPixmap(icons.pixmap("check", "white", 22))
-            self.badge.setStyleSheet(f"background: {GREEN}; border-radius: 19px;")
-            self.state.setStyleSheet(f"color: {GREEN}; font-weight: 700;")
-        else:
-            bg = "#C3C7D1" if blocked else theme.ACCENT
-            self.badge.setText(str(self.number))
-            self.badge.setStyleSheet(
-                f"background: {bg}; color: white; border-radius: 19px; font-size: 16px; font-weight: 800;")
-            self.state.setStyleSheet(f"color: {theme.SUB if blocked else theme.TEXT}; font-weight: 700;")
+        self.badge.set_state("done" if done else "blocked" if blocked else "todo")
+        color = GREEN if done else theme.SUB if blocked else theme.TEXT
+        self.state.setStyleSheet(f"color: {color}; font-weight: 700;")
         self.state.setText(state)
         self.detail.setText(detail)
         self.detail.setVisible(bool(detail))
@@ -102,28 +94,21 @@ class SetupPage(QWidget):
     def __init__(self, win):
         super().__init__()
         self.win = win
-        root = QVBoxLayout(self)
-        root.setContentsMargins(36, 28, 36, 20)
-        head = QHBoxLayout()
-        col = QVBoxLayout()
-        col.addWidget(label("撮影の準備", "title"))
-        col.addWidget(label("上から順に進めると、AEGIS に取り込める形で試合を録画できるようになります。"
-                            "済んだ手順には ✓ が付きます。", "sub", wrap=True))
-        head.addLayout(col, 1)
-        head.addWidget(button("再チェック", "ghost", self.refresh, icon="rotate-cw",
-                              tip="OBS や Spout2 を入れ終えたら押してください。手順の状態を調べ直し、済んだ手順に ✓ を付けます"))
-        self.b_back = button("ホームへ", "ghost", self._go_back, icon="arrow-left")
-        head.addWidget(self.b_back)
+        root = page_root(self)
+        recheck = button("再チェック", "ghost", self.refresh, icon="rotate-cw",
+                         tip="OBS や Spout2 を入れ終えたら押してください。手順の状態を調べ直し、済んだ手順に ✓ を付けます")
+        self.header = PageHeader("撮影の準備", "上から順に進めると録画できるようになります。済んだ手順には ✓ が付きます。",
+                                 back=("ホームへ", self._go_back), actions=[recheck])
+        self.b_back = self.header.back
         self._back = "home"
-        root.addLayout(head)
-        root.addSpacing(16)
+        root.addWidget(self.header)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         inner = QWidget()
         steps = QVBoxLayout(inner)
-        steps.setSpacing(14)
+        steps.setSpacing(theme.GAP)
         steps.setContentsMargins(0, 0, 0, 0)
 
         self.s_obs = _Step(1, "OBS Studio を入れる")
@@ -147,8 +132,7 @@ class SetupPage(QWidget):
             steps.addWidget(s)
 
         self.done = Card()
-        dl = QHBoxLayout(self.done)
-        dl.setContentsMargins(22, 18, 22, 18)
+        dl = card_row(self.done)
         self.done_text = label("", wrap=True)
         dl.addWidget(self.done_text, 1)
         self.b_launch = button("OBS を開く", "primary", self._launch)
@@ -168,8 +152,7 @@ class SetupPage(QWidget):
         else:
             self.s_obs.set_state(
                 False, "まだ入っていません",
-                "VRChat の画面を録画する無料のソフトです。入手ページで「Windows」を選んで落とし、"
-                "インストーラーを実行してください。入れ終わったらこの画面に戻ると、自動で ✓ が付きます。")
+                "VRChat の画面を録画する無料のソフトです。入手ページで「Windows」版を落として入れてください。")
         self.b_obs.setVisible(r.exe is None)
 
         if r.spout:
@@ -179,14 +162,14 @@ class SetupPage(QWidget):
         else:
             self.s_spout.set_state(
                 False, "まだ入っていません",
-                "VRChat から送られる 2 つの映像（見下ろしと横）を OBS で受け取るための追加機能です。"
-                "入手ページの一番上の版から <b>…Installer.exe</b> を落とし、OBS を閉じてから実行してください。")
+                "VRChat の 2 つの映像を OBS で受け取る追加機能です。一番上の版の <b>…Installer.exe</b> を、"
+                "OBS を閉じてから実行してください。")
         self.b_spout.setVisible(r.exe is not None and not r.spout)
 
         if r.installed:
             self.s_profile.set_state(
                 True, "入っています",
-                f"録画方式: {obs.encoder_label(r.encoder)}。解像度 3840×1080・60fps、左に見下ろし・右に横の並びで録画します。")
+                f"{obs.encoder_label(r.encoder)}・3840×1080・60fps（左に見下ろし・右に横）")
             self.b_profile.setText("設定をやり直す")
             self.b_profile.setProperty("kind", "ghost")
         elif r.exe is None:
@@ -194,8 +177,7 @@ class SetupPage(QWidget):
         else:
             self.s_profile.set_state(
                 False, "まだ入っていません",
-                "解像度・fps・画面の並びを AEGIS に合わせた設定を OBS に入れます。"
-                "この PC のグラフィックスに合う録画方式も自動で選びます。OBS は閉じておいてください。")
+                "解像度・fps・画面の並びと、この PC に合う録画方式を OBS に入れます。OBS は閉じておいてください。")
             self.b_profile.setText("OBS を AEGIS 用に設定する")
             self.b_profile.setProperty("kind", "primary")
         self.b_profile.style().unpolish(self.b_profile)
@@ -204,26 +186,20 @@ class SetupPage(QWidget):
 
         if r.camera_path:
             self.s_vrc.set_state(
-                True, "用意できています。あとは VRChat の中で読み込みます",
-                "<ol style='margin:4px 0 0 -20px;'>"
-                "<li>VRChat の設定で <b>OSC</b> を有効にする（最初の 1 回だけ）</li>"
-                "<li>カメラドリーのメニューで <b>ストリーミング</b> を <b>複数</b>、カメラの <b>アンカー</b> を <b>ワールド</b> にする（最初の 1 回だけ）</li>"
-                "<li>VRC Volleyball のワールドに入ってカメラを開き、ホームの <b>試合を録画する</b> で「録画できる状態にする」を押す。"
-                "ストリームと Spout の ON、パスの読み込みと再生はアプリが行います</li>"
-                "<li>手で読み込むときは、カメラドリーの <b>Advanced</b> → <b>インポート</b> に、右の「VRChat に貼る場所をコピー」で写した場所を貼り付けます</li>"
-                "<li>ドリーを動かすと、見下ろしが VRCSender1、横が VRCSender2 として OBS に届きます</li>"
-                "</ol>" + VRC_PLUS_NOTE)
+                True, "用意できています",
+                "VRChat の中で <b>OSC</b> を有効、ドリーの <b>ストリーミング</b> を <b>複数</b>、"
+                "<b>アンカー</b> を <b>ワールド</b> にします。読み込みと再生は「試合を録画する」でアプリが行います"
+                "（手で読み込むときは Advanced → インポートに、右のボタンで写した場所を貼ります）。" + VRC_PLUS_NOTE)
         else:
             self.s_vrc.set_state(
                 False, "まだ用意していません",
-                "見下ろしと横の 2 つのカメラ位置を決めたファイル（カメラドリーのパス）を、"
-                "VRChat のカメラ用フォルダ（ドキュメント\\VRChat\\CameraPaths）に入れます。"
+                "見下ろしと横の 2 視点のカメラドリーのパスを、ドキュメント\\VRChat\\CameraPaths に入れます。"
                 + VRC_PLUS_NOTE)
         self.b_vrc.setVisible(not r.camera_path)
         self.b_vrc_copy.setVisible(r.camera_path)
 
         if r.installed and r.record_dir:
-            self.s_folder.set_state(True, str(r.record_dir), "OBS で録画したファイルはここに入ります。AEGIS もここから最新の録画を探します。")
+            self.s_folder.set_state(True, str(r.record_dir), "録画はここに入り、AEGIS もここから最新の録画を探します。")
         else:
             self.s_folder.set_state(False, "録画設定を入れると決められます", blocked=True)
         self.b_folder.setVisible(r.installed)
@@ -232,7 +208,7 @@ class SetupPage(QWidget):
         self._refresh_check()
 
         if r.remaining == 0 and self._back == "capture":
-            self.done_text.setText("<b>準備ができました。</b> 右上の「試合を録画するへ戻る」から、録画を始められます。")
+            self.done_text.setText("<b>準備ができました。</b> 左上の「試合を録画するへ戻る」から、録画を始められます。")
         elif r.remaining == 0:
             self.done_text.setText("<b>準備ができました。</b> ホームの「試合を録画する」から、OBS と VRChat のカメラをまとめて動かして録画できます。")
         else:
@@ -269,8 +245,7 @@ class SetupPage(QWidget):
         else:
             self.s_check.set_state(
                 False, "まだ確かめていません",
-                "OBS で VRChat の映像を受け取った状態で、10 秒ほど録画して止めてください。"
-                "その録画を読んで、解像度・fps・左右の並び・コートの位置・スコア表示が正しく撮れているかを判定します。",
+                "OBS で 10 秒ほど録画して止めると、解像度・fps・左右の並び・コートの位置・スコア表示を確かめます。",
                 blocked=not r.installed)
 
     def _check_latest(self) -> None:
