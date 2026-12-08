@@ -4,9 +4,11 @@ from __future__ import annotations
 import logging
 import threading
 
+import numpy as np
+
 from PySide6.QtCore import QObject, Signal
 
-from .. import camera_layout, spike_height
+from .. import ball_height, camera_layout, spike_height
 from ..analyze import analyze
 from ..detect import run_detection
 from ..messages import explain
@@ -172,4 +174,17 @@ class AnalysisQueue(QObject):
             heights = spike_height.measure(m.video, m.start_frame, spike_height.attack_frames(result), tr["ball"],
                                            m.fps, should_stop=self._stop.is_set)
             spike_height.save(m.folder, heights)
+            # ボールの高さ（作戦ボードで真下へ直す）。ボールの軌跡が変わったので前の分は捨てて読み直す。
+            # 途中で止まっても、読み終えたラリーは残し、残りは見直しの画面で読む
+            n = len(tr["ball"])
+            bh, done = np.full(n, np.nan, np.float32), np.zeros(n, bool)
+            ball_height.save(m.folder, bh, done)
+
+            def keep(span, h):
+                bh[span[0]:span[1] + 1] = h
+                done[span[0]:span[1] + 1] = True
+                ball_height.save(m.folder, bh, done)
+
+            ball_height.measure(m.video, m.start_frame, ball_height.rally_spans(result), tr["ball"], m.fps,
+                                should_stop=self._stop.is_set, on_span=keep)
         m.set_analysis("done", 1.0, f"{len(result['rallies'])} ラリー")

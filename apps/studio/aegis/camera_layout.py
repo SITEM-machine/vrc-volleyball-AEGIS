@@ -37,6 +37,9 @@ class Layout:
     scoreboard_crop: tuple[int, int, int, int]
     # 横（FHD）で、奥のサイドライン（v = 0）が写る行。録画の配置を見分けるのに使う
     side_far_line_y: float = field(default=0.0)
+    # 見下ろしカメラの位置 (u, v, h)（マス）。ボールの高さで、見下ろしの位置を真下へ直すのに使う（ball_height）。
+    # ワールドの X が v（v = 9 - 2X）、Z が u（u = -2Z）、Y が h（h = 2Y）にあたる
+    overhead_camera: tuple[float, float, float] = field(default=(0.0, 9.0, 35.84))
 
 
 LEGACY = Layout(
@@ -52,6 +55,7 @@ LEGACY = Layout(
     antenna_tip=(959.6, 476.0),
     scoreboard_crop=(920, 486, 200, 32),
     side_far_line_y=636.5,
+    overhead_camera=(0.012, 12.477, 35.841),  # (-1.7387, 17.9203, -0.0059)
 )
 
 # 中央合わせ（vrchat/AEGIS用_2視点録画.json）。旧配置の実測ピクセルに、2 つのカメラの位置・向きの違いを
@@ -73,6 +77,7 @@ CENTERED = Layout(
     antenna_tip=(959.6, 540.6),
     scoreboard_crop=(920, 508, 200, 32),
     side_far_line_y=665.0,
+    overhead_camera=(0.0, 9.0, 35.841),  # (0, 17.9203, 0)
 )
 
 LAYOUTS = {lay.id: lay for lay in (CENTERED, LEGACY)}
