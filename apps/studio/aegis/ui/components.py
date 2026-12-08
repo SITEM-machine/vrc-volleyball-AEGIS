@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from pathlib import Path
 
 import cv2
@@ -10,7 +11,7 @@ from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSiz
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout, QPushButton, QSizePolicy, QSlider, QStyle,
-    QStyleOptionSlider, QToolTip, QVBoxLayout, QWidget,
+    QStyleOptionSlider, QVBoxLayout, QWidget,
 )
 
 from . import icons, theme
@@ -71,10 +72,100 @@ def icon_label(name: str, color: str, size: int) -> QLabel:
     return lb
 
 
-class HelpMark(QLabel):
-    """見出しの右に置くヘルプの印（？の丸のアイコン）。マウスを乗せるか押すと、text（リッチテキスト可）の説明を出す。"""
+class HelpPopover(QWidget):
+    """ヘルプの印から出す説明の吹き出し。白いカードに、題と「いつ・どこ・位置どおり」のような短い行を並べる。
 
-    def __init__(self, text: str, size: int = 16, parent: QWidget | None = None):
+    クリックで開いたままにし、ほかの場所をクリックするか Esc で閉じる（Qt のポップアップ）。
+    """
+
+    closed = Signal()
+    ARROW = 8
+    SHADOW = 10
+    WIDTH = 400  # 吹き出しの中身の幅（影を除く）
+    KEY_W = 84  # 「いつ」「どこ」「位置どおり」の札の幅
+
+    def __init__(self, title: str, rows: list[tuple[str, str]], parent: QWidget | None = None):
+        super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint
+                         | Qt.WindowType.NoDropShadowWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.closed_at = 0.0
+        self._tip_x = 24.0
+        m = self.SHADOW
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(m + theme.CARD_PAD[0] - 4, m + self.ARROW + theme.CARD_PAD[1] - 4,
+                               m + theme.CARD_PAD[2] - 4, m + theme.CARD_PAD[3] - 4)
+        lay.setSpacing(10)
+        head = QLabel(title)
+        head.setObjectName("helpTitle")
+        head.setStyleSheet(f"color: {theme.TEXT}; font-size: 15px; font-weight: 700; background: transparent;")
+        lay.addWidget(head)
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(8)
+        for i, (key, text) in enumerate(rows):
+            k = QLabel(key)
+            k.setObjectName("helpKey")
+            k.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+            k.setStyleSheet(f"color: {theme.ACCENT_DARK}; background: {theme.BG}; border-radius: 6px;"
+                            " font-size: 12px; font-weight: 700; padding: 2px 8px;")
+            v = QLabel(text)
+            v.setObjectName("helpText")
+            v.setWordWrap(True)
+            v.setStyleSheet(f"color: {theme.TEXT}; font-size: 13px; background: transparent;")
+            k.setFixedWidth(self.KEY_W)
+            # 折り返しの高さが正しく出るよう、本文の幅を決めておく
+            v.setFixedWidth(self.WIDTH - (theme.CARD_PAD[0] + theme.CARD_PAD[2] - 8) - self.KEY_W - 12)
+            grid.addWidget(k, i, 0, Qt.AlignmentFlag.AlignTop)
+            grid.addWidget(v, i, 1)
+        grid.setColumnStretch(1, 1)
+        lay.addLayout(grid)
+        self.setFixedWidth(self.WIDTH + 2 * m)
+
+    def open_below(self, anchor: QWidget) -> None:
+        """anchor の真下に、矢印で anchor を指して出す。画面からはみ出す分は内側へ寄せる。"""
+        self.adjustSize()
+        a = anchor.mapToGlobal(QPoint(anchor.width() // 2, anchor.height()))
+        x = a.x() - self.SHADOW - 24
+        screen = anchor.screen().availableGeometry() if anchor.screen() else None
+        if screen is not None:
+            x = max(screen.left() + 4, min(x, screen.right() - self.width() - 4))
+        self._tip_x = float(a.x() - x)
+        self.move(x, a.y() + 2 - self.SHADOW)
+        self.show()
+
+    def hideEvent(self, e) -> None:
+        self.closed_at = time.monotonic()
+        self.closed.emit()
+        super().hideEvent(e)
+
+    def paintEvent(self, _e) -> None:
+        pa = QPainter(self)
+        pa.setRenderHint(QPainter.RenderHint.Antialiasing)
+        m = self.SHADOW
+        body = QRectF(m, m + self.ARROW, self.width() - 2 * m, self.height() - 2 * m - self.ARROW)
+        # やわらかい影（少しずつ広げた角丸を薄く重ねる）
+        for i in range(m, 0, -2):
+            sh = QPainterPath()
+            sh.addRoundedRect(body.adjusted(-i, -i + 3, i, i + 3), theme.RADIUS_CARD + i, theme.RADIUS_CARD + i)
+            pa.fillPath(sh, theme.qcolor(theme.TEXT, max(2, 14 - i)))
+        path = QPainterPath()
+        path.addRoundedRect(body, theme.RADIUS_CARD, theme.RADIUS_CARD)
+        tx = min(max(m + 18.0, self._tip_x), self.width() - m - 18.0)
+        tri = QPainterPath()
+        tri.addPolygon(QPolygonF([QPointF(tx - self.ARROW, m + self.ARROW + 1), QPointF(tx, m),
+                                  QPointF(tx + self.ARROW, m + self.ARROW + 1)]))
+        path = path.united(tri)
+        pa.setPen(QPen(theme.qcolor(theme.LINE), 1))
+        pa.setBrush(theme.qcolor(theme.CARD))
+        pa.drawPath(path)
+
+
+class HelpMark(QLabel):
+    """見出しの右に置くヘルプの印（？の丸のアイコン）。クリックで説明の吹き出し（HelpPopover）を開いたままにし、
+    もう一度クリックするか、ほかの場所をクリックすると閉じる。"""
+
+    def __init__(self, title: str, rows: list[tuple[str, str]], size: int = 16, parent: QWidget | None = None):
         super().__init__(parent)
         self._normal = icons.pixmap("circle-question-mark", theme.SUB, size)
         self._hover = icons.pixmap("circle-question-mark", theme.ACCENT_DARK, size)
@@ -82,19 +173,26 @@ class HelpMark(QLabel):
         self.setFixedSize(size + 6, size + 6)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip(text)
-        self.setAccessibleName("説明")
+        self.setAccessibleName(f"{title}の説明")
+        self.popover = HelpPopover(title, rows, self)
+        self.popover.closed.connect(lambda: self.setPixmap(self._hover if self.underMouse() else self._normal))
 
     def enterEvent(self, e) -> None:
         self.setPixmap(self._hover)
         super().enterEvent(e)
 
     def leaveEvent(self, e) -> None:
-        self.setPixmap(self._normal)
+        if not self.popover.isVisible():
+            self.setPixmap(self._normal)
         super().leaveEvent(e)
 
     def mousePressEvent(self, e) -> None:
-        QToolTip.showText(self.mapToGlobal(QPoint(0, self.height())), self.toolTip(), self)
+        # 開いているときに印を押すと、ポップアップはその押下で閉じる。同じ押下でまた開かないようにする
+        if self.popover.isVisible() or time.monotonic() - self.popover.closed_at < 0.25:
+            self.popover.hide()
+            return
+        self.setPixmap(self._hover)
+        self.popover.open_below(self)
 
 
 def restyle(w: QWidget) -> None:

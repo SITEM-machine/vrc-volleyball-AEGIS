@@ -227,7 +227,10 @@ def test_board_places_ball_below_its_height(qapp, flags, tmp_path):
 
 
 def test_ideal_sections_have_help_marks(qapp, flags):
-    """理想ブロック・理想ディグ・理想初期位置の見出しの右に、判定のしくみを説明するヘルプの印がある（絵文字は使わない）。"""
+    """理想ブロック・理想ディグ・理想初期位置の見出しの右に、判定のしくみを短く説明するヘルプの印がある（絵文字は使わない）。
+    クリックで開いたままになり、もう一度クリックすると閉じる。"""
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QLabel
 
     from aegis.ui.components import HelpMark
@@ -237,8 +240,24 @@ def test_ideal_sections_have_help_marks(qapp, flags):
     titles = [h.findChild(QLabel, "gapTitle").text() for h in heads]
     assert titles == ["理想ブロック位置", "理想ディグ位置", "理想初期位置"]
     for h, must in zip(heads, (["スパイクの瞬間", "0.5 マス"], ["スパイクの瞬間", "1.5 マス", "逆サイド前衛"],
-                               ["0.2 秒前", "初期前衛", "初期後衛", "1.5 マス"])):
+                               ["0.2 秒前", "前衛 2.5", "後衛 7.5", "1.5 マス"])):
         mark = h.findChild(HelpMark, "gapHelp")
         assert mark is not None and not mark.pixmap().isNull()
-        assert all(w in mark.toolTip() for w in must)
-    assert "レシーブ" not in page.dig_title.findChild(HelpMark).toolTip()
+        pop = mark.popover
+        texts = [w.text() for w in pop.findChildren(QLabel, "helpText")]
+        assert [w.text() for w in pop.findChildren(QLabel, "helpKey")] == ["いつ", "どこ", "位置どおり"]
+        assert all(any(w in t for t in texts) for w in must)
+        assert all(len(t) <= 60 for t in texts)  # 要点だけ
+        assert "レシーブ" not in "".join(texts)
+        assert not mark.toolTip()  # 乗せただけでは出さない
+
+    mark = page.dig_title.findChild(HelpMark, "gapHelp")
+    h = page.dig_title
+    h.show()
+    mark.show()
+    QTest.mouseClick(mark, Qt.MouseButton.LeftButton)
+    assert mark.popover.isVisible()
+    qapp.processEvents()
+    assert mark.popover.isVisible()  # 出したまま
+    QTest.mouseClick(mark, Qt.MouseButton.LeftButton)
+    assert not mark.popover.isVisible()  # もう一度押すと閉じる
