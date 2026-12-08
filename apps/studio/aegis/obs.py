@@ -357,24 +357,20 @@ class Readiness:
     installed: bool
     record_dir: Path | None
     encoder: str | None
-    camera_path: bool = False
-    camera_path_outdated: bool = False  # 前の版（古いカメラ配置）のパスが入っている
 
     @property
     def remaining(self) -> int:
-        """まだ済んでいない手順の数（OBS・Spout2・録画設定・VRChat のカメラパス）。"""
-        return (self.exe is None) + (not self.spout) + (not self.installed) + (not self.camera_path)
+        """まだ済んでいない手順の数（OBS・Spout2・録画設定）。VRChat のカメラドリーのパスは
+        「録画できる状態にする」が毎回同梱のものを読み込ませるので、手順に数えない。"""
+        return (self.exe is None) + (not self.spout) + (not self.installed)
 
 
 def readiness(cfg: Path | None = None) -> Readiness:
     exe = find_obs()
-    cam = vrchat.install_state()
     return Readiness(
         exe=exe,
         spout=exe is not None and has_spout_plugin(exe),
         installed=is_installed(cfg),
         record_dir=record_dir(cfg),
         encoder=record_encoder(cfg),
-        camera_path=cam == "ok",
-        camera_path_outdated=cam == "outdated",
     )

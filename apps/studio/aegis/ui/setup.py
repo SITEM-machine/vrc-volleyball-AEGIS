@@ -10,11 +10,11 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, QUrl, Signal
+from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QGuiApplication
-from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
-from .. import obs, recording_check, vrchat
+from .. import obs
 from . import icons, theme
 from .components import Card, PageHeader, StepBadge, button, card_row, label, page_root
 
@@ -66,30 +66,6 @@ class _Step(Card):
         self.detail.setVisible(bool(detail))
 
 
-class _CheckThread(QThread):
-    done = Signal(list)
-
-    def __init__(self, path: Path):
-        super().__init__()
-        self.path = path
-
-    def run(self):
-        self.done.emit(recording_check.check(self.path))
-
-
-# 結果の印。文字の ✓ ✗ はフォントで形が変わるので、アイコンの画像にする
-_MARK = {recording_check.OK: ("check", GREEN), recording_check.WARN: ("circle-alert", "#D99A00"), recording_check.NG: ("x", theme.RED)}
-
-
-def findings_html(findings: list) -> str:
-    rows = []
-    for f in findings:
-        name, color = _MARK[f.level]
-        fix = f'<br><span style="color:{theme.SUB};">→ {f.fix}</span>' if f.fix else ""
-        rows.append(f'<p style="margin:4px 0;">{icons.img_tag(name, color)}　{f.title}{fix}</p>')
-    return "".join(rows)
-
-
 class SetupPage(QWidget):
     def __init__(self, win):
         super().__init__()
@@ -117,18 +93,12 @@ class SetupPage(QWidget):
         self.b_spout = self.s_spout.add_action(button("Spout2 を入手する", "primary", self._open_spout_download, tip="入手ページをブラウザで開きます"))
         self.s_profile = _Step(3, "AEGIS の録画設定を OBS に入れる")
         self.b_profile = self.s_profile.add_action(button("OBS を AEGIS 用に設定する", "primary", self._install))
-        self.s_vrc = _Step(4, "VRChat のカメラを用意する")
-        self.b_vrc = self.s_vrc.add_action(button("2 視点のカメラ位置を用意する", "primary", self._install_camera))
-        self.b_vrc_copy = self.s_vrc.add_action(button("VRChat に貼る場所をコピー", None, self._copy_camera_path))
-        self.s_folder = _Step(5, "録画の保存先を決める")
+        # VRChat のカメラドリーのパスの読み込みと、テスト撮影での診断は、「試合を録画する」の
+        # 「録画できる状態にする」が毎回行う（capture.Session.prepare）ので、ここには手順を置かない
+        self.s_folder = _Step(4, "録画の保存先を決める")
         self.b_folder_open = self.s_folder.add_action(button("録画のフォルダを開く", None, self._open_folder))
         self.b_folder = self.s_folder.add_action(button("保存先を変える…", None, self._choose_folder))
-        self.s_check = _Step(6, "テスト録画で確かめる")
-        self.b_check_latest = self.s_check.add_action(button("最新の録画が使えるか確かめる", "primary", self._check_latest))
-        self.b_check_pick = self.s_check.add_action(button("ほかの録画で確かめる…", None, self._check_pick))
-        self._check_thread: _CheckThread | None = None
-        self._check_result: tuple[Path, list] | None = None
-        for s in (self.s_obs, self.s_spout, self.s_profile, self.s_vrc, self.s_folder, self.s_check):
+        for s in (self.s_obs, self.s_spout, self.s_profile, self.s_folder):
             steps.addWidget(s)
 
         self.done = Card()
@@ -184,35 +154,12 @@ class SetupPage(QWidget):
         self.b_profile.style().polish(self.b_profile)
         self.b_profile.setVisible(r.exe is not None)
 
-        if r.camera_path:
-            self.s_vrc.set_state(
-                True, "用意できています",
-                "VRChat の中で <b>OSC</b> を有効、ドリーの <b>ストリーミング</b> を <b>複数</b>、"
-                "<b>アンカー</b> を <b>ワールド</b> にします。読み込みと再生は「試合を録画する」でアプリが行います"
-                "（手で読み込むときは Advanced → インポートに、右のボタンで写した場所を貼ります）。" + VRC_PLUS_NOTE)
-        elif r.camera_path_outdated:
-            self.s_vrc.set_state(
-                False, "前の版のカメラ位置が入っています",
-                "カメラの位置が新しくなりました（見下ろしはコート中央の真上、横は少し高く）。"
-                "ボタンで入れ替えてください。「試合を録画する」から撮るときは、アプリが新しい位置を読み込ませます。"
-                + VRC_PLUS_NOTE)
-        else:
-            self.s_vrc.set_state(
-                False, "まだ用意していません",
-                "見下ろしと横の 2 視点のカメラドリーのパスを、ドキュメント\\VRChat\\CameraPaths に入れます。"
-                + VRC_PLUS_NOTE)
-        self.b_vrc.setText("新しいカメラ位置に入れ替える" if r.camera_path_outdated else "2 視点のカメラ位置を用意する")
-        self.b_vrc.setVisible(not r.camera_path)
-        self.b_vrc_copy.setVisible(r.camera_path)
-
         if r.installed and r.record_dir:
             self.s_folder.set_state(True, str(r.record_dir), "録画はここに入り、AEGIS もここから最新の録画を探します。")
         else:
             self.s_folder.set_state(False, "録画設定を入れると決められます", blocked=True)
         self.b_folder.setVisible(r.installed)
         self.b_folder_open.setVisible(r.installed and r.record_dir is not None and r.record_dir.is_dir())
-
-        self._refresh_check()
 
         if r.remaining == 0 and self._back == "capture":
             self.done_text.setText("<b>準備ができました。</b> 左上の「試合を録画するへ戻る」から、録画を始められます。")
@@ -233,51 +180,6 @@ class SetupPage(QWidget):
             self.win.show_capture()
         else:
             self.win.show_home()
-
-    def _refresh_check(self) -> None:
-        r = self.r
-        busy = self._check_thread is not None
-        latest = obs.latest_recording(r.record_dir) if r.installed else None
-        self.b_check_latest.setVisible(latest is not None)
-        self.b_check_latest.setEnabled(not busy)
-        self.b_check_pick.setEnabled(not busy)
-        if busy:
-            self.s_check.set_state(False, f"確かめています…（{self._check_thread.path.name}）", blocked=True)
-        elif self._check_result:
-            path, findings = self._check_result
-            ok = recording_check.passed(findings)
-            self.s_check.set_state(
-                ok, f"{path.name}: " + ("この形で撮れば解析できます" if ok else "直すところがあります"),
-                findings_html(findings))
-        else:
-            self.s_check.set_state(
-                False, "まだ確かめていません",
-                "OBS で 10 秒ほど録画して止めると、解像度・fps・左右の並び・コートの位置・スコア表示を確かめます。",
-                blocked=not r.installed)
-
-    def _check_latest(self) -> None:
-        latest = obs.latest_recording(self.r.record_dir)
-        if latest:
-            self._run_check(latest)
-
-    def _check_pick(self) -> None:
-        start = str(self.r.record_dir or obs.default_record_dir())
-        f, _ = QFileDialog.getOpenFileName(self, "ほかの録画で確かめる", start, "録画 (*.mp4);;すべて (*.*)")
-        if f:
-            self._run_check(Path(f))
-
-    def _run_check(self, path: Path) -> None:
-        th = _CheckThread(path)
-        th.done.connect(lambda findings: self._checked(path, findings))
-        self._check_thread = th
-        th.start()
-        self._refresh_check()
-
-    def _checked(self, path: Path, findings: list) -> None:
-        self._check_thread = None
-        self._check_result = (path, findings)
-        log.info("テスト録画の確認 %s: %s", path, [(f.level, f.title) for f in findings])
-        self._refresh_check()
 
     def showEvent(self, e):
         self.refresh()
@@ -317,23 +219,6 @@ class SetupPage(QWidget):
         QGuiApplication.restoreOverrideCursor()
         log.info("OBS に AEGIS の設定を入れました（GPU: %s → %s）", names, encoder)
         self.refresh()
-
-    def _install_camera(self) -> None:
-        try:
-            dest = vrchat.install()
-        except vrchat.VrchatError as e:
-            QMessageBox.warning(self, "撮影の準備", str(e))
-            return
-        log.info("VRChat のカメラパスを置きました: %s", dest)
-        self.refresh()
-        self._copy_camera_path()
-
-    def _copy_camera_path(self) -> None:
-        QGuiApplication.clipboard().setText(str(vrchat.installed_path()))
-        QMessageBox.information(
-            self, "撮影の準備",
-            f"カメラのパスの場所をコピーしました。\n{vrchat.installed_path()}\n\n"
-            "VRChat のカメラドリーで「Advanced」→「インポート」を開き、貼り付けてください。")
 
     def _choose_folder(self) -> None:
         if not self._obs_closed("保存先を変える…"):

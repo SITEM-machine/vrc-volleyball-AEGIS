@@ -122,13 +122,8 @@ def test_latest_recording(tmp_path):
 
 def test_readiness_counts_missing_steps(src, tmp_path, monkeypatch):
     monkeypatch.setattr(obs, "find_obs", lambda: None)
-    monkeypatch.setattr(obs.vrchat, "install_state", lambda: "missing")
     r = obs.readiness(tmp_path / "obs-studio")
-    assert r.remaining == 4
-    monkeypatch.setattr(obs.vrchat, "install_state", lambda: "outdated")  # 古いカメラ位置は済みにしない
-    r = obs.readiness(tmp_path / "obs-studio")
-    assert r.remaining == 4 and r.camera_path_outdated
-    monkeypatch.setattr(obs.vrchat, "install_state", lambda: "ok")
+    assert r.remaining == 3  # OBS・Spout2・録画設定（カメラドリーのパスは録画の準備で毎回読み込ませる）
     exe = tmp_path / "obs64.exe"
     monkeypatch.setattr(obs, "find_obs", lambda: exe)
     monkeypatch.setattr(obs, "has_spout_plugin", lambda e: True)

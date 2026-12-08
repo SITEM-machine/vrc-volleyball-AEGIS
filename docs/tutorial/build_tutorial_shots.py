@@ -122,7 +122,7 @@ class Shooter:
         self.targets: dict[str, dict[str, list[float]]] = {}
         # OBS は入っているが、ほかはまだ（初めて使う人のよくある状態）
         self.ready = obs.Readiness(exe=Path("C:/Program Files/obs-studio/bin/64bit/obs64.exe"), spout=False,
-                                   installed=False, record_dir=None, encoder=None, camera_path=False)
+                                   installed=False, record_dir=None, encoder=None)
         obs.readiness = lambda cfg=None: self.ready
         obs.latest_recording = lambda d=None: rec
         obs.record_dir = lambda cfg=None: rec.parent
@@ -201,14 +201,10 @@ class Shooter:
 
     def setup(self) -> None:
         win = self.win
-        # 手順が 6 つあり、W×H では一番下のカードが切れるので、この画面だけ縦を伸ばして全体を撮る
-        win.resize(W, H + 130)
         win.show_setup("capture")  # チュートリアルでは「試合を録画する」から来た流れで見せる
         s = win.setup_page
         self.shot("setup.png", setup_obs=s.s_obs, setup_spout=s.s_spout, setup_profile=s.s_profile,
-                  setup_vrc=s.s_vrc, setup_folder=s.s_folder, setup_check=s.s_check, setup_back=s.b_back)
-        win.resize(W, H)
-        self.wait(200)
+                  setup_folder=s.s_folder, setup_back=s.b_back)
 
     def capture(self) -> None:
         from aegis import capture
@@ -225,7 +221,7 @@ class Shooter:
         self.shot("capture_need_setup.png", capture_setup=c.need_setup, capture_setup_button=c.b_setup)
         not_ready = self.ready
         self.ready = dataclasses.replace(self.ready, spout=True, installed=True, record_dir=self.rec.parent,
-                                         encoder="obs_x264", camera_path=True)
+                                         encoder="obs_x264")
         c.refresh_setup()
         from PySide6.QtWidgets import QLabel
 

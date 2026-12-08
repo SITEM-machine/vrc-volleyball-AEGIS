@@ -26,7 +26,8 @@ python run_studio.py
 0. **撮影**: 録画は OBS Studio で撮る。初回起動ではチュートリアル（`aegis/tutorial.py`）が開き、ホームの「使い方」からも見返せる。
    チュートリアルは実際の画面の絵を見せて押す場所を示す（ADR 0207）。絵は Windows で `docs/tutorial/build_tutorial_shots.py <録画 mp4>` を実行して撮り直す（`--only=home` などで一部の画面だけも撮れる）。
    ホームの右下には「最新版にする」と版を置き、その真上に「お問い合わせ・ご提案」を一覧の上に浮かせて置く（ADR 0209）。
-   ホームの「撮影の準備」で、OBS・Spout2 プラグイン・録画設定・VRChat のカメラパス・録画の保存先を上から順に済ませる。済んだ手順には ✓ が付く。
+   ホームの「撮影の準備」で、OBS・Spout2 プラグイン・録画設定・録画の保存先を上から順に済ませる。済んだ手順には ✓ が付く。
+   カメラドリーのパスの読み込みとテスト撮影での診断は「録画できる状態にする」が毎回行うので、撮影の準備には置かない。
    VRChat の 2 視点は、同梱のカメラドリーのパス（リポジトリ直下の `vrchat/`）を `ドキュメント\VRChat\CameraPaths` に置き、VRChat の中でインポートする（ADR 0202、`aegis/vrchat.py`）。
    録画設定は同梱の `obs/` を OBS の設定フォルダへ入れ、PC のグラフィックスに合う録画方式（NVENC / AMF / QuickSync / x264）を選ぶ（ADR 0197・0199、`aegis/obs.py`）。
    ホームの「試合を録画する」では、OBS（obs-websocket）と VRChat（OSC の `/usercamera/*`・`/dolly/*`）をアプリから操作する。
