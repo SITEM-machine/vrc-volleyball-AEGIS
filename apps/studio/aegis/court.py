@@ -2,28 +2,49 @@
 
 コートは片面 18×18 マス。縦軸（ネットに直角）は画像の左右、横軸は上下。
 内部座標 (u, v) はマス単位: u はネットから右向きを正（左半面は負）、v は上端から下向き 0〜18。
+
+四隅のピクセルはカメラ配置で違う（camera_layout）。LEFT_X・NET_X などは、このスレッドで使っている
+配置（camera_layout.use）の値を返す。
 """
 from __future__ import annotations
 
 import math
+from functools import lru_cache
 
-LEFT_X, RIGHT_X = 347.0, 1573.0
-TOP_Y, BOTTOM_Y = 231.0, 838.0
-NET_X = (LEFT_X + RIGHT_X) / 2
-MAS_X = (RIGHT_X - LEFT_X) / 36.0
-MAS_Y = (BOTTOM_Y - TOP_Y) / 18.0
+from . import camera_layout
+
+
+@lru_cache(maxsize=None)
+def _geom(lay: camera_layout.Layout) -> dict[str, float]:
+    left, right = lay.court_left_x, lay.court_right_x
+    top, bottom = lay.court_top_y, lay.court_bottom_y
+    return {
+        "LEFT_X": left, "RIGHT_X": right, "TOP_Y": top, "BOTTOM_Y": bottom,
+        "NET_X": (left + right) / 2,
+        "MAS_X": (right - left) / 36.0,
+        "MAS_Y": (bottom - top) / 18.0,
+    }
+
+
+def __getattr__(name: str) -> float:
+    g = _geom(camera_layout.current())
+    if name in g:
+        return g[name]
+    raise AttributeError(name)
 
 
 def to_court(x: float, y: float) -> tuple[float, float]:
-    return (x - NET_X) / MAS_X, (y - TOP_Y) / MAS_Y
+    g = _geom(camera_layout.current())
+    return (x - g["NET_X"]) / g["MAS_X"], (y - g["TOP_Y"]) / g["MAS_Y"]
 
 
 def to_pixel(u: float, v: float) -> tuple[float, float]:
-    return u * MAS_X + NET_X, v * MAS_Y + TOP_Y
+    g = _geom(camera_layout.current())
+    return u * g["MAS_X"] + g["NET_X"], v * g["MAS_Y"] + g["TOP_Y"]
 
 
 def half_of(x: float) -> str:
-    return "left" if x < NET_X else "right"
+    return "left" if x < _geom(camera_layout.current())["NET_X"] else "right"
 
 
 def mas(x: float, y: float) -> tuple[str, int, int] | None:

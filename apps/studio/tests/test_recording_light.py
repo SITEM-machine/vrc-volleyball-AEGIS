@@ -118,7 +118,7 @@ def test_chunk_is_written_under_another_name_first(tmp_path, monkeypatch):
     monkeypatch.setattr(detect.np, "savez_compressed", spy)
     monkeypatch.setattr(detect, "read_frames", lambda *a: iter([]))
     out = str(tmp_path / "c00000000_10.npz")
-    detect._detect_chunk(("v.mp4", (3840, 1080, 30.0, 10), 0, 10, out))
+    detect._detect_chunk(("v.mp4", (3840, 1080, 30.0, 10), 0, 10, out, (920, 508, 200, 32)))
     assert seen and seen[0] != out and os.path.exists(out) and not os.path.exists(seen[0])
 
 

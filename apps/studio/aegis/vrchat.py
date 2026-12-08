@@ -53,7 +53,20 @@ def installed_path(documents: Path | None = None) -> Path:
 
 
 def is_installed(documents: Path | None = None) -> bool:
-    return installed_path(documents).is_file()
+    """同梱のパスと同じ中身が、VRChat の保存先に入っているか（古い配置のままなら False）。"""
+    return install_state(documents) == "ok"
+
+
+def install_state(documents: Path | None = None, src: Path | None = None) -> str:
+    """VRChat の保存先のパスの状態。"missing"（無い）・"outdated"（前の版のカメラ位置）・"ok"。"""
+    dest = installed_path(documents)
+    if not dest.is_file():
+        return "missing"
+    try:
+        same = load_paths(dest) == load_paths((src or source_dir()) / PATH_FILE)
+    except VrchatError:
+        return "outdated"
+    return "ok" if same else "outdated"
 
 
 def load_paths(path: Path) -> list[dict]:

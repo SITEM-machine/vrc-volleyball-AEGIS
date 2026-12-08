@@ -5,6 +5,9 @@
 - work/        : 検出の途中結果（チャンク）と detections.npz
 - tracks.npz   : フレームごとの選手 8 人とボールの位置（試合開始 = フレーム 0）
 - rallies.json : 提案と直し（ラリー・プレー・結末）
+
+match.json の camera_layout は、どのカメラ配置で撮った録画か（camera_layout.LAYOUTS の id）。
+書いていない古い試合は旧配置として読む（ADR 0218）。
 """
 from __future__ import annotations
 
@@ -107,6 +110,7 @@ class Match:
     created: str = field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
     player_names: dict[str, str] = field(default_factory=lambda: {p: "" for p in PLAYER_IDS})
     analysis: Analysis = field(default_factory=Analysis)
+    camera_layout: str = ""  # 空は旧配置（配置を書くようになる前の試合）
 
     # ---------------------------------------------------------------- パス
     @property
@@ -175,7 +179,7 @@ class Match:
 
     @classmethod
     def create(cls, name: str, video: str, start: int, end: int, fps: float, width: int, height: int,
-               progress=None) -> "Match":
+               progress=None, camera_layout: str = "") -> "Match":
         """試合フォルダを作り、録画をコピーしてから印（match.json）を書く。
 
         コピーが終わるまで印を書かないので、途中で止まったフォルダは試合一覧に出ない。
@@ -193,7 +197,7 @@ class Match:
             dst = folder / VIDEO_NAME
             copy_video(Path(video), dst, progress)
             m = cls(folder=folder, name=folder.name, video=str(dst), start_frame=start, end_frame=end,
-                    fps=fps, width=width, height=height)
+                    fps=fps, width=width, height=height, camera_layout=camera_layout)
             m.save()
         except BaseException:
             shutil.rmtree(folder, ignore_errors=True)

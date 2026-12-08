@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QVBoxLayout, QWidget,
 )
 
-from .. import block, court, dig, initial, settings, spike_height
+from .. import block, camera_layout, court, dig, initial, settings, spike_height
 from ..analyze import ball_path, play_segment, score_after
 from ..project import OUTCOME_LABEL, PLAY_KINDS, PLAY_LABEL, PLAYER_IDS, Match
 from . import theme
@@ -509,6 +509,7 @@ class ReviewPage(QWidget):
     def load(self, m: Match) -> None:
         self.close_reader()
         self.m = m
+        camera_layout.set_thread(m.camera_layout)  # 画面のスレッドでは、開いた試合の配置で位置を読む
         fm = self.title.fontMetrics()
         self.title.setText(fm.elidedText(m.name, Qt.TextElideMode.ElideRight, 420))
         self.title.setToolTip(m.name)
@@ -568,7 +569,8 @@ class ReviewPage(QWidget):
 
         def run():
             try:
-                got = spike_height.measure(m.video, m.start_frame, todo, ball, m.fps, should_stop=stop.is_set)
+                with camera_layout.use(m.camera_layout):
+                    got = spike_height.measure(m.video, m.start_frame, todo, ball, m.fps, should_stop=stop.is_set)
             except Exception:  # noqa: BLE001  読めなくても見直しは続けられる
                 got = {f: None for f in todo}
             if not stop.is_set():

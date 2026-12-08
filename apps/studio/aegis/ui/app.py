@@ -445,7 +445,10 @@ class _CopyThread(QThread):
             self.progressed.emit(int(x * 1000))
             return not self.cancelled
         try:
-            self.match = Match.create(**self.args, progress=progress)
+            a = self.args
+            # どのカメラ配置で撮った録画かを見分けて試合に書く（古い配置の録画も正しく解析できるように）
+            lay = recording_check.layout_of(a["video"], a["start"], a["end"], a["fps"])
+            self.match = Match.create(**a, progress=progress, camera_layout=lay.id)
         except CopyCancelled:
             pass
         except Exception as e:  # noqa: BLE001

@@ -358,6 +358,7 @@ class Readiness:
     record_dir: Path | None
     encoder: str | None
     camera_path: bool = False
+    camera_path_outdated: bool = False  # 前の版（古いカメラ配置）のパスが入っている
 
     @property
     def remaining(self) -> int:
@@ -367,11 +368,13 @@ class Readiness:
 
 def readiness(cfg: Path | None = None) -> Readiness:
     exe = find_obs()
+    cam = vrchat.install_state()
     return Readiness(
         exe=exe,
         spout=exe is not None and has_spout_plugin(exe),
         installed=is_installed(cfg),
         record_dir=record_dir(cfg),
         encoder=record_encoder(cfg),
-        camera_path=vrchat.is_installed(),
+        camera_path=cam == "ok",
+        camera_path_outdated=cam == "outdated",
     )

@@ -122,10 +122,13 @@ def test_latest_recording(tmp_path):
 
 def test_readiness_counts_missing_steps(src, tmp_path, monkeypatch):
     monkeypatch.setattr(obs, "find_obs", lambda: None)
-    monkeypatch.setattr(obs.vrchat, "is_installed", lambda: False)
+    monkeypatch.setattr(obs.vrchat, "install_state", lambda: "missing")
     r = obs.readiness(tmp_path / "obs-studio")
     assert r.remaining == 4
-    monkeypatch.setattr(obs.vrchat, "is_installed", lambda: True)
+    monkeypatch.setattr(obs.vrchat, "install_state", lambda: "outdated")  # 古いカメラ位置は済みにしない
+    r = obs.readiness(tmp_path / "obs-studio")
+    assert r.remaining == 4 and r.camera_path_outdated
+    monkeypatch.setattr(obs.vrchat, "install_state", lambda: "ok")
     exe = tmp_path / "obs64.exe"
     monkeypatch.setattr(obs, "find_obs", lambda: exe)
     monkeypatch.setattr(obs, "has_spout_plugin", lambda e: True)

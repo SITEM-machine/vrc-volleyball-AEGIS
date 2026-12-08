@@ -6,7 +6,9 @@
 見るのは次のとおり。
 - 形式: mp4、解像度（3840×1080 / 7680×2160）、fps（30 / 60）
 - 左（見下ろし）: 映像が来ているか、コートが決め打ちの位置（court.py）にあるか、左右が逆でないか
-- 右（横）: 映像が来ているか、スコア表示が読めるか
+- 右（横）: 映像が来ているか、いまのカメラ配置（camera_layout.CURRENT）で撮れているか、スコア表示が読めるか
+
+判定はいまの標準の配置に対して行う（古い配置の録画は、取り込めても撮影の確認としては直してもらう）。
 """
 from __future__ import annotations
 
@@ -17,9 +19,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import court
+from . import camera_layout, court
 from .detect import ffmpeg_exe, probe
-from .scoreboard import SCOREBOARD_CROP, read_score
+from .scoreboard import read_score
 
 SIZES = ((3840, 1080), (7680, 2160))
 FPS = (30, 60)
@@ -79,6 +81,11 @@ def _halves(frame: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 def check_frames(frames: list[np.ndarray]) -> list[Finding]:
     """取り出したコマ（2 画面並列、BGR）から中身を判定する。"""
+    with camera_layout.use(camera_layout.CURRENT):
+        return _check_frames(frames)
+
+
+def _check_frames(frames: list[np.ndarray]) -> list[Finding]:
     pairs = [_halves(f) for f in frames]
     out: list[Finding] = []
 
@@ -126,7 +133,15 @@ def check_frames(frames: list[np.ndarray]) -> list[Finding]:
             NG, "右（横）の映像が映っていません",
             "VRChat で VRCSender2（横）を送っているかを確かめてください。"))
     else:
-        sx, sy, sw, sh = SCOREBOARD_CROP
+        seen = camera_layout.detect([r for _, r in pairs])
+        if seen is not None and seen is not camera_layout.CURRENT:
+            out.append(Finding(
+                NG, f"右（横）: カメラが{seen.label}の位置です",
+                "VRChat のカメラが古い位置のままです。「試合を録画する」で「録画できる状態にする」を押し直すと、"
+                "AEGIS が新しい位置のカメラを読み込ませます（手で読み込んでいるときは、「撮影の準備」の 4 で"
+                "カメラ位置を入れ直してから、VRChat でインポートし直してください）。"))
+            return out  # スコア帯の位置も配置で違うので、読めるかは直してから見る
+        sx, sy, sw, sh = camera_layout.CURRENT.scoreboard_crop
         reads = [read_score(r[sy: sy + sh, sx: sx + sw]) for _, r in pairs]
         if any(b is not None and r is not None for b, r in reads):
             out.append(Finding(OK, "右（横）: スコア表示が読めます"))
@@ -167,6 +182,26 @@ def _grab(path: Path, t: float, width: int, height: int) -> np.ndarray | None:
     if len(buf) != w * h * 3:
         return None
     return np.frombuffer(buf, np.uint8).reshape(h, w, 3)
+
+
+def layout_of(path: str | Path, start: int, end: int, fps: float, samples: int = SAMPLES) -> camera_layout.Layout:
+    """録画の start〜end フレームが、どのカメラ配置で撮られたか。見分けられなければ、いまの標準とみなす。
+
+    取り込みのときに試合へ書く（古い配置の録画を、あとから取り込んでも正しく解析できるように。ADR 0218）。
+    """
+    path = Path(path)
+    try:
+        info = probe(path)
+    except Exception:  # noqa: BLE001
+        return camera_layout.CURRENT
+    span = max(0, end - start)
+    times = [(start + span * (i + 1) / (samples + 1)) / fps for i in range(samples)]
+    sides = []
+    for t in times:
+        f = _grab(path, t, info.width, info.height)
+        if f is not None:
+            sides.append(_halves(f)[1])
+    return camera_layout.detect(sides) or camera_layout.CURRENT
 
 
 def check(path: str | Path) -> list[Finding]:

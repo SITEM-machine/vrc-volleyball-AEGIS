@@ -17,10 +17,11 @@ import cv2
 import numpy as np
 
 from .paths import bundle_dir
-from .scoreboard import SCOREBOARD_CROP, read_score
+from . import camera_layout
+from .scoreboard import SB_SIZE, read_score
 
 OV_W, OV_H = 1920, 1080  # 見下ろしの処理解像度
-SB_W, SB_H = SCOREBOARD_CROP[2], SCOREBOARD_CROP[3]
+SB_W, SB_H = SB_SIZE
 FRAME_W = OV_W + SB_W
 FRAME_H = OV_H
 FEAT_DIM = 56
@@ -84,10 +85,10 @@ def probe(path: str | Path) -> VideoInfo:
     return VideoInfo(int(kv["width"]), int(kv["height"]), fps, frames)
 
 
-def _filter(info: VideoInfo) -> str:
+def _filter(info: VideoInfo, crop: tuple[int, int, int, int] | None = None) -> str:
     hw = info.width // 2
     k = hw / 1920
-    sx, sy, sw, sh = SCOREBOARD_CROP
+    sx, sy, sw, sh = crop or camera_layout.current().scoreboard_crop
     return (
         f"[0:v]split=2[a][b];"
         f"[a]crop={hw}:{info.height}:0:0,scale={OV_W}:{OV_H}[o];"
@@ -97,12 +98,13 @@ def _filter(info: VideoInfo) -> str:
     )
 
 
-def read_frames(path: str | Path, info: VideoInfo, start: int, count: int):
-    """start フレームから count 枚、(見下ろし, スコア帯) を順に返す。"""
+def read_frames(path: str | Path, info: VideoInfo, start: int, count: int,
+                crop: tuple[int, int, int, int] | None = None):
+    """start フレームから count 枚、(見下ろし, スコア帯) を順に返す。crop は横画像のスコア帯（既定は今の配置）。"""
     cmd = [
         ffmpeg_exe(), "-v", "error", "-nostdin",
         "-threads", "2", "-ss", f"{start / info.fps:.6f}", "-i", str(path),
-        "-frames:v", str(count), "-filter_complex", _filter(info),
+        "-frames:v", str(count), "-filter_complex", _filter(info, crop),
         "-f", "rawvideo", "-pix_fmt", "bgr24", "-",
     ]
     proc = subprocess.Popen(
@@ -340,13 +342,13 @@ def _lower_priority() -> None:
 
 
 def _detect_chunk(args):
-    path, info_t, start, count, out_path = args
+    path, info_t, start, count, out_path, crop = args
     cv2.setNumThreads(1)
     info = VideoInfo(*info_t)
     circ_rows, feats, ball_rows = [], [], []
     scores = np.full((count, 2), -1, np.int16)
     done = 0
-    for i, (ov, sb) in enumerate(read_frames(path, info, start, count)):
+    for i, (ov, sb) in enumerate(read_frames(path, info, start, count, tuple(crop))):
         f = start + i
         circles, balls, score = detect_frame(ov, sb)
         for ti, x, y, s, feat in circles:
@@ -391,6 +393,8 @@ def run_detection(
 ) -> Path:
     """start〜end（含む）を並列に検出して out_dir/detections.npz にまとめる。
 
+    スコア帯は、呼んだスレッドで使っている配置（camera_layout.use）の位置から切り抜く。
+
     途中で止めても、終わったチャンクは out_dir/chunks に残り、再実行で飛ばす。
     """
     info = probe(video)
@@ -399,11 +403,12 @@ def run_detection(
     chunk_dir.mkdir(exist_ok=True)
     total = end - start + 1
     chunk = CHUNK_FRAMES
+    crop = camera_layout.current().scoreboard_crop  # 子プロセスにはスレッドの配置が伝わらないので渡す
     jobs = []
     for s in range(start, end + 1, chunk):
         n = min(chunk, end + 1 - s)
         out = str(chunk_dir / f"c{s:08d}_{n}.npz")
-        jobs.append((str(video), (info.width, info.height, info.fps, info.frames), s, n, out))
+        jobs.append((str(video), (info.width, info.height, info.fps, info.frames), s, n, out, crop))
     pending = [j for j in jobs if not Path(j[4]).exists()]
     workers = workers or max(1, min(8, (os.cpu_count() or 4) // 2))
 

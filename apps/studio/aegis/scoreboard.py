@@ -11,8 +11,22 @@ from pathlib import Path
 
 import numpy as np
 
-# FHD の横カメラ画像上のスコア帯。4K は 2 倍の位置を切り抜いて 200×32 に縮める。
-SCOREBOARD_CROP = (920, 486, 200, 32)  # x, y, w, h
+from . import camera_layout
+
+# FHD の横カメラ画像上のスコア帯 (x, y, w, h)。位置はカメラ配置で違う（camera_layout）。
+# 4K は 2 倍の位置を切り抜いて 200×32 に縮める。大きさ（200×32）はどの配置でも同じ。
+SB_SIZE = (200, 32)
+
+
+def crop() -> tuple[int, int, int, int]:
+    """このスレッドで使っている配置（camera_layout.use）のスコア帯。"""
+    return camera_layout.current().scoreboard_crop
+
+
+def __getattr__(name: str):
+    if name == "SCOREBOARD_CROP":
+        return crop()
+    raise AttributeError(name)
 
 _ROWS = (10, 32)
 _SLOTS = {

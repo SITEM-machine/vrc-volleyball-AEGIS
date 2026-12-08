@@ -190,11 +190,18 @@ class SetupPage(QWidget):
                 "VRChat の中で <b>OSC</b> を有効、ドリーの <b>ストリーミング</b> を <b>複数</b>、"
                 "<b>アンカー</b> を <b>ワールド</b> にします。読み込みと再生は「試合を録画する」でアプリが行います"
                 "（手で読み込むときは Advanced → インポートに、右のボタンで写した場所を貼ります）。" + VRC_PLUS_NOTE)
+        elif r.camera_path_outdated:
+            self.s_vrc.set_state(
+                False, "前の版のカメラ位置が入っています",
+                "カメラの位置が新しくなりました（見下ろしはコート中央の真上、横は少し高く）。"
+                "ボタンで入れ替えてください。「試合を録画する」から撮るときは、アプリが新しい位置を読み込ませます。"
+                + VRC_PLUS_NOTE)
         else:
             self.s_vrc.set_state(
                 False, "まだ用意していません",
                 "見下ろしと横の 2 視点のカメラドリーのパスを、ドキュメント\\VRChat\\CameraPaths に入れます。"
                 + VRC_PLUS_NOTE)
+        self.b_vrc.setText("新しいカメラ位置に入れ替える" if r.camera_path_outdated else "2 視点のカメラ位置を用意する")
         self.b_vrc.setVisible(not r.camera_path)
         self.b_vrc_copy.setVisible(r.camera_path)
 
