@@ -144,6 +144,15 @@ def test_status_checks_process_only_when_not_connected(monkeypatch):
     assert st.obs_running and not st.connected
 
 
+def test_status_does_not_try_to_connect_when_obs_is_closed(monkeypatch):
+    """Windows では閉じたポートへの接続が断られるまで約 2 秒かかるので、OBS が閉じていれば接続しない。"""
+    tried = []
+    monkeypatch.setattr(obs, "is_running", lambda: False)
+    monkeypatch.setattr(capture.obs_ws, "Obs", lambda *a, **kw: tried.append(1))
+    st = capture.Session(client=SimpleNamespace(send=lambda *a: None)).status()
+    assert not st.obs_running and tried == []
+
+
 def _capture_page(monkeypatch):
     from aegis.ui.capture import CapturePage
 
