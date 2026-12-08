@@ -53,7 +53,7 @@ VIEW_MENU_TIP = "映像と作戦ボードに重ねて出すもの（ガイドや
 # 理想位置の 3 つの枠の見出しの右に出す、判定のしくみの要点（ヘルプの印を押すと出る）。1 行ずつ短く
 HELP_BLOCK = [
     ("いつ", "スパイクの瞬間"),
-    ("どこ", "サイドラインから内側 1〜3.5 マスのネット際（クロスブロック）"),
+    ("どこ", "サイドラインから内側 1〜3.5 マスのネット際（クロスブロック）\nトスの終点がアンテナ手前なら、その分内側へ"),
     ("位置どおり", "範囲から 0.5 マス以内"),
 ]
 HELP_DIG = [
@@ -825,11 +825,11 @@ class ReviewPage(QWidget):
 
     def _initials(self, r: dict) -> list[dict]:
         """そのラリーのトスごとの理想初期位置。プレーが変わるまで覚えておく。"""
-        key = self._plays_key(r)
+        key = self._ideal_key(r)
         hit = self._initial_cache.get(r.get("id"))
         if hit is not None and hit[0] == key:
             return hit[1]
-        items = initial.ideal_initials(r, self.players, PLAYER_IDS, self.m.fps if self.m else 30.0)
+        items = initial.ideal_initials(r, self.players, PLAYER_IDS, self.m.fps if self.m else 30.0, self.ball_board, self.ball_h)
         self._initial_cache[r.get("id")] = (key, items)
         return items
 
@@ -843,6 +843,14 @@ class ReviewPage(QWidget):
                 out.append(f"{name}　{where}　｜　{self.m.player_label(who)}：{adv}")
         return out
 
+    def _ideal_key(self, r: dict) -> tuple:
+        """理想位置の覚えた結果を使い回してよいか。プレーと、ラリーの中で高さが読めたコマの数が同じなら使い回す
+        （高さは別スレッドで読み足されるので、トスの終点の予測が変わる）。"""
+        known = 0
+        if self.ball_h is not None and r.get("start") is not None and r.get("end") is not None:
+            known = int(np.count_nonzero(~np.isnan(self.ball_h[int(r["start"]):int(r["end"]) + 1])))
+        return self._plays_key(r), known
+
     @staticmethod
     def _plays_key(r: dict) -> tuple:
         return (r.get("start"), r.get("end"),
@@ -851,11 +859,11 @@ class ReviewPage(QWidget):
 
     def _digs(self, r: dict) -> list[dict]:
         """そのラリーのスパイクごとの理想ディグ位置。プレーが変わるまで覚えておく。"""
-        key = self._plays_key(r)
+        key = self._ideal_key(r)
         hit = self._dig_cache.get(r.get("id"))
         if hit is not None and hit[0] == key:
             return hit[1]
-        items = dig.ideal_digs(r, self.players, PLAYER_IDS, self.m.fps if self.m else 30.0)
+        items = dig.ideal_digs(r, self.players, PLAYER_IDS, self.m.fps if self.m else 30.0, self.ball_board, self.ball_h)
         self._dig_cache[r.get("id")] = (key, items)
         return items
 
@@ -871,11 +879,11 @@ class ReviewPage(QWidget):
 
     def _blocks(self, r: dict) -> list[dict]:
         """そのラリーのスパイクごとの理想ブロック位置。プレーが変わるまで覚えておく。"""
-        key = self._plays_key(r)
+        key = self._ideal_key(r)
         hit = self._block_cache.get(r.get("id"))
         if hit is not None and hit[0] == key:
             return hit[1]
-        items = block.ideal_blocks(r, self.players, self.ball, PLAYER_IDS, self.m.fps if self.m else 30.0)
+        items = block.ideal_blocks(r, self.players, self.ball_board, PLAYER_IDS, self.m.fps if self.m else 30.0, self.ball_h)
         self._block_cache[r.get("id")] = (key, items)
         return items
 
@@ -889,6 +897,8 @@ class ReviewPage(QWidget):
 
     def _block_text(self, it: dict) -> str:
         text = f"理想ブロック（クロス）　{self._block_where(it)}"
+        if it.get("shift"):
+            text += f"　トスの終点に合わせ内側へ {max(1, block._round(it['shift']))} マス"
         if it.get("nearest") is not None:
             text += f"\n{self.m.player_label(it['nearest'])}：{block.advice(it)}"
         if it.get("net_in") is not None:
@@ -1219,7 +1229,8 @@ class ReviewPage(QWidget):
             if it.get("net_in") is not None:
                 tip.append("スパイクはブロック範囲の" + ("中を通った" if it["net_in"] else "外を通った")
                            + ("" if it["seen"] else "（ネットの手前で見えなくなったので向きから推定）"))
-            tip.append("スパイカー側のサイドラインから内側 1〜3.5 マス、ネット際（張り付き〜1 マス離れ）がクロスブロックの位置です")
+            tip.append("サイドラインから内側 1〜3.5 マス、ネット際（張り付き〜1 マス離れ）がクロスブロックの位置です。"
+                       "トスがアンテナまで届かないときは、トスの軌道と速さから予測した終点に合わせて内側へずらします")
             card.setToolTip("\n".join(tip))
             card.clicked.connect(lambda f=it["frame"]: self._seek(f))
             self.blocks_list.addWidget(card)
@@ -1227,11 +1238,11 @@ class ReviewPage(QWidget):
         self.dig_title.setVisible(bool(items))
         for it in items:
             a = it["attack"]
-            sv = court.to_court(a["x"], a["y"])[1]
             card = GapCard(
                 team_of(a.get("player")) or a.get("team"), it["defend"],
                 [(PLAY_LABEL["attack"], f"{m.player_label(a.get('player')) or '—'}（{dig.lane(it['side'], it['sideline'])}）"),
-                 ("位置", dig.inside_label(sv, it["sideline"])),
+                 (("トス終点", dig.inside_label(it["end_v"], it["sideline"])) if it["from_toss"]
+                  else ("位置", dig.inside_label(it["hit_v"], it["sideline"]))),
                  ("打点", *self._height_short(it["frame"]))],
                 self._spot_rows(it["spots"]))
             blocker = m.player_label(it["blocker"]) if it.get("blocker") else "—"

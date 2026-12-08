@@ -3,7 +3,10 @@
 6月バレー部の防衛方針 Ver 0.8 に従う。ブロックはスパイカー側のサイドラインから内側へ 1 マス〜3.5 マス
 （サイドライン沿いの 1 マスはストレートとして空け、横 2.5 マスで締める）の、ネット際（中ジャンプは張り付き、
 小ジャンプは 1 マス離れる）で跳ぶ。スパイカー側は、スパイクの接触点の横軸がどちらのサイドラインに近いかで決める。
-実際のボールの行き先には合わせない（方針の位置をそのまま出す）。ボールの線がネットを通った点は、
+実際のボールの行き先には合わせない（方針の位置をそのまま出す）。
+方針はトスがアンテナまで届く前提なので、トスの終点（軌道と速さから予測した、打てる最後の所）がサイドラインから
+内側へ入っていたら、そのぶんだけ範囲を内側（クロス側）へずらす。終点の筋から 1 マスをストレートとして空け、
+その内側 2.5 マスを締める（ADR 0221。基準は dig.basis、ずらす量は dig.shift）。ボールの線がネットを通った点は、
 ブロック範囲の中を通ったかを見るためだけに使う。
 
 座標はすべて court の内部座標 (u, v)（マス単位）。u はネットから右が正、v は上端 0〜下端 18。
@@ -31,12 +34,11 @@ def _team(pid: str | None) -> str | None:
     return pid.split("-")[0] if pid else None
 
 
-def _points(ball: np.ndarray, attack: dict, f0: int, f1: int) -> list[tuple[float, float, float]]:
-    """(フレーム, u, v) の列。最初はスパイクの接触点、続いて f0 より後に見えたボール。"""
+def _points(ball: np.ndarray, hit: tuple[float, float] | None, f0: int, f1: int) -> list[tuple[float, float, float]]:
+    """(フレーム, u, v) の列。最初はスパイクの接触点 hit (u, v)、続いて f0 より後に見えたボール。"""
     out: list[tuple[float, float, float]] = []
-    if attack.get("x") is not None and attack.get("y") is not None:
-        u, v = court.to_court(attack["x"], attack["y"])
-        out.append((float(f0), u, v))
+    if hit is not None:
+        out.append((float(f0), *hit))
     for g in range(max(0, f0 + 1), min(len(ball) - 1, f1) + 1):
         xy = ball[g]
         if np.isnan(xy).any():
@@ -104,11 +106,12 @@ def attack_side(players: np.ndarray | None, player_ids: list[str], team: str | N
     return -1 if su < 0 else 1
 
 
-def zone(side: int, sideline: float) -> tuple[tuple[float, float], tuple[float, float]]:
-    """攻める側が side、スパイカー側サイドラインが sideline のときのブロック範囲。(u の範囲, v の範囲)。"""
+def zone(side: int, sideline: float, sh: float = 0.0) -> tuple[tuple[float, float], tuple[float, float]]:
+    """攻める側が side、スパイカー側サイドラインが sideline のときのブロック範囲。(u の範囲, v の範囲)。
+    sh は打点に合わせて内側（クロス側）へずらす量（dig.shift）。"""
     inward = 1.0 if sideline == 0.0 else -1.0
     us = sorted((0.0, -side * BLOCK_DEPTH))
-    vs = sorted((sideline + inward * BLOCK_NEAR, sideline + inward * BLOCK_FAR))
+    vs = sorted((sideline + inward * (BLOCK_NEAR + sh), sideline + inward * (BLOCK_FAR + sh)))
     return (us[0], us[1]), (vs[0], vs[1])
 
 
@@ -117,13 +120,14 @@ def _clamp(x: float, lo: float, hi: float) -> float:
 
 
 def ideal_blocks(rally: dict, players: np.ndarray | None, ball: np.ndarray | None,
-                 player_ids: list[str], fps: float = BASE_FPS) -> list[dict]:
+                 player_ids: list[str], fps: float = BASE_FPS,
+                 heights: np.ndarray | None = None) -> list[dict]:
     """ラリーの中のスパイクごとに、クロスブロックの理想ブロック位置と、ブロック担当の人のずれ。
 
     返す各要素:
       attack: スパイクのプレー, frame: スパイクのフレーム, since: 表示を始めるフレーム（スパイクの前のプレー）,
       until: 次のプレー（なければ得点）のフレーム, defend: 守るチーム, side: 攻める側 (-1/+1),
-      sideline: スパイカー側サイドライン (0/18), zone: ブロック範囲の対角 2 点（ピクセル）,
+      sideline: スパイカー側サイドライン (0/18), shift: 打点に合わせて内側へずらしたマス, zone: ブロック範囲の対角 2 点（ピクセル）,
       ideal: 範囲の真ん中（ピクセル）, net: ボールの線がネットを通った点（ピクセル。分からなければ None）,
       net_in: その点がブロック範囲の横幅に入っていたか（分からなければ None）, seen: 見えた線で決めたか,
       cross_frame: ネットを通ったフレーム（分からなければ None）,
@@ -132,6 +136,8 @@ def ideal_blocks(rally: dict, players: np.ndarray | None, ball: np.ndarray | Non
       dv: 横軸で動くべきマス（正 = 下へ）, reached: 範囲に入っていたか
     スパイクの接触点が分からないもの、ネット上（縦軸 0）のものは入れない。
     ブロック担当は、理想ディグ位置（dig）と同じ割り当てで決める。
+    ball はボールの真下の位置（高さで直したもの。ball_height.board_track）を渡す。
+    heights はコマごとのボールの高さ（マス）。トスの終点の予測と、打点を真下へ直すのに使う。
     """
     from . import dig  # dig が block を読むので、ここで読む
 
@@ -143,27 +149,30 @@ def ideal_blocks(rally: dict, players: np.ndarray | None, ball: np.ndarray | Non
     for i, a in enumerate(plays):
         if a.get("kind") != "attack" or a.get("x") is None or a.get("y") is None:
             continue
-        su, sv = court.to_court(a["x"], a["y"])
+        su, _sv = court.to_court(a["x"], a["y"])
         attack_team = a.get("team") or _team(a.get("player"))
         defend = {"blue": "red", "red": "blue"}.get(attack_team or "")
         side = attack_side(players, player_ids, attack_team, int(a["frame"]), su, fps)
         if defend is None or side is None:
             continue
-        sideline = dig.spiker_sideline(sv)
-        (u0, u1), (v0, v1) = zone(side, sideline)
-        iu, iv = -side * BLOCK_U, (v0 + v1) / 2
         prev = plays[i - 1] if i > 0 else None
+        b = dig.basis(a, prev, ball, heights, fps)
+        hit = b["hit"]
+        sideline = dig.spiker_sideline(b["end_v"])
+        sh = dig.shift(b["end_v"], sideline)
+        (u0, u1), (v0, v1) = zone(side, sideline, sh)
+        iu, iv = -side * BLOCK_U, (v0 + v1) / 2
         nxt = plays[i + 1] if i + 1 < len(plays) else None
         f0, f1 = int(a["frame"]), int(nxt["frame"]) if nxt else int(end)
         item = {
             "attack": a, "frame": f0, "since": int(prev["frame"]) if prev else f0, "until": f1,
-            "defend": defend, "side": side, "sideline": sideline,
+            "defend": defend, "side": side, "sideline": sideline, "shift": sh, "from_toss": b["from_toss"],
             "zone": (court.to_pixel(u0, v0), court.to_pixel(u1, v1)), "ideal": court.to_pixel(iu, iv),
             "net": None, "net_in": None, "seen": False, "cross_frame": None,
             "nearest": None, "actual": None, "dist": None, "du": None, "dv": None, "reached": False,
         }
         if ball is not None:
-            cr = net_crossing(_points(ball, a, f0, f1), side)
+            cr = net_crossing(_points(ball, hit, f0, f1), side)
             if cr is not None:
                 cf, cv, seen = cr
                 cv = _clamp(cv, 0.0, 18.0)
@@ -171,7 +180,7 @@ def ideal_blocks(rally: dict, players: np.ndarray | None, ball: np.ndarray | Non
                              "cross_frame": int(round(cf))})
         if players is not None:
             feet = dig._feet(players, player_ids, defend, f0, fps)
-            pid = dig.assign(feet, dig.targets(side, sideline)).get("block")
+            pid = dig.assign(feet, dig.targets(side, sideline, sh)).get("block")
             if pid is not None:
                 item.update({"nearest": pid, **measure(feet[pid], ((u0, u1), (v0, v1)), side)})
         out.append(item)
