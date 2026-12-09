@@ -292,6 +292,11 @@ class CapturePage(QWidget):
             return False
         return True
 
+    @property
+    def recording(self) -> bool:
+        """OBS で録画しているところか（最後に聞いた状態）。更新で AEGIS を閉じてよいかの判断に使う。"""
+        return self._status.recording
+
     def _set_status(self, st: capture.Status) -> None:
         self._status = st
         self._status_at = time.monotonic()
