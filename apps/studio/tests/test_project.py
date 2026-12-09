@@ -84,3 +84,28 @@ def test_move_play_keeps_scenes_in_time_order():
 
     assert [p["kind"] for p in move_play(plays, 0, 2)] == ["toss", "receive", "serve"]
     assert move_play(plays, 1, 1) == plays
+
+
+def test_create_remembers_original_video(home):
+    m = _create(home)
+    assert Match.load(m.folder).source_video == str(home)
+
+
+def test_video_files_lists_copy_and_original(home):
+    m = _create(home)
+    files = Match.load(m.folder).video_files()
+    assert [(f.kind, f.path, f.exists) for f in files] == [
+        ("copy", m.folder / VIDEO_NAME, True),
+        ("source", home, True),
+    ]
+    home.unlink()
+    assert [f.exists for f in Match.load(m.folder).video_files()] == [True, False]
+
+
+def test_video_files_of_old_match_without_original(home):
+    m = _create(home)
+    d = json.loads(m.json_path.read_text(encoding="utf-8"))
+    d.pop("source_video")
+    m.json_path.write_text(json.dumps(d), encoding="utf-8")
+    files = Match.load(m.folder).video_files()
+    assert [(f.kind, f.path) for f in files] == [("copy", m.folder / VIDEO_NAME)]

@@ -6,12 +6,16 @@
 - tracks.npz   : フレームごとの選手 8 人とボールの位置（試合開始 = フレーム 0）
 - rallies.json : 提案と直し（ラリー・プレー・結末）
 
+match.json の source_video は、取り込む前の元の録画の場所（「動画の場所を開く」で使う。
+古い試合には書いていない）。
+
 match.json の camera_layout は、どのカメラ配置で撮った録画か（camera_layout.LAYOUTS の id）。
 書いていない古い試合は旧配置として読む（ADR 0218）。
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 from dataclasses import asdict, dataclass, field
@@ -92,6 +96,16 @@ def safe_folder_name(name: str) -> str:
     return s or "試合"
 
 
+@dataclass(frozen=True)
+class VideoFile:
+    kind: str  # copy（AEGIS が取り込んだ写し）| source（取り込む前の元の録画）
+    path: Path
+
+    @property
+    def exists(self) -> bool:
+        return self.path.is_file()
+
+
 @dataclass
 class Analysis:
     status: str = "pending"  # pending | detecting | analyzing | done | stopped | error
@@ -113,6 +127,7 @@ class Match:
     player_names: dict[str, str] = field(default_factory=lambda: {p: "" for p in PLAYER_IDS})
     analysis: Analysis = field(default_factory=Analysis)
     camera_layout: str = ""  # 空は旧配置（配置を書くようになる前の試合）
+    source_video: str = ""  # 取り込む前の元の録画（空は記録する前の古い試合）
 
     # ---------------------------------------------------------------- パス
     @property
@@ -199,7 +214,8 @@ class Match:
             dst = folder / VIDEO_NAME
             copy_video(Path(video), dst, progress)
             m = cls(folder=folder, name=folder.name, video=str(dst), start_frame=start, end_frame=end,
-                    fps=fps, width=width, height=height, camera_layout=camera_layout)
+                    fps=fps, width=width, height=height, camera_layout=camera_layout,
+                    source_video=os.path.abspath(video))
             m.save()
         except BaseException:
             shutil.rmtree(folder, ignore_errors=True)
@@ -219,6 +235,19 @@ class Match:
             self.folder = target
         self.name = self.folder.name
         self.save()
+
+    def video_files(self) -> list["VideoFile"]:
+        """この試合の動画ファイル（「動画の場所を開く」に並べる）。
+
+        2 視点は左右に並べた 1 本の録画なので、ふつうは AEGIS が取り込んだ写しと、取り込む前の元の録画の 2 つ。
+        元の録画を記録していない古い試合や、写しを作らずに元の録画を直接読んでいる試合は 1 つだけ。
+        """
+        main = Path(self.video)
+        copied = main.parent == self.folder
+        out = [VideoFile("copy" if copied else "source", main)]
+        if copied and self.source_video and Path(self.source_video) != main:
+            out.append(VideoFile("source", Path(self.source_video)))
+        return out
 
     @property
     def last_opened(self) -> str | None:
