@@ -12,7 +12,9 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QGuiApplication
-from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QFileDialog, QHBoxLayout, QMessageBox, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget,
+)
 
 from .. import obs
 from . import icons, theme
@@ -58,6 +60,7 @@ class _Step(Card):
         return b
 
     def set_state(self, done: bool, state: str, detail: str = "", blocked: bool = False) -> None:
+        self.done, self.blocked = done, blocked
         self.badge.set_state("done" if done else "blocked" if blocked else "todo")
         color = GREEN if done else theme.SUB if blocked else theme.TEXT
         self.state.setStyleSheet(f"color: {color}; font-weight: 700;")
@@ -78,6 +81,19 @@ class SetupPage(QWidget):
         self.b_back = self.header.back
         self._back = "home"
         root.addWidget(self.header)
+
+        # 全体の進み具合（4 手順のうちいくつ済んだか）
+        prog = QHBoxLayout()
+        prog.setSpacing(12)
+        self.prog_bar = QProgressBar()
+        self.prog_bar.setProperty("tone", "ok")
+        self.prog_bar.setRange(0, 4)
+        self.prog_bar.setFixedHeight(8)
+        prog.addWidget(self.prog_bar, 1)
+        self.prog_text = label("", "sub")
+        self.prog_text.setStyleSheet("font-weight: 700;")
+        prog.addWidget(self.prog_text)
+        root.addLayout(prog)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -160,6 +176,15 @@ class SetupPage(QWidget):
             self.s_folder.set_state(False, "録画設定を入れると決められます", blocked=True)
         self.b_folder.setVisible(r.installed)
         self.b_folder_open.setVisible(r.installed and r.record_dir is not None and r.record_dir.is_dir())
+
+        steps = (self.s_obs, self.s_spout, self.s_profile, self.s_folder)
+        n_done = sum(1 for s in steps if s.done)
+        self.prog_bar.setValue(n_done)
+        self.prog_text.setText(f"{n_done} / {len(steps)} 済み")
+        # いまやる手順（済んでおらず、押せるいちばん上のもの）だけオレンジの枠で目立たせる
+        now = next((s for s in steps if not s.done and not s.blocked), None)
+        for s in steps:
+            s.set_selected(s is now)
 
         if r.remaining == 0 and self._back == "capture":
             self.done_text.setText("<b>準備ができました。</b> 左上の「試合を録画するへ戻る」から、録画を始められます。")

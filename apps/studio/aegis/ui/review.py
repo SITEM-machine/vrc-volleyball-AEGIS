@@ -10,14 +10,14 @@ import numpy as np
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QDialog, QGridLayout, QHBoxLayout, QLineEdit, QMenu, QMessageBox, QPushButton,
+    QDialog, QGridLayout, QHBoxLayout, QLineEdit, QMenu, QMessageBox, QProgressBar, QPushButton,
     QScrollArea, QVBoxLayout, QWidget,
 )
 
 from .. import ball_height, block, camera_layout, court, dig, grade, initial, settings, spike_height, under_net
 from ..analyze import ball_path, play_segment, score_after
 from ..project import OUTCOME_LABEL, PLAY_KINDS, PLAY_LABEL, PLAYER_IDS, Match, move_play
-from . import theme
+from . import motion, theme
 from .components import (
     Card, Choice, DragChip, GapCard, HelpMark, Thumbnailer, Timeline, bgr_to_pixmap, button, gap_tone, icon_label, label,
     ReorderBox, player_crops, restyle, set_icon, set_playing,
@@ -279,7 +279,7 @@ class RallyCard(Card):
         sc = label(f"<span style='color:{theme.BLUE}; font-weight:{bw}'>{b}</span>"
                    f"<span style='color:{theme.SUB}'> - </span>"
                    f"<span style='color:{theme.RED}; font-weight:{rw}'>{rr}</span>")
-        sc.setStyleSheet("font-size: 18px;")
+        sc.setStyleSheet(f"font-family: '{theme.NUM_FONT}'; font-size: 20px;")
         col.addWidget(sc)
         if r.get("inferred") and r.get("start") is None:
             detail = "見落とした 1 点（映像の場面なし）"
@@ -291,8 +291,15 @@ class RallyCard(Card):
         col.addWidget(label(detail, "sub"))
         lay.addLayout(col, 1)
         if r.get("provisional"):
-            badge = label("未確認")
-            badge.setStyleSheet(f"background: #FFF0E6; color: {theme.ACCENT_DARK}; border-radius: 9px; padding: 2px 8px; font-size: 12px;")
+            # 全部の行に並ぶので、塗った札にせず、小さな点と文字だけにする（目に付くのは選んだ行と、確認済みの ✓）
+            badge = QWidget()
+            bl = QHBoxLayout(badge)
+            bl.setContentsMargins(0, 0, 0, 0)
+            bl.setSpacing(5)
+            bl.addWidget(icon_label("circle", theme.ACCENT, 8))
+            t = label("未確認")
+            t.setStyleSheet(f"color: {theme.ACCENT_DARK}; font-size: 12px;")
+            bl.addWidget(t)
         else:
             badge = icon_label("check", "#2DAA6B", 20)
             badge.setToolTip("確認済み")
@@ -347,6 +354,7 @@ class ReviewPage(QWidget):
         self.title.setMinimumWidth(0)
         top.addWidget(self.title, 0)
         self.summary = label("", "sub")
+        self.summary.setStyleSheet(f"font-family: '{theme.NUM_FONT}'; font-size: 16px;")
         top.addWidget(self.summary)
         top.addStretch()
         self.status = label("", "sub")
@@ -376,6 +384,11 @@ class ReviewPage(QWidget):
         side.addLayout(sh)
         self.progress = label("", "sub")
         side.addWidget(self.progress)
+        # 確認の進み具合（全部確認すると緑で埋まる）
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setProperty("tone", "ok")
+        self.progress_bar.setFixedHeight(6)
+        side.addWidget(self.progress_bar)
         self.list_scroll = QScrollArea()
         self.list_scroll.setWidgetResizable(True)
         self.list_inner = QWidget()
@@ -429,6 +442,7 @@ class ReviewPage(QWidget):
         ctl.addWidget(self.view_btn)
         ctl.addStretch()
         self.time_label = label("", "sub")
+        self.time_label.setStyleSheet(f"font-family: '{theme.NUM_FONT}'; font-size: 16px;")
         self.time_label.setMinimumWidth(110)
         self.time_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         ctl.addWidget(self.time_label)
@@ -451,6 +465,7 @@ class ReviewPage(QWidget):
         self.d_title = label("ラリーを選んでください", "h2")
         dh.addWidget(self.d_title)
         self.d_score = label("")
+        self.d_score.setStyleSheet(f"font-family: '{theme.NUM_FONT}'; font-size: 24px;")
         dh.addWidget(self.d_score)
         dh.addStretch()
         self.d_more = button("", "ghost", self._rally_menu, "このラリーのその他の操作", icon="ellipsis")
@@ -1079,6 +1094,7 @@ class ReviewPage(QWidget):
         if not self.data or not self.data["rallies"]:
             self.summary.setText("")
             self.progress.setText("")
+            self.progress_bar.setVisible(False)
             return
         rallies = self.data["rallies"]
         scores = score_after(rallies)
@@ -1088,6 +1104,9 @@ class ReviewPage(QWidget):
         self.summary.setText("　" + "　/　".join(f"{b} - {r}" for _k, (b, r) in sorted(finals.items())))
         done = sum(1 for r in rallies if not r.get("provisional"))
         self.progress.setText(f"確認済み {done} / {len(rallies)}")
+        self.progress_bar.setVisible(True)
+        self.progress_bar.setRange(0, len(rallies))
+        self.progress_bar.setValue(done)
 
     def _fill_timeline(self):
         segs = []
@@ -1179,9 +1198,9 @@ class ReviewPage(QWidget):
         scores = score_after(self.data["rallies"])
         b, rr = scores[self.sel]
         self.d_title.setText(f"ラリー {self.sel + 1}")
-        self.d_score.setText(f"<span style='color:{theme.BLUE}; font-size:22px; font-weight:800'>{b}</span>"
-                             f"<span style='color:{theme.SUB}; font-size:22px'> - </span>"
-                             f"<span style='color:{theme.RED}; font-size:22px; font-weight:800'>{rr}</span>")
+        self.d_score.setText(f"<span style='color:{theme.BLUE}; font-weight:700'>{b}</span>"
+                             f"<span style='color:{theme.SUB}'> - </span>"
+                             f"<span style='color:{theme.RED}; font-weight:700'>{rr}</span>")
         self.c_scorer.set_value(r.get("scorer"))
         self.c_outcome.set_value(r.get("outcome") or "unknown")
         # だれが: ミスなら点を取られた側、それ以外は点を取った側
@@ -1402,11 +1421,18 @@ class ReviewPage(QWidget):
         if r is None:
             return
         r["provisional"] = not r.get("provisional", True)
+        done_i = self.sel
         self._save()
         if not r["provisional"]:
+            # 確認した行を緑に光らせてから次へ（押した手応え）。全部済んだら知らせる
+            card = next((c for c in self.cards if c.idx == done_i), None)
+            if card is not None:
+                motion.flash(card, theme.GREEN, theme.RADIUS_CTRL)
             nxt = next((i for i in range(self.sel + 1, len(self.data["rallies"])) if self.data["rallies"][i].get("provisional")), None)
             if nxt is not None:
                 self._select(nxt)
+            elif not any(x.get("provisional") for x in self.data["rallies"]):
+                motion.toast(self.window(), "すべてのラリーを確認しました")
 
     def _rally_menu(self):
         r = self._rally()

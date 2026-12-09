@@ -14,8 +14,8 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import QMessageBox, QScrollArea, QVBoxLayout, QWidget
 
 from .. import capture, obs
-from . import icons, theme
-from .components import Card, PageHeader, button, card_row, label, page_root, step_title
+from . import icons, motion, theme
+from .components import Card, PageHeader, button, card_row, label, page_root, restyle, step_title
 from .setup import GREEN, VRC_PLUS_NOTE
 
 log = logging.getLogger(__name__)
@@ -119,7 +119,8 @@ class CapturePage(QWidget):
         pl = card_row(self.prep)
         pc = QVBoxLayout()
         pc.setSpacing(4)
-        pc.addLayout(step_title(1, "準備")[0])
+        prow, self.prep_badge, _t = step_title(1, "準備")
+        pc.addLayout(prow)
         self.prep_text = label("OBS を AEGIS の設定で開き、VRChat のカメラを Spout で流して、2 視点のパスを再生します。",
                                "sub", wrap=True)
         self.prep_text.setTextFormat(Qt.TextFormat.RichText)
@@ -134,7 +135,8 @@ class CapturePage(QWidget):
         rl = card_row(self.rec)
         rc = QVBoxLayout()
         rc.setSpacing(4)
-        rc.addLayout(step_title(2, "録画")[0])
+        rrow, self.rec_badge, _t = step_title(2, "録画")
+        rc.addLayout(rrow)
         self.rec_state = label("", wrap=True)
         self.rec_saved = label("", "sub", wrap=True)
         rc.addWidget(self.rec_state)
@@ -167,7 +169,8 @@ class CapturePage(QWidget):
         el = card_row(self.end)
         ec = QVBoxLayout()
         ec.setSpacing(4)
-        ec.addLayout(step_title(3, "撮影を終える")[0])
+        erow, self.end_badge, _t = step_title(3, "撮影を終える")
+        ec.addLayout(erow)
         self.end_text = label("録画を止め、VRChat のドリーとカメラを閉じ、OBS を終了します。", "sub", wrap=True)
         self.end_text.setTextFormat(Qt.TextFormat.RichText)
         ec.addWidget(self.end_text)
@@ -332,6 +335,7 @@ class CapturePage(QWidget):
         st, busy = self._status, self._busy
         # 録画のあいだ（始める・止めるの途中も）は、解析を休み、ほかの画面へ移れないようにする
         locked = st.recording or busy in ("start", "stop")
+        motion.suspend(locked)  # 録画のあいだは画面の演出も止める（VRChat と OBS に力を回す）
         queue = getattr(self.win, "queue", None)
         if queue is not None:
             if locked:
@@ -363,7 +367,7 @@ class CapturePage(QWidget):
         elif st.recording:
             ms = st.duration_ms + int((time.monotonic() - self._status_at) * 1000)
             text = f"{icons.img_tag('circle', theme.RED, 14)}&nbsp;録画中　{fmt_duration(ms)}"
-            style = f"color: {theme.RED}; font-weight: 800; font-size: 18px;"
+            style = f"color: {theme.RED}; font-weight: 700; font-size: 20px; font-family: '{theme.NUM_FONT}', '{theme.FONT_JA}';"
         elif st.connected:
             text = "止まっています（何度でも撮り直せます）"
             style = f"color: {theme.TEXT}; font-weight: 700;"
@@ -371,6 +375,14 @@ class CapturePage(QWidget):
             text, style = "OBS につながっていません。① を押してください", f"color: {theme.SUB}; font-weight: 700;"
         else:
             text, style = "OBS が開いていません。① で開きます", f"color: {theme.SUB}; font-weight: 700;"
+        # いまやる手順のカードを目立たせ、済んだ手順には ✓、まだ押せない手順は灰色の番号にする
+        if not st.connected:
+            stage = "prep"
+        elif st.recording or busy in ("start", "stop"):
+            stage = "live"
+        else:
+            stage = "rec"
+        self._set("stage", stage, self._show_stage)
         self._set("state_text", text, self.rec_state.setText)
         self._set("state_style", style, self.rec_state.setStyleSheet)
         if self._saved:
@@ -378,6 +390,15 @@ class CapturePage(QWidget):
             self._set("saved", f"この撮影で {len(self._saved)} 本保存しました（最新: {names}）", self.rec_saved.setText)
         self._set("saved_vis", bool(self._saved), self.rec_saved.setVisible)
         self._set("import_vis", bool(self._saved) and not st.recording and busy is None, self.b_import.setVisible)
+
+    def _show_stage(self, stage: str) -> None:
+        self.prep_badge.set_state("todo" if stage == "prep" else "done")
+        self.rec_badge.set_state({"prep": "blocked", "live": "live"}.get(stage, "todo"))
+        self.end_badge.set_state("blocked" if stage == "prep" and not self._saved else "todo")
+        for card, on in ((self.prep, stage == "prep"), (self.rec, stage == "rec")):
+            card.set_selected(on)
+        self.rec.setProperty("live", "true" if stage == "live" else "false")
+        restyle(self.rec)
 
     def refresh_setup(self) -> None:
         """撮影の準備が済んでいなければ、いちばん上にその案内を出す。"""

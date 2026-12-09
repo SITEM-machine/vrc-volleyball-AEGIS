@@ -285,9 +285,16 @@ def test_grade_dialog_shows_score_and_review(qapp, flags):
     from aegis import grade
     from aegis.ui.grade import GradeDialog
 
+    import time
+
+    from aegis.ui import motion
+
     d = GradeDialog(_Names(), _sample_grades(), first="red-3")
     d.show()
-    qapp.processEvents()
+    end = time.monotonic() + motion.COUNT_MS / 1000 + 0.5  # 100 点から数え下げ終わるまで待つ
+    while time.monotonic() < end:
+        qapp.processEvents()
+        time.sleep(0.01)
     assert d.findChild(QLabel, "detailScore").text() == "92.5 点"
     texts = "\n".join(lb.text() for lb in d.findChildren(QLabel))
     rv = grade.review(_sample_grades()["red-3"], seed="")

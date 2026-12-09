@@ -22,6 +22,19 @@ RED_SOFT = "#FFE9E7"
 GREEN = "#1FA971"
 WARN = "#D99A00"
 
+# AEGIS のしるしの色（ロゴの盾と照準の色。docs/logo/build_logo.py の LIGHT / DARK の sig）。
+# 「押すもの」はオレンジのまま、「AEGIS が読んだ・解析した」ことを示すところ（解析中のバー・完了の知らせ・
+# 解析が出した数字）に使う。INK は起動の演出と同じ黒で、知らせの地などに使う
+SIGNAL = "#0FA89A"
+SIGNAL_BRIGHT = "#3FE0D0"
+SIGNAL_SOFT = "#E2F5F2"
+INK = "#0B0F14"
+STEEL = "#2A323D"
+
+# 数字（スコア・時間・点数）の字体。計器のように読める幅の詰まった字体にする（Windows に入っている）
+NUM_FONT = "Bahnschrift"
+FONT_JA = "Yu Gothic UI"  # 数字の字体と並べて書くときの、日本語の字体
+
 # ---- 形と余白のきまり（どの画面もこれを使う。数字を画面ごとに書かない）
 PAGE_MARGINS = (32, 24, 32, 20)   # 画面のふち（左・上・右・下）
 CARD_PAD = (20, 16, 20, 16)       # カードの内側
@@ -105,6 +118,8 @@ _CONTROLS = """
     background: @LINE; border: none; border-radius: 4px; height: 8px; text-align: center; color: transparent;
 }
 @P QProgressBar::chunk { background: @ACCENT; border-radius: 4px; }
+@P QProgressBar[tone="signal"]::chunk { background: @SIGNAL; }
+@P QProgressBar[tone="ok"]::chunk { background: @GREEN; }
 
 @P QMenu { background: @CARD; color: @TEXT; border: 1px solid @LINE; border-radius: @RC; padding: 6px; }
 @P QMenu::item { padding: 8px 28px 8px 28px; border-radius: 6px; background: transparent; color: @TEXT; }
@@ -128,7 +143,7 @@ _CHEVRON = (Path(__file__).resolve().parent.parent / "assets" / "chevron_down.pn
 
 def _controls(prefix: str) -> str:
     out = _CONTROLS
-    for k in ("ACCENT_DARK", "ACCENT", "CARD", "TEXT", "LINE", "SUB", "BLUE", "RED", "BG"):
+    for k in ("ACCENT_DARK", "ACCENT", "SIGNAL", "GREEN", "CARD", "TEXT", "LINE", "SUB", "BLUE", "RED", "BG"):
         out = out.replace("@" + k, globals()[k])
     out = out.replace("@CHEVRON", _CHEVRON)
     # 高さ: 枠線のある部品は上下 1px ずつ引く。丸みはきまりの値
@@ -153,6 +168,9 @@ QLabel[role="h2"] {{ font-size: 17px; font-weight: 700; }}
 QLabel[role="field"] {{ font-size: 14px; font-weight: 700; }}
 QLabel[role="sub"] {{ color: {SUB}; font-size: 13px; }}
 QLabel[role="big"] {{ font-size: 34px; font-weight: 800; }}
+QLabel[role="brand"] {{ font-family: "{NUM_FONT}"; font-size: 26px; font-weight: 700; letter-spacing: 5px; color: {STEEL}; }}
+QLabel[role="brandsub"] {{ font-family: "{NUM_FONT}"; font-size: 11px; letter-spacing: 3px; color: {SUB}; }}
+QLabel[role="chip"] {{ border-radius: 10px; padding: 2px 9px; font-size: 12px; font-weight: 700; }}
 
 QFrame[role="card"] {{
     background: {CARD};
@@ -160,8 +178,10 @@ QFrame[role="card"] {{
     border-radius: {RADIUS_CARD}px;
 }}
 QFrame[role="card"] QWidget {{ background: transparent; }}
-QFrame[role="card"]:hover[clickable="true"] {{ border: 2px solid {ACCENT}; }}
+QFrame[role="card"]:hover[clickable="true"] {{ border: 1px solid {ACCENT}; }}
 QFrame[role="card"][selected="true"] {{ border: 2px solid {ACCENT}; background: #FFF6F0; }}
+/* 録画中の手順のカード（赤い枠） */
+QFrame[role="card"][live="true"] {{ border: 2px solid {RED}; background: #FFF6F5; }}
 /* カードから開いた小窓の中のカード（中身を透明にする規則が効かないよう、もう一度書く） */
 QFrame[role="card"] QFrame[role="card"] {{ background: {CARD}; }}
 QFrame[role="card"] QFrame[role="card"][selected="true"] {{ background: #FFF6F0; }}
