@@ -7,10 +7,10 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
+from PySide6.QtCore import QByteArray, QEvent, QMimeData, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QDrag, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
-    QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout, QPushButton, QSizePolicy, QSlider, QStyle,
+    QApplication, QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout, QPushButton, QSizePolicy, QSlider, QStyle,
     QStyleOptionSlider, QVBoxLayout, QWidget,
 )
 
@@ -516,6 +516,127 @@ class FlowLayout(QLayout):
                 w.hide()
                 w.setParent(None)
                 w.deleteLater()
+
+
+CHIP_MIME = "application/x-aegis-chip"
+
+
+class DragChip(QPushButton):
+    """押すと clicked、少し動かすとドラッグで並べ替えられる枠。ReorderBox の中に、並び順の index 付きで置く。"""
+
+    def __init__(self, text: str, index: int, parent=None):
+        super().__init__(text, parent)
+        self.index = index
+        self._press: QPoint | None = None
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self._press = e.position().toPoint()
+        super().mousePressEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        self._press = None
+        super().mouseReleaseEvent(e)
+
+    def mouseMoveEvent(self, e):
+        if (self._press is None or not (e.buttons() & Qt.MouseButton.LeftButton)
+                or (e.position().toPoint() - self._press).manhattanLength() < QApplication.startDragDistance()):
+            super().mouseMoveEvent(e)
+            return
+        hot, self._press = self._press, None
+        self.setDown(False)  # ドラッグしたときは「押した」ことにしない（場面へは飛ばない）
+        mime = QMimeData()
+        mime.setData(CHIP_MIME, QByteArray(str(self.index).encode()))
+        drag = QDrag(self)
+        drag.setMimeData(mime)
+        drag.setPixmap(self.grab())
+        drag.setHotSpot(hot)
+        self.setProperty("dragging", "true")
+        restyle(self)
+        drag.exec(Qt.DropAction.MoveAction)
+        try:
+            self.setProperty("dragging", "false")
+            restyle(self)
+        except RuntimeError:  # 落としたあと、並べ直しで枠が作り直されていた
+            pass
+
+
+class ReorderBox(QWidget):
+    """DragChip を FlowLayout で並べ、ドラッグで並べ替える箱。落とした所に印を出し、moved(元, 先) を出す。"""
+
+    moved = Signal(int, int)
+
+    def __init__(self, parent=None, spacing: int = 6):
+        super().__init__(parent)
+        self.flow = FlowLayout(self, spacing=spacing)
+        self.setAcceptDrops(True)
+        self._mark = QFrame(self)
+        self._mark.setStyleSheet(f"background: {theme.ACCENT}; border-radius: 2px;")
+        self._mark.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._mark.hide()
+
+    def chips(self) -> list[DragChip]:
+        out = []
+        for i in range(self.flow.count()):
+            w = self.flow.itemAt(i).widget()
+            if isinstance(w, DragChip):
+                out.append(w)
+        return out
+
+    def drop_index(self, pos: QPoint) -> int:
+        """pos に落としたとき、何番目の前に入るか（0 〜 枠の数）。"""
+        chips = self.chips()
+        for i, c in enumerate(chips):
+            g = c.geometry()
+            if pos.y() < g.top() or (pos.y() <= g.bottom() and pos.x() < g.center().x()):
+                return i
+        return len(chips)
+
+    def _source(self, e) -> DragChip | None:
+        src = e.source()
+        if isinstance(src, DragChip) and src.parent() is self and e.mimeData().hasFormat(CHIP_MIME):
+            return src
+        return None
+
+    def _show_mark(self, at: int) -> None:
+        chips = self.chips()
+        if not chips:
+            return
+        if at < len(chips):
+            g = chips[at].geometry()
+            prev = chips[at - 1].geometry() if at > 0 else None
+            x = (prev.right() + g.left()) // 2 if prev is not None and prev.top() == g.top() else g.left() - 4
+        else:
+            g = chips[-1].geometry()
+            x = g.right() + 4
+        self._mark.setGeometry(x - 2, g.top(), 4, g.height())
+        self._mark.show()
+        self._mark.raise_()
+
+    def dragEnterEvent(self, e):
+        if self._source(e) is not None:
+            e.acceptProposedAction()
+            self._show_mark(self.drop_index(e.position().toPoint()))
+
+    def dragMoveEvent(self, e):
+        if self._source(e) is not None:
+            e.acceptProposedAction()
+            self._show_mark(self.drop_index(e.position().toPoint()))
+
+    def dragLeaveEvent(self, e):
+        self._mark.hide()
+
+    def dropEvent(self, e):
+        self._mark.hide()
+        src = self._source(e)
+        if src is None:
+            return
+        e.acceptProposedAction()
+        at = self.drop_index(e.position().toPoint())
+        dst = at - 1 if at > src.index else at
+        if dst != src.index:
+            # 箱の中身は受け手が作り直すので、ドロップの処理が終わってから知らせる
+            QTimer.singleShot(0, lambda a=src.index, b=dst: self.moved.emit(a, b))
 
 
 class Choice(QWidget):

@@ -16,11 +16,11 @@ from PySide6.QtWidgets import (
 
 from .. import ball_height, block, camera_layout, court, dig, grade, initial, settings, spike_height, under_net
 from ..analyze import ball_path, play_segment, score_after
-from ..project import OUTCOME_LABEL, PLAY_KINDS, PLAY_LABEL, PLAYER_IDS, Match
+from ..project import OUTCOME_LABEL, PLAY_KINDS, PLAY_LABEL, PLAYER_IDS, Match, move_play
 from . import theme
 from .components import (
-    Card, Choice, FlowLayout, GapCard, HelpMark, Thumbnailer, Timeline, bgr_to_pixmap, button, gap_tone, icon_label, label,
-    player_crops, restyle, set_icon, set_playing,
+    Card, Choice, DragChip, GapCard, HelpMark, Thumbnailer, Timeline, bgr_to_pixmap, button, gap_tone, icon_label, label,
+    ReorderBox, player_crops, restyle, set_icon, set_playing,
 )
 from .grade import GradeDialog
 from .video import VideoReader
@@ -483,9 +483,10 @@ class ReviewPage(QWidget):
         self.c_who = Choice([], team_of)
         self.c_who.changed.connect(lambda v: self._set_field("outcome_player", v))
         dl.addWidget(self.c_who)
-        dl.addWidget(label("プレーの流れ（押すとその場面へ・右クリックで直す）", "sub", wrap=True))
-        self.plays_box = QWidget()
-        self.plays_flow = FlowLayout(self.plays_box, spacing=6)
+        dl.addWidget(label("プレーの流れ（押すとその場面へ・ドラッグで並べ替え・右クリックで直す）", "sub", wrap=True))
+        self.plays_box = ReorderBox(spacing=6)
+        self.plays_box.moved.connect(self._move_play)
+        self.plays_flow = self.plays_box.flow
         dl.addWidget(self.plays_box)
         # 理想位置の 3 つ。スパイク（トス）ごとに 1 枠で、左に攻撃側、右に理想位置とのギャップ。押すとその場面へ
         self.block_title, self.blocks_list = self._gap_section(
@@ -1196,17 +1197,18 @@ class ReviewPage(QWidget):
 
         for k, p in enumerate(r.get("plays", [])):
             team = p.get("team") or team_of(p.get("player"))
-            chip = QPushButton(f"{self._play_name(p)}\n{m.player_label(p.get('player'))}")
+            chip = DragChip(f"{self._play_name(p)}\n{m.player_label(p.get('player'))}", k)
             chip.setCursor(Qt.CursorShape.PointingHandCursor)
             chip.setStyleSheet(
                 f"QPushButton {{ background: {theme.TEAM_SOFT.get(team, theme.BG)}; color: {theme.TEXT};"
                 f" border: 1px solid {theme.TEAM.get(team, theme.LINE)}; border-radius: {theme.RADIUS_CTRL}px; padding: 6px 12px; min-height: 0; font-size: 13px; }}"
                 f"QPushButton:hover {{ border-width: 2px; }}"
+                f"QPushButton[dragging=\"true\"] {{ background: {theme.BG}; color: {theme.SUB}; border-style: dashed; }}"
             )
             tip = f"{fmt_time(p['frame'], m.fps)}　{court.mas_label(p.get('x'), p.get('y'))}"
             if p.get("kind") == "attack":
                 tip += f"　{self._height_label(p['frame'])}"
-            chip.setToolTip(tip)
+            chip.setToolTip(tip + "\nドラッグで並べ替え（場面はそのままで、種類とだれがが入れ替わる）")
             chip.clicked.connect(lambda _=False, f=p["frame"]: self._seek(f))
             chip.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             chip.customContextMenuRequested.connect(lambda _pt, k=k: self._play_menu(k))
@@ -1361,6 +1363,14 @@ class ReviewPage(QWidget):
             r["plays"][k].pop("under_net", None)
         if key == "player":
             r["plays"][k]["team"] = team_of(value)
+        self._save()
+
+    def _move_play(self, src: int, dst: int):
+        """プレーの流れをドラッグで並べ替えた。場面（時刻と位置）は時刻の順のまま、種類とだれがを動かす。"""
+        r = self._rally()
+        if r is None or not r.get("plays"):
+            return
+        r["plays"] = move_play(r["plays"], src, dst)
         self._save()
 
     def _delete_play(self, k: int):

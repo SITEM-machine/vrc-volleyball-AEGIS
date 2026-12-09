@@ -316,3 +316,38 @@ def test_score_text():
     assert score_text(87.5) == "87.5 点"
     assert score_text(-20.0) == "−20 点"
     assert minus_text(0) == "0" and minus_text(18.5) == "−18.5"
+
+
+def test_plays_reorder_by_drag(qapp, flags):
+    """プレーの流れは枠をドラッグして並べ替えられ、落とした位置で並びが変わって保存される。"""
+    from aegis.ui.components import DragChip
+
+    page = _loaded(qapp)
+    saved = []
+    page.m.save_rallies = lambda d: saved.append(d)
+    page.data["rallies"][0]["plays"] = [
+        {"frame": 10, "kind": "serve", "player": "blue-1", "team": "blue", "x": 0.0, "y": 0.0},
+        {"frame": 40, "kind": "toss", "player": "red-2", "team": "red", "x": 0.0, "y": 0.0},
+        {"frame": 70, "kind": "receive", "player": "red-1", "team": "red", "x": 0.0, "y": 0.0},
+    ]
+    page._select(0, seek=False)
+    qapp.processEvents()
+    box = page.plays_box
+    chips = box.chips()
+    assert [c.index for c in chips] == [0, 1, 2] and all(isinstance(c, DragChip) for c in chips)
+    g = chips[1].geometry()
+    assert box.drop_index(g.topLeft() + _pt(2, 2)) == 1  # 枠の左半分なら、その前へ
+    assert box.drop_index(g.topRight() + _pt(-2, 2)) == 2  # 右半分なら、その後ろへ
+
+    page._move_play(2, 1)
+    plays = page.data["rallies"][0]["plays"]
+    assert [p["kind"] for p in plays] == ["serve", "receive", "toss"]
+    assert [p["frame"] for p in plays] == [10, 40, 70]
+    assert saved
+    assert [c.text().split("\n")[0] for c in page.plays_box.chips()][1:] == ["レシーブ", "トス"]
+
+
+def _pt(x, y):
+    from PySide6.QtCore import QPoint
+
+    return QPoint(x, y)
