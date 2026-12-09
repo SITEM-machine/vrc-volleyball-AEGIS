@@ -34,8 +34,8 @@ CHUNK_FRAMES = 600  # 仕事の分け方だけなので fps によらない（30
 _LOGO = (1400, 960, 1920, 1080)
 
 TEAMS = ("blue", "red")
-# ボールの検出 1 行: フレーム, x, y, 面積, 青のトレイル画素数, 赤のトレイル画素数
-BALL_COLS = 6
+# ボールの検出 1 行: フレーム, x, y, 面積, 青のトレイル画素数, 赤のトレイル画素数, 緑で見つけたか（1 / 0）
+BALL_COLS = 7
 # 1 フレームで残すボールの候補の数（大きい順）。コートの外に置いたままの予備のボールがあっても、
 # 試合のボールが押し出されないよう多めに残す（止まっているボールは追跡の側で外す）
 BALL_MAX = 6
@@ -238,28 +238,122 @@ def _appearance(bgr: np.ndarray, x: float, y: float) -> np.ndarray:
 
 # ---------------------------------------------------------------- ボール
 
-def _ball_candidates(hsv: np.ndarray) -> list[tuple[float, float, float]]:
-    green = cv2.inRange(hsv, (35, 90, 50), (85, 255, 255))
+# ボールは赤・白・緑の 3 色。真上から見ると、回り方によって緑の面がほとんど見えないコマも多いので、
+# 緑の塊のほかに、赤と白がとなり合う小さな丸い塊もボールの候補にする（HSV は OpenCV の値）。
+#   緑: ボールの緑は色相 38〜74。影に入ると暗く（明度 〜125）青みに寄る（色相 〜85）。
+#       水色〜青緑の髪や服（色相 76〜90・明度 135〜）は入れず、その色が混じってボールの赤の無い塊は候補にしない
+#   赤: ボールの赤は色相 176〜8 の赤（明度 〜235）。えんじ色の服（色相 168〜175）、赤チームの足元円と
+#       トレイル（色相 4〜15・明度 245〜）、コート（色相 16）は入らない
+BALL_GREEN = ((35, 90, 50), (75, 255, 255))
+BALL_GREEN_DARK = ((35, 90, 50), (86, 255, 130))
+HAIR_CYAN = ((76, 40, 136), (95, 255, 255))
+HAIR_MAX = 4  # 塊にこれより多く水色の画素があり、ボールの赤が少なければ、髪や服とみなす
+BALL_RED = (((176, 110, 60), (179, 255, 235)), ((0, 110, 60), (8, 255, 235)))
+BALL_WHITE = ((0, 0, 190), (179, 60, 255))
+BALL_GREEN_MIN = 1  # ボールの緑がこれだけあれば候補（影のボールは緑が数画素しか残らない）
+BALL_RED_MIN = 20  # 緑が無くても、ボールの赤がこれだけあり、
+BALL_RW_MIN = 40  # 赤と白のとなり合う画素がこれだけあり、
+BALL_SIZE = (9, 26)  # 赤・白・緑のひと続きの塊が、ボールの大きさ（px の幅・高さ）の丸に収まれば候補
+BALL_FILL = 0.45  # その塊が外接する四角を埋める割合の下限（丸ならおよそ 0.78、模様のすき間で 0.5 前後。細い棒や線は低い）
+BALL_ASPECT = 1.6
+_K3 = np.ones((3, 3), np.uint8)
+_K5 = np.ones((5, 5), np.uint8)
+_K7 = np.ones((7, 7), np.uint8)
+
+
+def _ball_candidates(hsv: np.ndarray, small: np.ndarray | None = None) -> list[tuple[float, float, float, float]]:
+    """ボールの候補 (x, y, 面積, 緑で見つけたか)。緑の無い、赤と白だけの候補は弱い候補として 0 を付ける。
+
+    small は半分の大きさの HSV（足元円で使うもの）。赤と白は画面のあちこちにあるので、まず半分の大きさで
+    赤と白がとなり合う所を探し、緑のある所と合わせて、その近くだけを元の大きさで調べる（全面を調べると遅い）。
+    """
+    if small is None:
+        small = cv2.resize(hsv, (hsv.shape[1] // 2, hsv.shape[0] // 2), interpolation=cv2.INTER_NEAREST)
     lx0, ly0, lx1, ly1 = _LOGO
+    windows = []
+    green = cv2.inRange(hsv, *BALL_GREEN) | cv2.inRange(hsv, *BALL_GREEN_DARK)
     green[ly0:ly1, lx0:lx1] = 0
-    # 緑はほとんど無いので、緑のある範囲（膨張の分だけ広げる）だけを見る。全面を数えると遅い
     bx, by, bw, bh = cv2.boundingRect(green)
-    if bw == 0:
-        return []
-    x0, y0 = max(0, bx - 3), max(0, by - 3)
-    x1, y1 = min(green.shape[1], bx + bw + 3), min(green.shape[0], by + bh + 3)
-    roi = cv2.dilate(green[y0:y1, x0:x1], np.ones((7, 7), np.uint8))
+    if bw:
+        n, _lab, st, _cen = cv2.connectedComponentsWithStats(cv2.dilate(green[by:by + bh, bx:bx + bw], _K7))
+        windows += [(bx + st[i, 0], by + st[i, 1], st[i, 2], st[i, 3]) for i in range(1, n)]
+    red = cv2.inRange(small, *BALL_RED[0]) | cv2.inRange(small, *BALL_RED[1])
+    white = cv2.inRange(small, *BALL_WHITE)
+    rw = cv2.dilate(red, _K3) & cv2.dilate(white, _K3)
+    rw[ly0 // 2:, lx0 // 2:] = 0
+    bx, by, bw, bh = cv2.boundingRect(rw)
+    if bw:
+        n, _lab, st, _cen = cv2.connectedComponentsWithStats(cv2.dilate(rw[by:by + bh, bx:bx + bw], _K3))
+        windows += [(2 * (bx + st[i, 0]), 2 * (by + st[i, 1]), 2 * st[i, 2], 2 * st[i, 3])
+                    for i in range(1, n) if st[i, 2] <= 30 and st[i, 3] <= 30]
+    cands: list[tuple[float, float, float, float]] = []
+    pad = 12
+    for x, y, w, h in windows:
+        if w > 60 or h > 60:
+            continue
+        x0, y0 = max(0, x - pad), max(0, y - pad)
+        x1, y1 = min(hsv.shape[1], x + w + pad), min(hsv.shape[0], y + h + pad)
+        for c in _window_candidates(hsv[y0:y1, x0:x1], x0, y0):
+            if all(abs(c[0] - o[0]) > 4 or abs(c[1] - o[1]) > 4 for o in cands):
+                cands.append(c)
+    cands.sort(key=lambda c: -c[2])
+    return cands[:BALL_MAX]
+
+
+def _window_candidates(hsv: np.ndarray, ox: int, oy: int) -> list[tuple[float, float, float, float]]:
+    """画面の一部（左上が (ox, oy)）で、ボールの候補を探す。"""
+    green = cv2.inRange(hsv, *BALL_GREEN) | cv2.inRange(hsv, *BALL_GREEN_DARK)
+    red = cv2.inRange(hsv, *BALL_RED[0]) | cv2.inRange(hsv, *BALL_RED[1])
+    white = cv2.inRange(hsv, *BALL_WHITE)
+    cyan = cv2.inRange(hsv, *HAIR_CYAN)
+    lx0, ly0, lx1, ly1 = _LOGO
+    for m in (green, red, white):
+        m[max(0, ly0 - oy):max(0, ly1 - oy), max(0, lx0 - ox):max(0, lx1 - ox)] = 0
+    red_white = cv2.dilate(red, _K5) & cv2.dilate(white, _K5)
+    seed = green | red_white
+    roi = cv2.dilate(seed | red & cv2.dilate(seed, _K7), _K7)
     roi[roi > 0] = 1
-    n, _, st, cen = cv2.connectedComponentsWithStats(roi)
+    n, lab, st, cen = cv2.connectedComponentsWithStats(roi)
     cands = []
     for i in range(1, n):
         area = st[i, 4]
         w, h = st[i, 2], st[i, 3]
         if area < 60 or w > 60 or h > 60:
             continue
-        cands.append((float(cen[i, 0]) + x0, float(cen[i, 1]) + y0, float(area)))
-    cands.sort(key=lambda c: -c[2])
-    return cands[:BALL_MAX]
+        sx, sy = st[i, 0], st[i, 1]
+        comp = lab[sy:sy + h, sx:sx + w] == i
+
+        def count(m: np.ndarray) -> int:
+            return int(np.count_nonzero(m[sy:sy + h, sx:sx + w][comp]))
+
+        r = count(red)
+        if count(cyan) > HAIR_MAX and r < BALL_RED_MIN:
+            continue
+        by_green = count(green) >= BALL_GREEN_MIN
+        by_red = (not by_green and r >= BALL_RED_MIN and count(red_white) >= BALL_RW_MIN
+                  and _round_ball((red | white | green)[sy:sy + h, sx:sx + w], comp))
+        if not (by_green or by_red):
+            continue
+        cands.append((float(cen[i, 0]) + ox, float(cen[i, 1]) + oy, float(area), 1.0 if by_green else 0.0))
+    return cands
+
+
+def _round_ball(colored: np.ndarray, comp: np.ndarray) -> bool:
+    """赤と白で見つけた塊が、ボールらしい丸か。
+
+    赤・白・緑の画素（膨らませる前）のひと続きのうち、この塊で一番大きいものが、ボールの大きさで丸く詰まって
+    いればボール。白い服のアバターや白線とつながると大きすぎ、赤い棒や線は細くて四角を埋めないので外れる。
+    """
+    m = cv2.morphologyEx(((colored > 0) & comp).astype(np.uint8), cv2.MORPH_CLOSE, _K3)  # 模様のすき間を埋める
+    n, _lab, st, _cen = cv2.connectedComponentsWithStats(m, connectivity=8)
+    if n <= 1:
+        return False
+    k = 1 + int(np.argmax(st[1:, 4]))
+    w, h, a = int(st[k, 2]), int(st[k, 3]), int(st[k, 4])
+    lo, hi = BALL_SIZE
+    if not (lo <= w <= hi and lo <= h <= hi) or max(w, h) > BALL_ASPECT * min(w, h):
+        return False
+    return a >= BALL_FILL * w * h
 
 
 # ボールのトレイルは、最後に触れたチームの色で半透明に描かれる。触れるとトレイル全体がその色に変わる。
@@ -318,7 +412,7 @@ def detect_frame(ov: np.ndarray, sb: np.ndarray):
         for x, y, s in _ring_peaks(score):
             circles.append((ti, x, y, s, _appearance(ov, x, y)))
     centers = [(x, y) for _ti, x, y, _s, _f in circles]
-    balls = [(x, y, a, *_trail_counts(hsv, x, y, centers)) for x, y, a in _ball_candidates(hsv)]
+    balls = [(x, y, a, *_trail_counts(hsv, x, y, centers), k) for x, y, a, k in _ball_candidates(hsv, hs)]
     score = read_score(sb)
     return circles, balls, score
 
@@ -357,8 +451,8 @@ def _detect_chunk(args):
         for ti, x, y, s, feat in circles:
             circ_rows.append((f, ti, x, y, s))
             feats.append(feat)
-        for x, y, a, tb, tr in balls:
-            ball_rows.append((f, x, y, a, tb, tr))
+        for x, y, a, tb, tr, k in balls:
+            ball_rows.append((f, x, y, a, tb, tr, k))
         scores[i] = [-1 if v is None else v for v in score]
         done = i + 1
         if done % 30 == 0:
@@ -471,10 +565,13 @@ def _kill_workers(ex: ProcessPoolExecutor) -> None:
 
 
 def _pad_ball_rows(b: np.ndarray) -> np.ndarray:
-    """トレイルの列が無い古いチャンク（4 列）は、トレイル 0 で埋めて列をそろえる。"""
+    """列の少ない古いチャンクの列をそろえる。トレイルの列が無い（4 列）ものはトレイル 0、
+    緑で見つけたかの列が無い（6 列まで）ものは 1（前は緑でしか見つけていなかった）で埋める。"""
     if b.shape[1] >= BALL_COLS:
         return b
-    return np.hstack([b, np.zeros((len(b), BALL_COLS - b.shape[1]), b.dtype)])
+    if b.shape[1] < 6:
+        b = np.hstack([b, np.zeros((len(b), 6 - b.shape[1]), b.dtype)])
+    return np.hstack([b, np.ones((len(b), BALL_COLS - b.shape[1]), b.dtype)])
 
 
 def merge_chunks(paths: list[Path], out: Path, start: int, total: int) -> Path:

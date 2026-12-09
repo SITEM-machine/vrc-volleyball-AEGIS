@@ -25,6 +25,7 @@ from .tracking import Formation, find_formation, rally_spans, track_players
 BALL_GATE = 90.0  # 1 フレームあたりの最大移動（FHD px）
 BALL_FILL = 6
 BALL_LOST = 15  # これより長く見えなかったら、つながりを切って探し直す
+WEAK_TOL = 20.0  # 赤と白だけの（弱い）候補は、前の動きから予想した位置からこれ（FHD px）以内のときだけ採る
 # 止まったままのボール（コートの外に置いた予備のボールなど）は追わない。前後 STATIC_WIN コマのうち
 # STATIC_FILL の割合以上のフレームで、同じ所（STATIC_CELL px のマスとそのとなり）に候補があるもの
 STATIC_CELL = 6.0
@@ -90,10 +91,13 @@ def track_ball(balls: np.ndarray, n: int, fps: float = BASE_FPS) -> np.ndarray:
         return out
     order = np.argsort(balls[:, 0], kind="stable")
     b = balls[order]
+    # 7 列目は緑で見つけたか（detect.BALL_COLS）。無い古い検出は緑でしか見つけていないので、すべて確か
+    strong = b[:, 6] > 0.5 if b.shape[1] >= 7 else np.ones(len(b), bool)
     fr = b[:, 0].astype(int)
     bounds = np.searchsorted(fr, np.arange(n + 1))
     last = None
     last_f = -100
+    vel = (0.0, 0.0)  # 1 コマあたりの動き（前の 2 つの採った点から）
     lost = frames(BALL_LOST, fps)
     gate = per_frame(BALL_GATE, fps)
     fill = frames(BALL_FILL, fps)
@@ -103,15 +107,33 @@ def track_ball(balls: np.ndarray, n: int, fps: float = BASE_FPS) -> np.ndarray:
             continue
         if last is not None and f - last_f <= lost:
             d = np.hypot(c[:, 1] - last[0], c[:, 2] - last[1])
-            k = int(np.argmin(d))
-            if d[k] <= gate * (f - last_f):
-                pick = c[k]
-            else:
-                # 遠いが大きい候補は再出現として採る（3 フレーム連続で離れたら）
+            near = d <= gate * (f - last_f)
+            if not near.any():
                 continue
+            # 届く範囲に緑で見つけた（確かな）候補があれば、赤と白だけの候補より先に採る
+            # 赤と白だけの候補は服の取り違えが多いので、前の動きのとおりの所にあるときだけ採る
+            sure = near & strong[bounds[f] : bounds[f + 1]]
+            if sure.any():
+                pool = sure
+            else:
+                dt = f - last_f
+                px, py = last[0] + vel[0] * dt, last[1] + vel[1] * dt
+                pool = near & (np.hypot(c[:, 1] - px, c[:, 2] - py) <= WEAK_TOL)
+                if not pool.any():
+                    continue
+            k = int(np.argmin(np.where(pool, d, np.inf)))
+            pick = c[k]
         else:
-            pick = c[int(np.argmax(c[:, 3]))]
+            # 見失ったあとの探し直しは、緑で見つけた候補からだけ（服や髪の取り違えから始めない）
+            s = strong[bounds[f] : bounds[f + 1]]
+            if not s.any():
+                continue
+            pick = c[int(np.argmax(np.where(s, c[:, 3], -1)))]
         out[f] = pick[1:3]
+        if last is not None and f - last_f <= lost:
+            vel = ((pick[1] - last[0]) / (f - last_f), (pick[2] - last[1]) / (f - last_f))
+        else:
+            vel = (0.0, 0.0)
         last = (pick[1], pick[2])
         last_f = f
     # 短い欠けを補間
