@@ -272,6 +272,32 @@ def name_digs(plays: list[dict]) -> None:
         prev = p
 
 
+SCENE_KEYS = ("frame", "x", "y")  # プレーの場面（いつ・どこで触ったか）。並べ替えても場面は動かさない
+
+
+def move_play(plays: list[dict], src: int, dst: int) -> list[dict]:
+    """プレーの流れで src 番目のプレーを dst 番目へ動かした、新しい並び。
+
+    場面（時刻と触った位置）は時刻の順のまま残し、「何のプレーを・だれが」だけを動かす。
+    並びは時刻で決まるので、場面ごと動かすと元の並びに戻ってしまうため。
+    動いたプレーは人が決めたものとして by_hand を付ける（ネット下の返球の判定でも変えない）。
+    """
+    n = len(plays)
+    if not (0 <= src < n and 0 <= dst < n) or src == dst:
+        return [dict(p) for p in plays]
+    scenes = sorted(({k: p[k] for k in SCENE_KEYS if k in p} for p in plays), key=lambda s: s.get("frame", 0))
+    order = list(range(n))
+    order.insert(dst, order.pop(src))
+    out = []
+    for k, j in enumerate(order):
+        q = dict(scenes[k])
+        q.update({key: v for key, v in plays[j].items() if key not in SCENE_KEYS})
+        if j != k:
+            q["by_hand"] = True
+        out.append(q)
+    return out
+
+
 def list_matches() -> list[Match]:
     out = []
     for p in sorted(data_root().iterdir()):
