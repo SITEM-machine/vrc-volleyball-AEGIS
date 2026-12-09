@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QStyleOptionSlider, QVBoxLayout, QWidget,
 )
 
-from . import icons, theme
+from . import icons, motion, theme
 
 
 def label(text: str = "", role: str | None = None, wrap: bool = False) -> QLabel:
@@ -215,19 +215,19 @@ class PageHeader(QWidget):
     戻るボタンは self.back、説明は self.sub。"""
 
     def __init__(self, title: str, sub: str = "", back: tuple[str, object] | None = None,
-                 actions: list[QWidget] | None = None, parent=None):
+                 actions: list[QWidget] | None = None, parent=None, lead: QWidget | None = None):
         super().__init__(parent)
         # 説明は題の真下（戻るボタンの右）にそろえる
         g = QGridLayout(self)
         g.setContentsMargins(0, 0, 0, 0)
         g.setHorizontalSpacing(8)
-        g.setVerticalSpacing(2)
+        g.setVerticalSpacing(8 if lead else 2)
         self.back: QPushButton | None = None
         if back:
             self.back = button(back[0], "ghost", back[1], icon="arrow-left")
             g.addWidget(self.back, 0, 0)
         self.title = label(title, "title")
-        g.addWidget(self.title, 0, 1)
+        g.addWidget(lead or self.title, 0, 1)  # lead: 題の代わりに置くもの（ホームの AEGIS のマーク）
         acts = QHBoxLayout()
         acts.setContentsMargins(0, 0, 0, 0)
         acts.setSpacing(8)
@@ -238,6 +238,30 @@ class PageHeader(QWidget):
         self.sub = label(sub, "sub", wrap=True)
         self.sub.setVisible(bool(sub))
         g.addWidget(self.sub, 1, 1, 1, 3)
+
+
+def brand_mark(size: int = 40) -> QWidget:
+    """AEGIS のマークと名前（ホームの左上）。起動の演出と同じしるしを、明るい地の色で置く。"""
+    w = QWidget()
+    row = QHBoxLayout(w)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(12)
+    mark = QLabel()
+    pm = QPixmap(str(Path(__file__).resolve().parent.parent / "assets" / "mark_light_96.png"))
+    ratio = mark.devicePixelRatioF() or 1.0
+    pm = pm.scaled(int(size * ratio), int(size * ratio), Qt.AspectRatioMode.KeepAspectRatio,
+                   Qt.TransformationMode.SmoothTransformation)
+    pm.setDevicePixelRatio(ratio)
+    mark.setPixmap(pm)
+    mark.setFixedSize(size, size)
+    row.addWidget(mark)
+    col = QVBoxLayout()
+    col.setSpacing(0)
+    col.addWidget(label("AEGIS", "brand"))
+    col.addWidget(label("DEFENSE ANALYSIS SYSTEM", "brandsub"))
+    row.addLayout(col)
+    w.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+    return w
 
 
 def card_row(card: QFrame, vertical: bool = False) -> QHBoxLayout | QVBoxLayout:
@@ -261,6 +285,7 @@ class StepBadge(QLabel):
         self.set_state("todo")
 
     def set_state(self, state: str) -> None:
+        """todo（オレンジ）・blocked（灰色）・live（録画中の赤）・done（緑に ✓）。"""
         r = self.SIZE // 2
         if state == "done":
             self.setText("")
@@ -269,7 +294,7 @@ class StepBadge(QLabel):
             return
         self.setPixmap(QPixmap())
         self.setText(str(self.number))
-        bg = "#C3C7D1" if state == "blocked" else theme.ACCENT
+        bg = {"blocked": "#C3C7D1", "live": theme.RED}.get(state, theme.ACCENT)
         self.setStyleSheet(f"background: {bg}; color: white; border-radius: {r}px; font-size: 14px; font-weight: 800;")
 
 
@@ -296,6 +321,7 @@ class Card(QFrame):
         self.setProperty("clickable", "true" if clickable else "false")
         if clickable:
             self.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.lift = motion.HoverLift(self)  # 乗ると少し浮く
 
     def set_selected(self, on: bool) -> None:
         self.setProperty("selected", "true" if on else "false")

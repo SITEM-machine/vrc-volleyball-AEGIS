@@ -5,12 +5,12 @@
 """
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QDialog, QGridLayout, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtWidgets import QDialog, QGridLayout, QHBoxLayout, QProgressBar, QScrollArea, QVBoxLayout, QWidget
 
 from .. import grade
 from ..project import PLAYER_IDS, Match
-from . import icons, theme
+from . import icons, motion, theme
 from .components import Card, HelpMark, button, icon_label, label
 
 HELP_GRADE = [
@@ -67,7 +67,7 @@ class PlayerRow(Card):
         lay.addLayout(col, 1)
         sc = label(score_text(g.total) if g.count else "—")
         sc.setObjectName("gradeScore")
-        sc.setStyleSheet(f"font-size: 20px; font-weight: 800; color: {score_color(g)};")
+        sc.setStyleSheet(f"font-family: '{theme.NUM_FONT}'; font-size: 22px; font-weight: 700; color: {score_color(g)};")
         lay.addWidget(sc)
         self.clicked.connect(lambda: self.picked.emit(self.pid))
 
@@ -172,8 +172,10 @@ class GradeDialog(QDialog):
         if g.count:
             sc = label(score_text(g.total))
             sc.setObjectName("detailScore")
-            sc.setStyleSheet(f"font-size: 30px; font-weight: 800; color: {score_color(g)};")
+            sc.setStyleSheet(f"font-family: '{theme.NUM_FONT}'; font-size: 34px; font-weight: 700; color: {score_color(g)};")
             top.addWidget(sc)
+            # 100 点から引かれていく様子を見せる（出たあとで動かすので、作った直後の値は最後の点数）
+            QTimer.singleShot(0, sc, lambda sc=sc, v=g.total: motion.count_up(sc, v, score_text, start=100.0))
         lay.addLayout(top)
         if not g.count:
             lay.addWidget(label("守る側で写っている場面がありません。", "sub", wrap=True))
@@ -194,12 +196,20 @@ class GradeDialog(QDialog):
             tl.addWidget(label(grade.SCENE_LABEL[sc_key], "sub"))
             minus = sum(e.minus for e in evs)
             v = label(minus_text(minus) if evs else "—")
-            v.setStyleSheet(f"font-size: 20px; font-weight: 800; color: {theme.TEXT if minus == 0 else theme.ACCENT_DARK};")
+            v.setStyleSheet(f"font-family: '{theme.NUM_FONT}'; font-size: 22px; font-weight: 700;"
+                            f" color: {theme.TEXT if minus == 0 else theme.ACCENT_DARK};")
             tl.addWidget(v)
             k = sum(1 for e in evs if e.reached)
             s = label(f"位置どおり {k} / {len(evs)}" if evs else "場面なし", "sub")
             s.setStyleSheet("font-size: 12px;")
             tl.addWidget(s)
+            if evs:  # 位置どおりの割合を短い棒で
+                bar = QProgressBar()
+                bar.setProperty("tone", "ok")
+                bar.setRange(0, len(evs))
+                bar.setValue(k)
+                bar.setFixedHeight(5)
+                tl.addWidget(bar)
             grid.addWidget(tile, 0, i)
         lay.addLayout(grid)
 

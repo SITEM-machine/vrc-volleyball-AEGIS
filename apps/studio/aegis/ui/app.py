@@ -9,8 +9,8 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit, QMainWindow,
-    QMenu, QMessageBox, QProgressBar, QProgressDialog, QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
+    QApplication, QFileDialog, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit, QMainWindow,
+    QMenu, QMessageBox, QProgressBar, QProgressDialog, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from .. import __version__
@@ -21,10 +21,10 @@ from ..detect import probe
 from ..messages import explain
 from ..paths import migrate_legacy_home
 from ..project import CopyCancelled, Match, VideoFile, list_matches
-from . import icons, theme
+from . import icons, motion, theme
 from .instance import acquire_app_mutex, release_app_mutex
 from .components import (
-    Callout, Card, PageHeader, RangeSlider, Thumbnailer, button, card_row, icon_label, label, match_thumbnail, page_root,
+    Callout, Card, PageHeader, RangeSlider, Thumbnailer, brand_mark, button, card_row, icon_label, label, match_thumbnail, page_root,
     set_icon, set_playing, step_title,
 )
 from .inquiry import InquiryPage
@@ -39,9 +39,9 @@ from .widgets import VideoView, fmt_time
 def _status_text(m: Match) -> tuple[str, float | None]:
     a = m.analysis
     if a.status == "detecting":
-        return f"解析中… 選手とボールを読んでいます {a.progress * 100:.0f}%", a.progress
+        return "選手とボールを読んでいます…", a.progress
     if a.status == "analyzing":
-        return "解析中… ラリーをまとめています", 1.0
+        return "ラリーをまとめています…", 1.0
     if a.status == "pending":
         return a.message or "解析の順番待ち", 0.0
     if a.status == "stopped":
@@ -51,19 +51,87 @@ def _status_text(m: Match) -> tuple[str, float | None]:
     return "", None
 
 
-def _result_line(m: Match) -> str:
+def _result(m: Match) -> tuple[list[tuple[int, int]], int, int] | None:
+    """解析が済んだ試合の (セットごとの最後のスコア, ラリーの数, 未確認の数)。まだなら None。"""
     data = m.load_rallies() if m.analysis.status == "done" else None
     if not data or not data["rallies"]:
-        return ""
+        return None
     rallies = data["rallies"]
     scores = score_after(rallies)
     finals = {}
     for r, s in zip(rallies, scores):
         finals[r["set"]] = s
-    parts = [f"{b} - {r}" for _k, (b, r) in sorted(finals.items())]
     todo = sum(1 for r in rallies if r.get("provisional"))
-    tail = f"　・未確認 {todo}" if todo else "　・確認済み"
-    return "　/　".join(parts) + tail
+    return [s for _k, s in sorted(finals.items())], len(rallies), todo
+
+
+def _status_chip(m: Match) -> tuple[str, str, str] | None:
+    """サムネイルの左上に出す札 (文字, 文字の色, 地の色)。"""
+    st = m.analysis.status
+    if st == "detecting":
+        return f"解析中 {m.analysis.progress * 100:.0f}%", "white", theme.SIGNAL
+    if st == "analyzing":
+        return "解析中", "white", theme.SIGNAL
+    if st == "pending":
+        return "順番待ち", "white", "#8A90A0"
+    if st == "stopped":
+        return "停止中", "white", "#8A90A0"
+    if st == "error":
+        return "解析できませんでした", "white", theme.RED
+    res = _result(m)
+    if res is None:
+        return None
+    todo = res[2]
+    if todo:
+        return f"要確認 {todo}", "white", theme.ACCENT
+    return "確認済み", "white", theme.GREEN
+
+
+class SweepBar(QProgressBar):
+    """解析中の進み具合のバー。AEGIS の色で、進んだ部分に光の筋がゆっくり流れる（読んでいる感じを出す）。
+    筋は見えているあいだだけ動かし、録画中（演出を止めているとき）は動かさない。"""
+
+    def __init__(self):
+        super().__init__()
+        self.setProperty("tone", "signal")
+        self.setRange(0, 1000)
+        self.setFixedHeight(8)
+        self._t = QTimer(self)
+        self._t.setInterval(40)
+        self._t.timeout.connect(self._tick)
+
+    def _tick(self):
+        if motion.enabled():
+            self.update()
+
+    def showEvent(self, e):
+        self._t.start()
+        super().showEvent(e)
+
+    def hideEvent(self, e):
+        self._t.stop()
+        super().hideEvent(e)
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        if not motion.enabled() or self.maximum() <= 0:
+            return
+        from PySide6.QtGui import QLinearGradient, QPainter, QPainterPath
+        from PySide6.QtCore import QRectF
+        w = self.width() * self.value() / self.maximum()
+        if w < 6:
+            return
+        x = -40 + (w + 80) * motion.sweep_phase()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(0, 0, w, self.height()), 4, 4)
+        p.setClipPath(clip)
+        g = QLinearGradient(x - 40, 0, x + 40, 0)
+        g.setColorAt(0, theme.qcolor("#FFFFFF", 0))
+        g.setColorAt(0.5, theme.qcolor("#FFFFFF", 150))
+        g.setColorAt(1, theme.qcolor("#FFFFFF", 0))
+        p.fillRect(QRectF(x - 40, 0, 80, self.height()), g)
 
 
 # ====================================================================== ホーム
@@ -88,6 +156,14 @@ class MatchCard(Card):
         self.thumb.setStyleSheet(f"background: {theme.LINE}; border-radius: 10px; color: {theme.SUB};")
         self.thumb.setPixmap(icons.pixmap("volleyball", theme.SUB, 44))
         lay.addWidget(self.thumb)
+        chip = _status_chip(m)
+        if chip:
+            text, fg, bg = chip
+            self.chip = label(text, "chip")
+            self.chip.setParent(self.thumb)
+            self.chip.setStyleSheet(f"color: {fg}; background: {bg};")
+            self.chip.adjustSize()
+            self.chip.move(10, 10)
         row = QHBoxLayout()
         name = label(m.name, "h2")
         name.setWordWrap(True)
@@ -97,19 +173,26 @@ class MatchCard(Card):
         row.addWidget(more, 0, Qt.AlignmentFlag.AlignTop)
         lay.addLayout(row)
         lay.addWidget(label(f"{m.created[:10].replace('-', '/')} 取り込み　・　{fmt_time(m.frame_count, m.fps)[:5]}", "sub"))
-        res = _result_line(m)
+        res = _result(m)
         if res:
-            r = label(res)
-            r.setStyleSheet("font-size: 15px; font-weight: 700;")
-            lay.addWidget(r)
+            finals, n, todo = res
+            sline = QHBoxLayout()
+            sline.setSpacing(10)
+            score = "<span style='color:#9DA2B0'>　/　</span>".join(
+                f"<span style='color:{theme.BLUE}'>{b}</span><span style='color:#9DA2B0'> - </span>"
+                f"<span style='color:{theme.RED}'>{r}</span>" for b, r in finals)
+            sc = label(score)
+            sc.setStyleSheet(f"font-family: '{theme.NUM_FONT}'; font-size: 22px; font-weight: 700;")
+            sline.addWidget(sc)
+            sline.addWidget(label(f"{n} ラリー", "sub"), 0, Qt.AlignmentFlag.AlignVCenter)
+            sline.addStretch()
+            lay.addLayout(sline)
         text, prog = _status_text(m)
         if text:
             lay.addWidget(label(text, "sub", wrap=True))
         if prog is not None:
-            bar = QProgressBar()
-            bar.setRange(0, 1000)
+            bar = SweepBar()
             bar.setValue(int(prog * 1000))
-            bar.setFixedHeight(8)
             lay.addWidget(bar)
         self.clicked.connect(lambda: win.open_match(self.m))
 
@@ -233,12 +316,15 @@ class HomePage(QWidget):
         root = page_root(self)
         # 使い方の紹介は専用の画面にまとめる（ADR 0199）。撮影の準備はホームに置かず、
         # 「試合を録画する」画面（準備がまだなら案内が出る）とチュートリアルのあとから入る（ADR 0207）
-        self.tutorial_button = button("使い方", "ghost", win.show_tutorial, tip="録画から見直しまでの流れを、実際の画面で紹介します")
+        self.tutorial_button = button("使い方", "ghost", win.show_tutorial, tip="録画から見直しまでの流れを、実際の画面で紹介します",
+                                      icon="circle-question-mark")
         # OBS の録画と VRChat のカメラをまとめて操作する（ADR 0206）
-        self.capture_button = button("試合を録画する", "ghost", win.show_capture, tip="OBS の録画と VRChat のカメラをまとめて操作します")
+        self.capture_button = button("試合を録画する", None, win.show_capture, tip="OBS の録画と VRChat のカメラをまとめて操作します",
+                                     icon="video")
         self.import_button = button("録画を解析する", "primary", win.show_import, icon="plus")
         root.addWidget(PageHeader("ホーム", "試合の録画を解析すると、ラリー・得点・選手の動きを自動でまとめます。",
-                                  actions=[self.tutorial_button, self.capture_button, self.import_button]))
+                                  actions=[self.tutorial_button, self.capture_button, self.import_button],
+                                  lead=brand_mark()))
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -252,18 +338,45 @@ class HomePage(QWidget):
         self.scroll.viewport().installEventFilter(self)
         root.addWidget(self.scroll, 1)
 
+        # 試合がまだ無いとき: 録画 → 解析 → 見直しの 3 手順を並べ、最初の一歩を押せるようにする
         self.empty = Card()
         el = QVBoxLayout(self.empty)
-        el.setContentsMargins(40, 40, 40, 40)
-        el.setSpacing(12)
-        big = icon_label("volleyball", theme.ACCENT, 56)
-        el.addWidget(big)
+        el.setContentsMargins(40, 36, 40, 36)
+        el.setSpacing(6)
         t = label("まだ試合がありません", "h2")
         t.setAlignment(Qt.AlignmentFlag.AlignCenter)
         el.addWidget(t)
-        s = label("VRC Volleyball の録画（左に見下ろし・右に横の 2 画面）を解析してみましょう。「録画を解析する」から始められます。", "sub", wrap=True)
+        s = label("VRC Volleyball の試合を、録画から見直しまで 3 つの手順で進めます。", "sub", wrap=True)
         s.setAlignment(Qt.AlignmentFlag.AlignCenter)
         el.addWidget(s)
+        steps = QHBoxLayout()
+        steps.setSpacing(theme.GAP)
+        steps.setContentsMargins(0, 18, 0, 0)
+        for n, (ic, head, text, act) in enumerate((
+                ("video", "試合を録画する", "OBS と VRChat のカメラを、AEGIS からまとめて動かします。",
+                 button("試合を録画する", None, win.show_capture)),
+                ("clapperboard", "録画を解析する", "録画を選ぶと、ラリー・得点・選手とボールの動きを読み取ります。",
+                 button("録画を解析する", "primary", win.show_import)),
+                ("clipboard-check", "見直す", "ラリーごとに映像と作戦ボードで確かめ、守備の採点を見ます。", None)), 1):
+            box = QFrame()
+            box.setObjectName("emptyStep")
+            box.setStyleSheet(f"QFrame#emptyStep {{ background: {theme.BG}; border-radius: {theme.RADIUS_CTRL}px; }}")
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(18, 16, 18, 16)
+            bl.setSpacing(6)
+            hr = QHBoxLayout()
+            hr.setSpacing(8)
+            hr.addWidget(icon_label(ic, theme.SIGNAL, 22))
+            hr.addWidget(label(f"{n}. {head}", "field"))
+            hr.addStretch()
+            bl.addLayout(hr)
+            bl.addWidget(label(text, "sub", wrap=True))
+            bl.addStretch()
+            if act is not None:
+                bl.addWidget(act, 0, Qt.AlignmentFlag.AlignLeft)
+            steps.addWidget(box, 1)
+        el.addLayout(steps)
+        self.empty.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         root.addWidget(self.empty)
         root.addStretch()
 
@@ -559,6 +672,7 @@ class ImportPage(QWidget):
         ctl.addWidget(button("+1秒", None, lambda: self._step(30)))
         ctl.addWidget(button("+10秒", None, lambda: self._step(300)))
         self.time_label = label("", "sub")
+        self.time_label.setStyleSheet(f"font-family: '{theme.NUM_FONT}'; font-size: 16px;")
         ctl.addWidget(self.time_label)
         ctl.addStretch()
         pl.addLayout(ctl)
@@ -728,6 +842,7 @@ class ImportPage(QWidget):
         self._close_reader()
         self.win.queue.enqueue(th.match)
         self.win.show_home()
+        motion.toast(self.win, f"「{th.match.name}」の解析を始めました。終わったらお知らせします", icon="radio-tower")
 
 
 # ====================================================================== 更新
@@ -796,6 +911,7 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(p)
         self.queue.changed.connect(self._on_queue_changed)
         self._pending: set[str] = set()
+        self._seen_status: dict[str, str] = {}  # 試合フォルダ → 最後に見た解析の状態（終わったことを知らせるため）
         # 解析の進み具合は 0.7 秒ごとにまとめて画面へ出す。知らせが来たときだけ時計を動かす（待機中は起こさない）
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -815,6 +931,7 @@ class MainWindow(QMainWindow):
         # 前回終了時に走っていた・待っていた解析は自動で続ける（人が止めたものは除く）
         for m in sorted(list_matches(), key=lambda m: m.created):
             if m.analysis.status in ("pending", "detecting", "analyzing"):
+                self._seen_status[str(m.folder)] = m.analysis.status
                 self.queue.enqueue(m)
 
     def _on_queue_changed(self, folder: str):
@@ -833,10 +950,29 @@ class MainWindow(QMainWindow):
         elif cur is self.review_page:
             for f in folders:
                 self.review_page.on_analysis_changed(f)
+        for f in folders:
+            self._notify_finished(f)
+
+    _RUNNING = ("pending", "detecting", "analyzing")
+
+    def _notify_finished(self, folder: str) -> None:
+        """解析が終わった試合を、どの画面にいても小さな知らせで伝える。ホームではそのカードも光らせる。"""
+        try:
+            m = Match.load(Path(folder))
+        except (OSError, ValueError):
+            return
+        before = self._seen_status.get(folder)
+        self._seen_status[folder] = m.analysis.status
+        if before not in self._RUNNING or m.analysis.status != "done":
+            return
+        motion.toast(self, f"「{m.name}」の解析が終わりました")
+        card = self.home.cards.get(folder) if self.stack.currentWidget() is self.home else None
+        if card is not None:
+            QTimer.singleShot(0, card, lambda: motion.flash(card, theme.SIGNAL))
 
     def show_home(self):
         self.home.refresh()
-        self.stack.setCurrentWidget(self.home)
+        motion.switch(self.stack, self.home)
         if self._tutorial_hint_pending:  # チュートリアルを終えてから初めてホームに来たとき
             self._tutorial_hint_pending = False
             self.home.show_tutorial_hint()
@@ -848,11 +984,11 @@ class MainWindow(QMainWindow):
     def show_setup(self, back: str = "home"):
         """撮影の準備を開く。back は「戻る」の行き先（"home" か、「試合を録画する」から来たときの "capture"）。"""
         self.setup_page.set_back(back)
-        self.stack.setCurrentWidget(self.setup_page)
         self.setup_page.refresh()
+        motion.switch(self.stack, self.setup_page)
 
     def show_capture(self):
-        self.stack.setCurrentWidget(self.capture_page)
+        motion.switch(self.stack, self.capture_page)
 
     def finish_tutorial(self):
         """チュートリアルを終えたあと。撮影の準備が済んでいなければその画面へ、済んでいればホームへ。
@@ -866,16 +1002,16 @@ class MainWindow(QMainWindow):
     def show_tutorial(self):
         self.home.hint.dismiss()
         self.tutorial_page.start()
-        self.stack.setCurrentWidget(self.tutorial_page)
+        motion.switch(self.stack, self.tutorial_page)
         self.tutorial_page.setFocus()
 
     def show_inquiry(self):
-        self.stack.setCurrentWidget(self.inquiry_page)
+        motion.switch(self.stack, self.inquiry_page)
         self.inquiry_page.start()
 
     def show_import(self):
         self.import_page.reset()
-        self.stack.setCurrentWidget(self.import_page)
+        motion.switch(self.stack, self.import_page)
 
     def open_match(self, m: Match):
         m = Match.load(m.folder)
@@ -884,7 +1020,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "試合", f"録画が見つかりません。試合フォルダの中身を消していないか確かめてください。\n{m.video}")
             return
         self.review_page.load(m)
-        self.stack.setCurrentWidget(self.review_page)
+        motion.switch(self.stack, self.review_page)
 
     # ------------------------------------------------------------------ 更新
     def on_update_button(self) -> None:

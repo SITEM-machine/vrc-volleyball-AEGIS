@@ -16,6 +16,7 @@ datas = [(str(STUDIO / "aegis" / "slot_templates.json"), "aegis")]
 # ウィンドウとタスクバーのアイコン（docs/logo/build_logo.py で作る）
 datas += [(str(p), "aegis/assets") for p in sorted((STUDIO / "aegis" / "assets").glob("icon_*.png"))]
 datas += [(str(STUDIO / "aegis" / "assets" / "chevron_down.png"), "aegis/assets")]  # 選択欄の矢印（theme.py）
+datas += [(str(STUDIO / "aegis" / "assets" / "mark_light_96.png"), "aegis/assets")]  # ホームの AEGIS のマーク
 # 画面のアイコン（docs/icons/build_icons.py で Lucide の SVG から作る。絵文字は使わない）
 datas += [(str(p), "aegis/assets/icons") for p in sorted((STUDIO / "aegis" / "assets" / "icons").glob("*.png"))]
 # チュートリアルで流す実際の画面の絵と、押す場所の枠（docs/tutorial/build_tutorial_shots.py で撮る）
