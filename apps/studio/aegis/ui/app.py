@@ -14,13 +14,13 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
-from .. import obs, recording_check, settings, test_recordings, tutorial, update
+from .. import obs, recording_check, reveal, settings, test_recordings, tutorial, update
 from ..analyze import score_after
 from ..applog import install_excepthook, setup_logging
 from ..detect import probe
 from ..messages import explain
 from ..paths import migrate_legacy_home
-from ..project import CopyCancelled, Match, list_matches
+from ..project import CopyCancelled, Match, VideoFile, list_matches
 from . import icons, theme
 from .instance import acquire_app_mutex, release_app_mutex
 from .components import (
@@ -67,6 +67,9 @@ def _result_line(m: Match) -> str:
 
 
 # ====================================================================== ホーム
+
+VIDEO_LABEL = {"copy": "AEGIS に取り込んだ動画", "source": "取り込む前の元の録画"}
+
 
 class MatchCard(Card):
     WIDTH = 340
@@ -121,6 +124,7 @@ class MatchCard(Card):
         menu = QMenu(self)
         menu.addAction("開く", lambda: self.win.open_match(m))
         menu.addAction("名前を変える", self._rename)
+        self._add_reveal_actions(menu)
         menu.addSeparator()
         st = m.analysis.status
         if st in ("pending", "detecting", "analyzing"):
@@ -133,6 +137,42 @@ class MatchCard(Card):
         menu.addSeparator()
         menu.addAction("試合を削除", self._delete)
         menu.exec(self.cursor().pos())
+
+    def _add_reveal_actions(self, menu: QMenu) -> None:
+        """動画ファイルの場所をエクスプローラーで開く項目。動画が 2 つあれば小さなメニューにまとめる。"""
+        files = self.m.video_files()
+        if len(files) == 1:
+            menu.addAction("動画の場所を開く", lambda f=files[0]: self._reveal(f))
+            return
+        sub = menu.addMenu("動画の場所を開く")
+        for f in files:
+            text = VIDEO_LABEL[f.kind] + ("（見つかりません）" if not f.exists else "")
+            act = sub.addAction(text, lambda f=f: self._reveal(f))
+            act.setToolTip(str(f.path))
+        sub.setToolTipsVisible(True)
+
+    def _reveal(self, f: VideoFile) -> None:
+        if f.exists:
+            reveal.reveal(f.path)
+            return
+        title = "動画の場所を開く"
+        if f.kind == "source":
+            text = ("元の録画が見つかりませんでした。\n移動したか、削除したのかもしれません。\n"
+                    "（AEGIS に取り込んだ動画は残っているので、見直しはこれまでどおりできます）")
+        else:
+            text = ("この試合の動画が見つかりませんでした。\n移動したか、削除したのかもしれません。\n"
+                    "見直すには、元の録画からもう一度取り込んでください。")
+        text += f"\n\n記録している場所:\n{f.path}"
+        folder = f.path.parent
+        if not folder.is_dir():
+            QMessageBox.warning(self, title, text)
+            return
+        box = QMessageBox(QMessageBox.Icon.Warning, title, text + "\n\nこのフォルダはあります。開きますか？", parent=self)
+        open_btn = box.addButton("フォルダを開く", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("閉じる", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is open_btn:
+            reveal.reveal_folder(folder)
 
     def _rename(self):
         m = self.m
