@@ -1,5 +1,6 @@
 """OBS に試合を撮る設定を入れる（ADR 0197）。"""
 import json
+from pathlib import Path
 
 import pytest
 
@@ -155,3 +156,82 @@ def test_enable_websocket_keeps_users_port_and_password(tmp_path):
     d = json.loads(path.read_text(encoding="utf-8"))
     assert d["server_enabled"] is True and d["server_port"] == 4460 and d["server_password"] == "mine"
     assert d["auth_required"] is False
+
+
+# ------------------------------------------------------------------ 録画を軽くする（ADR 0227）
+
+def test_bundled_profile_records_without_multipass_or_lookahead():
+    """配る設定は「詳細」モードで、NVENC の 2 パス圧縮と先読みを外している（VR の映像送りと取り合わない）。"""
+    prof = obs.settings_dir() / obs.PROFILE
+    ini = obs._read_ini(prof / "basic.ini")
+    assert ini.get("Output", "Mode") == "Advanced"
+    assert ini.get("AdvOut", "RecEncoder") == "obs_nvenc_h264_tex"
+    assert ini.get("AdvOut", "RecFormat2") == "hybrid_mp4"
+    assert ini.get("Video", "OutputCX") == "3840" and ini.get("Video", "FPSCommon") == "60"
+    for name in ("recordEncoder.json", "streamEncoder.json"):
+        s = json.loads((prof / name).read_text(encoding="utf-8"))
+        assert s["multipass"] == "disabled" and s["lookahead"] is False
+        assert s["rate_control"] == "CBR" and s["bitrate"] == 6000  # 画質の目安は前と同じ
+    assert json.loads((prof / "recordEncoder.json").read_text(encoding="utf-8")) == obs.ENCODER_IDS["nvenc"][1]
+
+
+@pytest.fixture
+def adv_src(tmp_path):
+    """今の配る設定（「詳細」モード）を写したもの。"""
+    import shutil
+    s = tmp_path / "adv"
+    shutil.copytree(obs.settings_dir() / obs.PROFILE, s / obs.PROFILE)
+    (s / obs.COLLECTION_FILE).write_text(json.dumps({"name": "AEGIS"}), encoding="utf-8")
+    return s
+
+
+@pytest.mark.parametrize("encoder, eid", [
+    ("nvenc", "obs_nvenc_h264_tex"), ("amd", "h264_texture_amf"), ("qsv", "obs_qsv11_v2"), ("x264", "obs_x264"),
+])
+def test_install_writes_advanced_encoder(adv_src, tmp_path, encoder, eid):
+    cfg = tmp_path / "obs-studio"
+    obs.install(adv_src, cfg, encoder=encoder)
+    prof = cfg / "basic" / "profiles" / obs.PROFILE
+    ini = obs._read_ini(prof / "basic.ini")
+    assert ini.get("AdvOut", "RecEncoder") == eid and ini.get("AdvOut", "Encoder") == eid
+    assert json.loads((prof / "recordEncoder.json").read_text(encoding="utf-8")) == obs.ENCODER_IDS[encoder][1]
+    assert obs.record_encoder(cfg) == encoder
+    assert not obs.needs_upgrade(cfg)
+
+
+def test_upgrade_old_simple_profile_keeps_folder_and_encoder(adv_src, tmp_path):
+    cfg = tmp_path / "obs-studio"
+    prof = cfg / "basic" / "profiles" / obs.PROFILE
+    prof.mkdir(parents=True)
+    (prof / "basic.ini").write_text(
+        "[Output]\nMode=Simple\n\n[SimpleOutput]\nFilePath=D:\\録画\nRecEncoder=amd\nStreamEncoder=amd\n",
+        encoding="utf-8-sig")
+    (cfg / "basic" / "scenes").mkdir(parents=True)
+    (cfg / "basic" / "scenes" / "AEGIS.json").write_text("{}", encoding="utf-8")
+    assert obs.needs_upgrade(cfg)
+    assert obs.record_dir(cfg) == Path("D:\\録画")
+
+    import aegis.obs as m
+    orig = m.settings_dir
+    m.settings_dir = lambda: adv_src
+    try:
+        assert obs.upgrade(cfg) is True
+    finally:
+        m.settings_dir = orig
+
+    assert not obs.needs_upgrade(cfg)
+    assert obs.upgrade(cfg) is False                  # 2 回目は何もしない
+    assert obs.record_dir(cfg) == Path("D:\\録画")     # 保存先は引き継ぐ
+    assert obs.record_encoder(cfg) == "amd"           # エンコーダも引き継ぐ
+    assert any(p.name.startswith(obs.PROFILE + ".bak-") for p in prof.parent.iterdir())  # 前のものは残す
+
+
+def test_record_dir_change_in_advanced_profile(adv_src, tmp_path, monkeypatch):
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    cfg = tmp_path / "obs-studio"
+    obs.install(adv_src, cfg)
+    assert obs.record_dir(cfg) == tmp_path / "home" / "Videos"
+    obs.set_record_dir(tmp_path / "録画", cfg)
+    assert obs.record_dir(cfg) == tmp_path / "録画"
+    obs.install(adv_src, cfg)
+    assert obs.record_dir(cfg) == tmp_path / "録画"

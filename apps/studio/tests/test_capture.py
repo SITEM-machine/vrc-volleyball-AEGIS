@@ -66,6 +66,8 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(obs, "is_installed", lambda cfg=None: True)
     monkeypatch.setattr(obs, "is_running", lambda: state["running"])
     monkeypatch.setattr(obs, "enable_websocket", lambda cfg=None: state.__setitem__("ws_ok", True))
+    state["old_profile"] = False
+    monkeypatch.setattr(obs, "upgrade", lambda cfg=None: state.pop("old_profile", False) and True)
 
     def launch(exe, cfg=None):
         state["running"] = True
@@ -348,3 +350,13 @@ def test_start_removes_leftover_test_recording_but_keeps_real_ones(env, locked, 
     assert not (tmp_path / "a.mp4").exists()
     out = s.stop()
     assert out.exists() and obs.latest_recording(tmp_path) == out
+
+
+def test_prepare_upgrades_old_obs_profile_before_opening(env):
+    """前の版で入れた「基本」モードの録画設定は、OBS を開く前に軽い設定へ入れ直す（ADR 0227）。"""
+    state, s = env
+    state["old_profile"] = True
+    r = s.prepare()
+    assert r.ok, r.lines
+    assert any("VR に負担の少ない形" in str(line) for line in r.lines)
+    assert state["launched"] == 1
