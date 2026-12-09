@@ -31,13 +31,26 @@ SPOUT_PLUGIN_URL = "https://github.com/Off-World-Live/obs-spout2-plugin/releases
 # 入れ直しても、その人が決めた録画の保存先は引き継ぐ
 _KEEP_KEYS = [("SimpleOutput", "FilePath"), ("AdvOut", "RecFilePath"), ("AdvOut", "FFFilePath")]
 
-# 録画のエンコーダ（OBS の「出力（基本）」の値）。PC の GPU に合わせて入れるときに選ぶ。
+# 録画のエンコーダ（AEGIS の中での呼び名, 人に見せる名前）。PC の GPU に合わせて入れるときに選ぶ。
 ENCODERS = {
     "nvidia": ("nvenc", "NVIDIA NVENC"),
     "amd": ("amd", "AMD AMF"),
     "intel": ("qsv", "Intel QuickSync"),
     None: ("x264", "ソフトウェア (x264)"),
 }
+
+# 出力は「詳細」モードで使う（ADR 0227）。「基本」モードは NVENC の 2 パス圧縮と先読みを外せず、
+# 録画中に VR へ映像を送るヘッドセット（PICO Connect など）と圧縮装置を取り合うため。
+# 呼び名 → OBS のエンコーダ ID と、その設定（recordEncoder.json / streamEncoder.json に書く）
+_CBR = {"rate_control": "CBR", "bitrate": 6000, "keyint_sec": 0}
+ENCODER_IDS = {
+    "nvenc": ("obs_nvenc_h264_tex", {**_CBR, "preset": "p5", "tune": "hq", "multipass": "disabled",
+                                      "lookahead": False, "profile": "high", "bf": 2}),
+    "amd": ("h264_texture_amf", {**_CBR, "preset": "quality", "profile": "high"}),
+    "qsv": ("obs_qsv11_v2", {**_CBR, "profile": "high"}),
+    "x264": ("obs_x264", {**_CBR, "preset": "veryfast", "profile": "high"}),
+}
+_ENCODER_FILES = ("recordEncoder.json", "streamEncoder.json")
 
 
 class ObsError(Exception):
@@ -138,16 +151,48 @@ def record_dir(cfg: Path | None = None) -> Path | None:
     ini = _profile_dir(cfg or config_dir()) / "basic.ini"
     if not ini.is_file():
         return None
-    v = _read_ini(ini).get("SimpleOutput", "FilePath", fallback="").strip()
+    cp = _read_ini(ini)
+    v = cp.get(*_REC_PATH_KEY, fallback="").strip() if _is_advanced(cp) else ""
+    v = v or cp.get("SimpleOutput", "FilePath", fallback="").strip()
     return Path(v) if v else default_record_dir()
 
 
 def record_encoder(cfg: Path | None = None) -> str | None:
-    """AEGIS 用プロファイルの録画エンコーダ（OBS に書いてある値）。"""
+    """AEGIS 用プロファイルの録画エンコーダ（AEGIS の中での呼び名。知らないものは OBS の値のまま）。"""
     ini = _profile_dir(cfg or config_dir()) / "basic.ini"
     if not ini.is_file():
         return None
-    return _read_ini(ini).get("SimpleOutput", "RecEncoder", fallback=None)
+    cp = _read_ini(ini)
+    if not _is_advanced(cp):  # 前の版で入れた「基本」モードの設定
+        return cp.get("SimpleOutput", "RecEncoder", fallback=None)
+    v = cp.get("AdvOut", "RecEncoder", fallback=None)
+    return next((name for name, (eid, _) in ENCODER_IDS.items() if eid == v), v)
+
+
+_REC_PATH_KEY = ("AdvOut", "RecFilePath")
+
+
+def _is_advanced(cp: configparser.RawConfigParser) -> bool:
+    return cp.get("Output", "Mode", fallback="Simple").strip().lower() == "advanced"
+
+
+def needs_upgrade(cfg: Path | None = None) -> bool:
+    """前の版で入れた「基本」モードの録画設定のままか（入れ直すと軽い設定になる）。"""
+    ini = _profile_dir(cfg or config_dir()) / "basic.ini"
+    return ini.is_file() and not _is_advanced(_read_ini(ini))
+
+
+def upgrade(cfg: Path | None = None) -> bool:
+    """「基本」モードのままなら、録画の保存先とエンコーダを引き継いで今の設定を入れ直す。OBS が閉じているときだけ呼ぶ。
+
+    入れ直したら True。
+    """
+    cfg = cfg or config_dir()
+    if not needs_upgrade(cfg):
+        return False
+    enc = record_encoder(cfg)
+    install(cfg=cfg, encoder=enc if enc in ENCODER_IDS else None)
+    return True
 
 
 def encoder_label(value: str | None) -> str:
@@ -175,7 +220,7 @@ def set_record_dir(folder: Path, cfg: Path | None = None) -> None:
         raise ObsError("先に AEGIS の録画設定を OBS に入れてください。")
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        _write_profile(cfg, {("SimpleOutput", "FilePath"): str(folder)})
+        _write_profile(cfg, {("SimpleOutput", "FilePath"): str(folder), _REC_PATH_KEY: str(folder)})
     except OSError as e:
         raise ObsError(f"録画の保存先を変えられませんでした。\n場所: {folder}\n{e}") from e
 
@@ -248,6 +293,10 @@ def install(src: Path | None = None, cfg: Path | None = None, encoder: str | Non
         if (profile / "basic.ini").is_file():
             old = _read_ini(profile / "basic.ini")
             kept = {(s, k): old.get(s, k) for s, k in _KEEP_KEYS if old.has_option(s, k)}
+            # 「基本」モードで決めた保存先は、「詳細」モードの保存先にも引き継ぐ
+            simple_dir = kept.get(("SimpleOutput", "FilePath"), "").strip()
+            if simple_dir and (not _is_advanced(old) or not kept.get(_REC_PATH_KEY, "").strip()):
+                kept[_REC_PATH_KEY] = simple_dir
         for p in (profile, collection):
             if p.exists():
                 b = p.with_name(f"{p.stem}.bak-{stamp}{p.suffix}")
@@ -258,6 +307,12 @@ def install(src: Path | None = None, cfg: Path | None = None, encoder: str | Non
         if encoder:
             kept[("SimpleOutput", "RecEncoder")] = encoder
             kept[("SimpleOutput", "StreamEncoder")] = encoder
+            if encoder in ENCODER_IDS:
+                eid, settings = ENCODER_IDS[encoder]
+                kept[("AdvOut", "RecEncoder")] = eid
+                kept[("AdvOut", "Encoder")] = eid
+                for name in _ENCODER_FILES:
+                    (profile / name).write_text(json.dumps(settings), encoding="utf-8")
         if kept:
             _write_profile(cfg, kept)
         collection.parent.mkdir(parents=True, exist_ok=True)

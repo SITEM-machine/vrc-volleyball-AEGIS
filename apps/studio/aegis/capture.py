@@ -16,6 +16,7 @@ VRChat の中でアプリからできないこと（カメラを最初に開く�
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
 import sys
 import threading
@@ -24,6 +25,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import obs, obs_ws, osc, recording_check, test_recordings, vrchat
+
+log = logging.getLogger(__name__)
 
 OK, WARN, NG = "ok", "warn", "ng"
 OBS_START_TIMEOUT = 45.0
@@ -186,6 +189,12 @@ class Session:
                         "確認が出ていなければ、OBS を閉じて開き直すと使えるようになります。")
                 self._quit_obs()
         if not obs.is_running():
+            # 前の版で入れた録画設定（「基本」モード）は、VR の映像送りと圧縮装置を取り合うので軽い設定に入れ直す（ADR 0227）
+            try:
+                if obs.upgrade():
+                    report.add(OK, "OBS の録画設定を、VR に負担の少ない形に更新しました")
+            except obs.ObsError as e:
+                log.warning("OBS の録画設定を更新できませんでした: %s", e)
             first = obs.enable_websocket()
             obs.launch(exe)
             if not self._wait_obs(OBS_FIRST_START_TIMEOUT if first else OBS_START_TIMEOUT):
