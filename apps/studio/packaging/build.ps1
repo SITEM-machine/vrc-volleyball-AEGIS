@@ -30,8 +30,11 @@ try {
         & (Join-Path $PSScriptRoot "fetch_ffmpeg.ps1")
     }
 
-    & $py -m pytest -q tests
-    if ($LASTEXITCODE -ne 0) { throw "テストが通りません" }
+    # テストは別のプロセスで走らせ、PyInstaller と同時に進める（ビルドを短くする）。インストーラーを作る前に結果を待つ
+    $testLog = Join-Path ([IO.Path]::GetTempPath()) "aegis-build-pytest-$PID"
+    $tests = Start-Process -FilePath $py -ArgumentList "-m", "pytest", "-q", "tests" -WorkingDirectory $studio `
+        -NoNewWindow -PassThru -RedirectStandardOutput "$testLog.out" -RedirectStandardError "$testLog.err"
+    $null = $tests.Handle  # これを読んでおかないと、終わったあとの ExitCode が取れない
 
     & $py -m PyInstaller --noconfirm --clean --distpath dist --workpath build packaging\aegis.spec
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller が失敗しました" }
@@ -44,6 +47,11 @@ try {
     $exe = Join-Path $studio "dist\AEGIS\AEGIS.exe"
     $size = (Get-ChildItem (Split-Path $exe) -Recurse | Measure-Object Length -Sum).Sum / 1MB
     Write-Host ("できました: {0}（{1:N0} MB）" -f $exe, $size)
+
+    $tests.WaitForExit()
+    Get-Content "$testLog.out", "$testLog.err" -ErrorAction SilentlyContinue | Write-Host
+    if ($tests.ExitCode -ne 0) { throw "テストが通りません" }
+    $tests = $null
 
     # インストーラー（Inno Setup 6 の ISCC.exe）
     $version = [regex]::Match((Get-Content aegis\__init__.py -Raw), '__version__ = "([^"]+)"').Groups[1].Value
@@ -72,5 +80,7 @@ try {
     Write-Host "更新の情報: $json"
 }
 finally {
+    # 途中で止まったときは、走っているテストも止める
+    if ($tests -and -not $tests.HasExited) { Stop-Process -Id $tests.Id -Force }
     Pop-Location
 }

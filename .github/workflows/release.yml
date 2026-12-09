@@ -57,9 +57,27 @@ jobs:
           ref: ${{ inputs.ref || '' }}
           fetch-depth: 2  # 版上げコミットで __version__ が変わったかを見る
 
+      # ビルドを速くするための取り置き（中身は鍵が同じなら毎回同じ。鍵が変われば作り直す）。
+      # windows-latest には Python 3.10 が入っておらず、毎回入れると 40 秒ほどかかるので、入れたものを取っておく
+      - name: Python 3.10 の取り置きを戻す
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.tool_cache }}/Python/3.10.*
+          key: python-3.10-${{ runner.os }}-${{ runner.arch }}-v1
+
       - uses: actions/setup-python@v7
+        id: python
         with:
           python-version: "3.10"
+
+      # ビルド用の仮想環境（依存を入れたもの）と ffmpeg。固定版の一覧・取得手順が変わったら作り直す
+      - name: 仮想環境と ffmpeg の取り置きを戻す
+        uses: actions/cache@v5
+        with:
+          path: |
+            apps/studio/.venv-build
+            apps/studio/packaging/ffmpeg
+          key: build-${{ runner.os }}-py${{ steps.python.outputs.python-version }}-${{ hashFiles('apps/studio/packaging/requirements-lock.txt', 'apps/studio/packaging/fetch_ffmpeg.ps1') }}
 
       - name: Inno Setup を用意する
         run: |

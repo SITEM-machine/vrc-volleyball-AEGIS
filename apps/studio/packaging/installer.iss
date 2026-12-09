@@ -26,6 +26,10 @@ OutputDir=..\dist
 OutputBaseFilename=AEGIS-Setup-{#AppVersion}
 Compression=lzma2/max
 SolidCompression=yes
+; 圧縮を 2 つに分けて同時に進める（GitHub Actions の 4 コアで約半分の時間）。分けた分だけ少し大きくなる
+LZMANumBlockThreads=2
+; 2 つ分の作業用メモリを取れるよう、圧縮は 64 ビットの別プロセスで行う
+LZMAUseSeparateProcess=yes
 WizardStyle=modern
 SetupLogging=yes
 
