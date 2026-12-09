@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
-from .. import obs, recording_check, settings, tutorial, update
+from .. import obs, recording_check, settings, test_recordings, tutorial, update
 from ..analyze import score_after
 from ..applog import install_excepthook, setup_logging
 from ..detect import probe
@@ -952,6 +952,7 @@ def main() -> None:
     setup_logging()
     if migrated is not None:
         logging.getLogger(__name__).info("旧名 VB Studio のデータを %s に移しました", migrated)
+    test_recordings.sweep()  # 前回消せなかったテスト撮影の録画を消す（「最新の録画」に出さない）
     app = QApplication(sys.argv)
     app.setApplicationName("AEGIS")
     app.setApplicationVersion(__version__)

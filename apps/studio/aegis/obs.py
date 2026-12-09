@@ -20,7 +20,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import vrchat
+from . import test_recordings, vrchat
 from .paths import bundle_dir
 
 PROFILE = "AEGIS用プロファイル"
@@ -181,11 +181,13 @@ def set_record_dir(folder: Path, cfg: Path | None = None) -> None:
 
 
 def latest_recording(folder: Path | None) -> Path | None:
-    """保存先でいちばん新しい mp4。無ければ None。"""
+    """保存先でいちばん新しい mp4。無ければ None。テスト撮影の録画（まだ消せていないもの）は除く。"""
     if folder is None or not folder.is_dir():
         return None
+    tests = test_recordings.keys()
     try:
-        files = [p for p in folder.iterdir() if p.suffix.lower() == ".mp4" and p.is_file()]
+        files = [p for p in folder.iterdir()
+                 if p.suffix.lower() == ".mp4" and p.is_file() and test_recordings.key(p) not in tests]
     except OSError:
         return None
     return max(files, key=lambda p: p.stat().st_mtime, default=None)
