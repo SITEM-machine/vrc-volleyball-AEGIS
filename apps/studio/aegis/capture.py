@@ -2,7 +2,8 @@
 
 - prepare(): OBS を AEGIS の設定で開き（WebSocket を有効にして）、VRChat のカメラを
   ストリームにして Spout を ON、カメラドリーに同梱のパスを読み込んで再生する。
-  最後に数秒のテスト録画を撮って、映りを録画チェック（recording_check）で診断し、テストの録画は消す。
+  最後に数秒のテスト録画を撮って、映りを録画チェック（recording_check）で診断し、テストの録画は消す
+  （消すのは OBS がテスト撮影で返したファイルだけ。消せなかったら後で消し直す。test_recordings、ADR 0225）。
 - start(): VRChat のドリーを再生してから、OBS の録画を始める（ドリーが動く前のコマを撮らない）。
 - stop(): OBS の録画を止める。start() と何度でも繰り返せる。
 - finish(): 録画を止め、ドリーとカメラを閉じ、OBS を終える。
@@ -22,7 +23,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import obs, obs_ws, osc, recording_check, vrchat
+from . import obs, obs_ws, osc, recording_check, test_recordings, vrchat
 
 OK, WARN, NG = "ok", "warn", "ng"
 OBS_START_TIMEOUT = 45.0
@@ -38,6 +39,9 @@ TEST_SPOUT_WAIT = 2.0
 TEST_SECONDS = 4.0
 # 止めたあと、OBS がファイルを書き終えるまで待つ
 TEST_FILE_TIMEOUT = 10.0
+# 診断のあと、テストの録画を消し直す回数と間隔（OBS がしばらくファイルを掴んでいることがある）
+TEST_REMOVE_TRIES = 20
+TEST_REMOVE_WAIT = 0.5
 # VRChat はモードを変えた直後の指示を落とすことがあるので、少し待ってから次を送る
 MODE_SETTLE = 0.6
 STEP_GAP = 0.3
@@ -311,14 +315,19 @@ class Session:
             report.add(NG, f"テスト撮影ができませんでした（{e}）。OBS の画面を確かめて、もう一度押してください")
             return
         path = Path(out) if out else None
+        if path is not None:
+            test_recordings.remember(path)  # 書き終える前に覚える（このあと何があっても、後で消せるように）
         if path is None or not self._wait_file(path):
+            if path is not None:
+                self._remove_tests()
             report.test_ok = False
             report.add(NG, "テスト撮影のファイルが見つかりませんでした。OBS の録画の保存先を確かめてください")
             return
+        test_recordings.fingerprint(path)
         try:
             findings = self.check(path)
         finally:
-            self._remove(path)  # 「最新の録画」に出ないよう、テストの録画は残さない
+            self._remove_tests()  # 「最新の録画」に出ないよう、テストの録画は残さない
         report.test_ok = recording_check.passed(findings)
         bad = [f for f in findings if f.level != recording_check.OK]
         if not bad:
@@ -337,13 +346,9 @@ class Session:
             self.sleep(0.5)
         return path.is_file()
 
-    def _remove(self, path: Path) -> None:
-        for _ in range(10):  # OBS がまだ閉じていないことがあるので、少し待って消し直す
-            try:
-                path.unlink(missing_ok=True)
-                return
-            except OSError:
-                self.sleep(0.5)
+    def _remove_tests(self, tries: int | None = None) -> None:
+        """覚えているテスト録画を消す。消せなかったものは覚えたままにして、次の機会に消し直す。"""
+        test_recordings.sweep(TEST_REMOVE_TRIES if tries is None else tries, TEST_REMOVE_WAIT, self.sleep)
 
     def status(self) -> Status:
         """OBS の状態。画面が開いているあいだ数秒ごとに呼ぶので、軽くする。
@@ -399,6 +404,7 @@ class Session:
                     return report
             except obs_ws.WsError as e:
                 raise CaptureError(f"録画を始められませんでした。\n{e}") from e
+            self._remove_tests(1)  # 前に消せなかったテスト録画があれば、ここで消し直す
             self._play_dolly(report)
             try:
                 self._call("StartRecord")
@@ -438,4 +444,5 @@ class Session:
                 else:
                     report.add(WARN, "OBS が終わりませんでした。OBS の画面に確認が出ていないか見てください")
             self._drop()
+            self._remove_tests(1)  # OBS を閉じればファイルを放すので、消せなかったテスト録画もここで消える
             return report, saved

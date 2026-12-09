@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from aegis import capture, obs, osc, vrchat
+from aegis import capture, obs, osc, test_recordings, vrchat
 from aegis import recording_check as rc
 
 
@@ -57,6 +57,7 @@ class FakeListener:
 
 @pytest.fixture
 def env(monkeypatch, tmp_path):
+    monkeypatch.setenv("AEGIS_HOME", str(tmp_path / "home"))  # テスト撮影の記録を本物の場所に書かない
     state = {"running": False, "recording": False, "profile": "Untitled", "requests": [], "vrchat": True,
              "launched": 0, "ws_ok": True, "log": [], "ws_enabled": True}
     for name in ("OBS_START_TIMEOUT", "OBS_FIRST_START_TIMEOUT", "OBS_RECONNECT_TIMEOUT", "OBS_EXIT_TIMEOUT"):
@@ -295,3 +296,55 @@ def test_test_recording_without_file_is_reported(env, monkeypatch):
     state["write"] = False
     r = s.prepare()
     assert r.test_ok is False and any(level == capture.NG and "ファイル" in t for level, t in r.lines)
+
+
+@pytest.fixture
+def locked(monkeypatch):
+    """Windows で OBS がファイルを掴んでいて消せない様子をまねる。locked["n"] 回だけ消すのに失敗する。"""
+    lock = {"n": 0}
+    real = Path.unlink
+
+    def unlink(self, missing_ok=False):
+        if lock["n"] > 0:
+            lock["n"] -= 1
+            raise PermissionError("別のプロセスが使用中です")
+        return real(self, missing_ok=missing_ok)
+    monkeypatch.setattr(Path, "unlink", unlink)
+    return lock
+
+
+def test_test_recording_is_removed_after_obs_lets_go(env, locked):
+    """OBS がしばらくファイルを掴んでいても、待って消し直す。"""
+    state, s = env
+    locked["n"] = 5
+    r = s.prepare()
+    assert r.test_ok is True and not Path(state["out"]).exists()
+    assert test_recordings.keys() == set()
+
+
+def test_locked_test_recording_is_hidden_then_removed_later(env, locked, tmp_path):
+    """準備のあいだに消せなかったテスト録画は「最新の録画」に出さず、撮影を終えるときに消す。"""
+    state, s = env
+    real = tmp_path / "2026-12-09 10-00-00.mp4"  # 本番の録画（テスト撮影より前）
+    real.write_bytes(b"match")
+    locked["n"] = 10 ** 6
+    s.prepare()
+    test = Path(state["out"])
+    assert test.exists() and test_recordings.is_test(test)
+    assert obs.latest_recording(tmp_path) == real  # テスト録画のほうが新しくても候補に出ない
+    locked["n"] = 0
+    s.finish()
+    assert not test.exists() and real.exists()
+    assert test_recordings.keys() == set()
+
+
+def test_start_removes_leftover_test_recording_but_keeps_real_ones(env, locked, tmp_path):
+    state, s = env
+    locked["n"] = 10 ** 6
+    s.prepare()
+    locked["n"] = 0
+    state["out"] = str(tmp_path / "match.mp4")
+    s.start()
+    assert not (tmp_path / "a.mp4").exists()
+    out = s.stop()
+    assert out.exists() and obs.latest_recording(tmp_path) == out
