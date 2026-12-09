@@ -36,6 +36,9 @@ _LOGO = (1400, 960, 1920, 1080)
 TEAMS = ("blue", "red")
 # ボールの検出 1 行: フレーム, x, y, 面積, 青のトレイル画素数, 赤のトレイル画素数
 BALL_COLS = 6
+# 1 フレームで残すボールの候補の数（大きい順）。コートの外に置いたままの予備のボールがあっても、
+# 試合のボールが押し出されないよう多めに残す（止まっているボールは追跡の側で外す）
+BALL_MAX = 6
 
 
 def _tool(name: str, env: str) -> str:
@@ -256,7 +259,7 @@ def _ball_candidates(hsv: np.ndarray) -> list[tuple[float, float, float]]:
             continue
         cands.append((float(cen[i, 0]) + x0, float(cen[i, 1]) + y0, float(area)))
     cands.sort(key=lambda c: -c[2])
-    return cands[:3]
+    return cands[:BALL_MAX]
 
 
 # ボールのトレイルは、最後に触れたチームの色で半透明に描かれる。触れるとトレイル全体がその色に変わる。

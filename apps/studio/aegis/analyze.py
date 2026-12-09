@@ -25,6 +25,11 @@ from .tracking import Formation, find_formation, rally_spans, track_players
 BALL_GATE = 90.0  # 1 フレームあたりの最大移動（FHD px）
 BALL_FILL = 6
 BALL_LOST = 15  # これより長く見えなかったら、つながりを切って探し直す
+# 止まったままのボール（コートの外に置いた予備のボールなど）は追わない。前後 STATIC_WIN コマのうち
+# STATIC_FILL の割合以上のフレームで、同じ所（STATIC_CELL px のマスとそのとなり）に候補があるもの
+STATIC_CELL = 6.0
+STATIC_WIN = 150  # 5 秒。サーブの前にボールを持って立つ時間より十分長く
+STATIC_FILL = 0.9
 # 接触
 VEL_WIN = 5
 CONTACT_ANGLE = 35.0  # 向きの変化（度）
@@ -44,8 +49,43 @@ TEAM_CODE = {1: "blue", 2: "red"}
 
 # ---------------------------------------------------------------- ボール
 
+def static_balls(balls: np.ndarray, n: int, fps: float = BASE_FPS) -> np.ndarray:
+    """検出の各行が、止まったままのボール（長いあいだ同じ所にある候補）かどうか。
+
+    コートの外に予備のボールが置いてあると、見下ろしには試合のボールのほかに動かないボールが写る。
+    これを追うと、試合のボールを見失ったときにそちらへ飛び移り、そのまま動かなくなる。
+    前後 STATIC_WIN コマ（映像の端では詰める）のうち STATIC_FILL 以上のフレームで、同じ所に候補が
+    あるものを止まったボールとする。
+    """
+    out = np.zeros(len(balls), bool)
+    if len(balls) == 0:
+        return out
+    win = frames(STATIC_WIN, fps)
+    need_min = int(STATIC_FILL * min(n, 2 * win + 1))
+    fr = balls[:, 0].astype(np.int64)
+    cx = np.floor(balls[:, 1] / STATIC_CELL).astype(np.int64)
+    cy = np.floor(balls[:, 2] / STATIC_CELL).astype(np.int64)
+    cells: dict[tuple[int, int], list[int]] = {}
+    for i, key in enumerate(zip(cx.tolist(), cy.tolist())):
+        cells.setdefault(key, []).append(i)
+    count = {k: len(v) for k, v in cells.items()}
+    for (x, y), rows in cells.items():
+        near = [(x + dx, y + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)]
+        if sum(count.get(k, 0) for k in near) < need_min:
+            continue  # 動いているボールの通り道は、ここで大半が外れる
+        fs = np.unique(np.concatenate([fr[cells[k]] for k in near if k in cells]))
+        f = fr[rows]
+        lo, hi = np.maximum(0, f - win), np.minimum(n - 1, f + win)
+        seen = np.searchsorted(fs, hi, side="right") - np.searchsorted(fs, lo, side="left")
+        out[np.asarray(rows)] = seen >= STATIC_FILL * (hi - lo + 1)
+    return out
+
+
 def track_ball(balls: np.ndarray, n: int, fps: float = BASE_FPS) -> np.ndarray:
     out = np.full((n, 2), np.nan, np.float32)
+    if len(balls) == 0:
+        return out
+    balls = balls[~static_balls(balls, n, fps)]
     if len(balls) == 0:
         return out
     order = np.argsort(balls[:, 0], kind="stable")
