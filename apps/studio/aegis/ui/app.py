@@ -801,13 +801,15 @@ class MainWindow(QMainWindow):
         self._timer.setSingleShot(True)
         self._timer.setInterval(700)
         self._timer.timeout.connect(self._flush)
+        self._update_thread: QThread | None = None
+        self._pending_update = None  # 見つけたが「あとで」にした新しい版
+        self._update_manual = False  # 今の確認は人がボタンで始めた（結果を必ず知らせる）
+        self._ask_update_on_home = False  # 起動時にほかの画面で見つけた版を、ホームに戻ったとき尋ねる
         # 初回起動ではチュートリアルから始める（前の版から試合を持っている人は初回ではない）
         if not settings.flag(tutorial.SEEN_FLAG) and not list_matches():
             self.show_tutorial()
         else:
             self.show_home()
-        self._update_thread: QThread | None = None
-        self._pending_update = None  # 見つけたが「あとで」にした新しい版
         if update.auto_check_enabled():  # 起動を止めないよう、画面が出てから裏で確かめる（ADR 0045）
             QTimer.singleShot(4500, lambda: self.check_update(manual=False))  # 起動の演出（約 3.3 秒）が終わってから
         # 前回終了時に走っていた・待っていた解析は自動で続ける（人が止めたものは除く）
@@ -838,6 +840,10 @@ class MainWindow(QMainWindow):
         if self._tutorial_hint_pending:  # チュートリアルを終えてから初めてホームに来たとき
             self._tutorial_hint_pending = False
             self.home.show_tutorial_hint()
+        elif self._ask_update_on_home and self._pending_update is not None:
+            # 画面が切り替わってから尋ねる（ホームが描かれる前に小窓が出ないように）
+            QTimer.singleShot(300, lambda: self._ask_update_on_home and self._can_ask_update()
+                              and self._offer_update(self._pending_update))
 
     def show_setup(self, back: str = "home"):
         """撮影の準備を開く。back は「戻る」の行き先（"home" か、「試合を録画する」から来たときの "capture"）。"""
@@ -888,31 +894,74 @@ class MainWindow(QMainWindow):
             self.check_update(manual=True)
 
     def check_update(self, manual: bool) -> None:
+        """新しい版を探す。manual は人がボタンを押したとき（結果を必ず知らせる）。
+
+        起動時の確認がまだ答えを待っているあいだに押されたときは、その確認を手動に切り替えて結果を知らせる
+        （押しても何も起きないように見えないようにする）。
+        """
+        if manual:
+            self._update_manual = True
+            self.home.set_update_state("checking")
         if self._update_thread is not None:
             return
         th = _UpdateCheckThread()
-        th.found.connect(self._offer_update)
-        if manual:
-            self.home.set_update_state("checking")
-            th.finished.connect(lambda: self._pending_update is None and self.home.set_update_state("idle"))
-            th.latest.connect(lambda: QMessageBox.information(self, "最新版にする", f"最新の版です（{__version__}）。"))
-            th.failed.connect(lambda msg: QMessageBox.warning(self, "最新版にする", msg))
-        else:  # 起動時の確認で失敗しても知らせない（オフラインでもそのまま使える）
-            th.failed.connect(lambda msg: logging.getLogger(__name__).info("起動時の更新確認: %s", msg))
-        th.finished.connect(lambda: setattr(self, "_update_thread", None))
+        th.found.connect(self._on_update_found)
+        th.latest.connect(self._on_update_latest)
+        th.failed.connect(self._on_update_failed)
+        th.finished.connect(self._on_update_checked)
         self._update_thread = th
         th.start()
 
+    def _on_update_found(self, r) -> None:
+        if self._update_manual or self._can_ask_update():
+            self._offer_update(r)
+        else:  # 起動時に見つけたが、ホーム以外の画面で作業中。ボタンに残し、ホームに戻ったときに一度だけ尋ねる
+            self._pending_update = r
+            self._ask_update_on_home = True
+            self.home.set_update_state("available", r.version)
+
+    def _on_update_latest(self) -> None:
+        if self._update_manual:
+            QMessageBox.information(self, "最新版にする", f"いまの版（{__version__}）が最新です。更新はありません。")
+
+    def _on_update_failed(self, msg: str) -> None:
+        if self._update_manual:
+            QMessageBox.warning(self, "最新版にする",
+                                "新しい版があるか確かめられませんでした。インターネットにつながっているか確かめて、"
+                                "もう一度押してください。更新しなくても、今の版はそのまま使えます。"
+                                f"\n\n詳しく: {msg}")
+        else:  # 起動時の確認で失敗しても知らせない（オフラインでもそのまま使える）
+            logging.getLogger(__name__).info("起動時の更新確認: %s", msg)
+
+    def _on_update_checked(self) -> None:
+        self._update_thread = None
+        self._update_manual = False
+        if self._pending_update is None:
+            self.home.set_update_state("idle")
+
+    def _can_ask_update(self) -> bool:
+        """更新の小窓を出してよいか。ホームを見ていて、録画していないときだけ（撮影や見直しの邪魔をしない）。"""
+        return self.stack.currentWidget() is self.home and not self.capture_page.recording
+
     def _offer_update(self, r) -> None:
         self._pending_update = r
+        self._ask_update_on_home = False
         self.home.set_update_state("available", r.version)
+        if self.capture_page.recording:  # 念のため。録画中に AEGIS を閉じると、録画の保存と取り込みの流れが切れる
+            QMessageBox.information(self, "最新版にする", "録画中は更新できません。録画を止めてから、もう一度押してください。")
+            return
         notes = f"\n\n{r.notes}" if r.notes else ""
         busy = "\n解析中の試合は、次に起動したとき続きから進みます。" if self.queue.current else ""
-        if QMessageBox.question(
-            self, "最新版にする",
-            f"新しい版 {r.version} があります（今は {__version__}）。{notes}\n\n"
-            f"今すぐ更新しますか？ 更新のあいだ AEGIS は閉じ、終わると開き直します。{busy}",
-        ) != QMessageBox.StandardButton.Yes:
+        size = f"（約 {r.size / 1e6:.0f} MB）" if r.size >= 1e6 else ""
+        box = QMessageBox(QMessageBox.Icon.Question, "最新版にする",
+                          f"新しい版 {r.version} があります（今は {__version__}）。{notes}\n\n"
+                          f"今すぐ更新しますか？{size}\n更新のあいだ AEGIS は閉じ、終わると開き直します。"
+                          f"試合や録画はそのまま残ります。{busy}", parent=self)
+        yes = box.addButton("今すぐ更新", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("あとで", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(yes)
+        box.exec()
+        if box.clickedButton() is not yes:
             return
         th = _UpdateDownloadThread(r)
         dlg = QProgressDialog(f"版 {r.version} を落としています…", "取りやめる", 0, 1000, self)
@@ -922,8 +971,14 @@ class MainWindow(QMainWindow):
         dlg.setAutoClose(False)
         dlg.setAutoReset(False)
         dlg.canceled.connect(lambda: setattr(th, "cancelled", True))
-        th.progressed.connect(dlg.setValue)
-        th.failed.connect(lambda msg: QMessageBox.warning(self, "最新版にする", msg))
+
+        def progressed(v: int) -> None:
+            dlg.setValue(v)
+            if r.size:
+                dlg.setLabelText(f"版 {r.version} を落としています…　{r.size * v / 1000 / 1e6:.0f} / {r.size / 1e6:.0f} MB")
+        th.progressed.connect(progressed)
+        th.failed.connect(lambda msg: QMessageBox.warning(
+            self, "最新版にする", f"{msg}\n\n右下の「v{r.version} に更新」から、もう一度やり直せます。"))
         th.finished.connect(lambda: self._install_update(th, dlg))
         self._download_thread = th  # 終わるまで参照を持つ
         th.start()
