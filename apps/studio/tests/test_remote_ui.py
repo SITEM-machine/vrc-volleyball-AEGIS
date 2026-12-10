@@ -67,6 +67,10 @@ def test_録画サーバーに切り替えると_操作の相手と文が替わ�
     assert settings.flag(session.KEY_USE)
     p._server_status(relay.ServerStatus(relay.BUSY, None), None)
     assert "使用中" in p.where_text.text()
+    p._server_status(relay.ServerStatus(relay.IDLE, None), None)
+    assert "空いています" in p.where_text.text() and "いま頼めます" in p.where_text.text()
+    p._server_status(relay.ServerStatus(relay.OFFLINE, None), None)
+    assert "止まっています" in p.where_text.text()
     # 次に開いたときも録画サーバーのまま
     assert page().mode == "remote"
     p._choose_mode("local")
@@ -123,3 +127,22 @@ def test_準備の途中は_やめるボタンになる(page):
     assert called == [1] and not p.b_end.isEnabled()
     p._finished("prepare", None, session.PrepareCancelled("撮影の準備をやめました。"))
     assert p._busy is None and p.b_end.text() == "録画サーバーの撮影を終える" and p.b_prep.isEnabled()
+
+
+def test_この_PC_で録画する人にも_録画サーバーの空きを見せる(page):
+    session.save_account("code-1234", "はっきん")
+    p = page()
+    assert p.mode == "local"
+    p._server_status(relay.ServerStatus(relay.IDLE, None), None)
+    assert "空いています" in p.where_text.text()
+    p._render()
+    assert "空いています" in p.where_text.text()
+
+
+def test_自分の撮影のあいだは_この撮影で使っていると出す(page):
+    session.save_account("code-1234", "はっきん")
+    p = page()
+    p._choose_mode("remote")
+    p._set_status(capture.Status(True, True, False))
+    p._render()
+    assert "この撮影で使っています" in p.where_text.text()
