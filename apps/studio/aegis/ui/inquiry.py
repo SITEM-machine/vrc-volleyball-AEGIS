@@ -132,7 +132,7 @@ class InquiryPage(QWidget):
         if self._thread is not None:
             return
         self.send_btn.setEnabled(False)
-        self.send_btn.setText("送っています…")
+        self._show_status("お問い合わせ・ご提案を送っています…")
         th = _SendThread(q)
         th.sent.connect(self._sent)
         th.failed.connect(lambda msg: self._failed(q, msg))
@@ -143,7 +143,15 @@ class InquiryPage(QWidget):
     def _done(self):
         self._thread = None
         self.send_btn.setEnabled(True)
-        self.send_btn.setText("送る")
+        self._show_status(None)
+
+    def _show_status(self, text: str | None) -> None:
+        """送っている途中は窓の下のステータスに出す（ADR 0230）。"""
+        strip = getattr(self.win, "status", None)
+        if strip is None:
+            return
+        from .status import Item
+        strip.set("inquiry", Item(text, icon="message-circle") if text else None)
 
     def _sent(self, s) -> None:
         box = QMessageBox(self)
