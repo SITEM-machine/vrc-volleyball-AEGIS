@@ -3,6 +3,7 @@
 中継に聞きに行く役（agent.Agent）と、この PC で VRChat・OBS を動かす役（recorder.Recorder）をつなぐ。
 - 中継の合言葉（RECORDER_TOKEN）は、環境変数 AEGIS_RECORDER_TOKEN か、%LOCALAPPDATA%/AEGIS/recorder/token.txt から読む。
   リポジトリにも記録（ログ）にも書かない。
+- 録画を上げる先は Google Drive（gdrive.py）。最初に 1 度 `python -m aegis.remote google-login` でサインインしておく。
 - 30 分の時間切れは agent が数える（利用者へ理由を返せるため）。Recorder の見張りは止めておく。
 - 記録は %LOCALAPPDATA%/AEGIS/logs/recorder.log。
 """
@@ -17,7 +18,7 @@ from typing import Callable
 
 from .. import capture
 from ..paths import app_home
-from . import agent, relay
+from . import agent, gdrive, relay
 
 log = logging.getLogger(__name__)
 
@@ -86,15 +87,35 @@ def setup_logging(verbose: bool = False) -> Path:
     return path
 
 
-def build(token: str, url: str | None = None, rec=None) -> agent.Agent:
+def build(token: str, url: str | None = None, rec=None, drive=None) -> agent.Agent:
     url = relay.relay_url() if url is None else url
     if not url:
         raise ServiceError("中継の URL が決まっていません。環境変数 AEGIS_RECORDER_RELAY_URL に入れてください。")
+    if drive is None:
+        try:
+            drive = gdrive.Drive.load()
+            drive.purge()  # サインインが生きているかの確かめを兼ねる
+        except gdrive.DriveError as e:
+            raise ServiceError(str(e)) from e
     if rec is None:
         from . import recorder  # VRChat・OBS を触る部品は、動かすときに読み込む
         recorder.ensure_ffmpeg()
         rec = recorder.Recorder(watchdog=False)
-    return agent.Agent(relay.RecorderClient(token, url), RecorderForAgent(rec), agent.RecordingStore())
+    return agent.Agent(relay.RecorderClient(token, url, drive=drive), RecorderForAgent(rec), agent.RecordingStore(),
+                       housekeeping=drive.purge)
+
+
+def google_login(client_json: str) -> int:
+    """録画用の Google アカウントに、ブラウザでサインインしてもらう（最初に 1 度）。"""
+    try:
+        path = gdrive.login(Path(client_json))
+        email, usage, limit = gdrive.Drive.load(path).whoami()
+    except gdrive.DriveError as e:
+        print(f"サインインできませんでした: {e}")
+        return 1
+    gb = 1024 ** 3
+    print(f"サインインできました（{email}、{usage / gb:.1f} GB / {limit / gb:.0f} GB 使用中）。保存先: {path}")
+    return 0
 
 
 def serve(verbose: bool = False) -> int:

@@ -1,7 +1,8 @@
 """中継（services/recorder-relay）とのやり取り（ADR 0228）。
 
 利用者の AEGIS は利用コードで、録画係は専用の合言葉で名乗る。どちらも HTTPS の JSON で、
-数秒おきに聞きに行く形（つなぎっぱなしにしない）。録画は分割して上げ、続きから受け取れる。
+数秒おきに聞きに行く形（つなぎっぱなしにしない）。録画そのものは中継を通さず、Google Drive（gdrive.py）で
+受け渡し、中継にはその場所だけを知らせる。
 
 画面（Qt）には依存しない。
 """
@@ -18,6 +19,7 @@ from pathlib import Path
 from urllib.parse import quote, urlparse
 
 from .. import __version__
+from . import gdrive
 
 log = logging.getLogger(__name__)
 
@@ -26,11 +28,7 @@ RELAY_URL = ""
 # 録画サーバーで動く VRChat のアカウント（録画アカウント）の表示名。主催者がこの名前を招待する
 RECORDER_ACCOUNT = "aegis-staff"
 TIMEOUT = 15  # 秒
-PART_BYTES = 32 * 1024 * 1024  # 録画を上げるときの分割の大きさ（中継の上限は 64 MB）
-PART_TIMEOUT = 600
-PART_TRIES = 5
-DOWNLOAD_CHUNK = 1024 * 1024
-DOWNLOAD_TRIES = 8
+PROGRESS_EVERY = 5.0  # 録画を上げている量を中継に知らせる間隔（秒）
 
 IDLE, BUSY, OFFLINE = "idle", "busy", "offline"
 PREPARING, READY, RECORDING, FINISHED, FAILED = "preparing", "ready", "recording", "finished", "failed"
@@ -66,6 +64,7 @@ class Recording:
     size: int
     ready: bool
     uploaded: int = 0
+    file_id: str = ""  # Google Drive のファイルの id。上げ終わるまでは空
 
 
 @dataclass(frozen=True)
@@ -91,7 +90,8 @@ class SessionView:
                 lines=tuple((str(ln.get("level", "info")), str(ln.get("text", ""))) for ln in d.get("lines", [])),
                 error=str(d.get("error", "")), recorder_online=bool(d.get("recorder_online", True)),
                 recordings=tuple(Recording(id=str(r["id"]), name=str(r.get("name", "")), size=int(r.get("size", 0)),
-                                           ready=bool(r.get("ready")), uploaded=int(r.get("uploaded", 0)))
+                                           ready=bool(r.get("ready")), uploaded=int(r.get("uploaded", 0)),
+                                           file_id=str(r.get("file_id") or ""))
                                  for r in d.get("recordings", [])),
             )
         except (KeyError, TypeError, ValueError, AttributeError) as e:
@@ -171,8 +171,9 @@ def _http_error(e: "urllib.error.HTTPError") -> RelayError:
 class UserClient:
     """利用者の AEGIS から中継へ。"""
 
-    def __init__(self, code: str, url: str | None = None, opener=None):
+    def __init__(self, code: str, url: str | None = None, opener=None, drive_opener=None):
         self.http = _Http(url if url is not None else relay_url(), code.strip(), opener)
+        self.drive_opener = drive_opener  # テストでは差し替える
 
     def status(self) -> ServerStatus:
         d = self.http.json("GET", "/status")
@@ -190,46 +191,11 @@ class UserClient:
         return SessionView.parse(self.http.json("POST", f"/sessions/{quote(session_id)}/commands", {"command": command}))
 
     def download(self, session_id: str, rec: Recording, dest: Path, progress=None, sleep=time.sleep) -> Path:
-        """録画を dest へ受け取る。途中で切れたら、受け取れた所の続きから取り直す。
-
-        書きかけは dest に「.part」を付けた名前で持ち、全部そろってから dest にする。
-        """
-        part = dest.with_name(dest.name + ".part")
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        path = f"/sessions/{quote(session_id)}/recordings/{quote(rec.id)}"
-        failures = 0
-        while True:
-            have = part.stat().st_size if part.exists() else 0
-            if have > rec.size:
-                part.unlink()
-                have = 0
-            if have == rec.size:
-                break
-            try:
-                headers = {"Range": f"bytes={have}-"} if have else {}
-                with self.http.request("GET", path, headers=headers, timeout=60) as res:
-                    if have and getattr(res, "status", 206) != 206:
-                        have = 0  # 続きを返してくれなかったので、頭から受け取り直す
-                    with open(part, "ab" if have else "wb") as f:
-                        while True:
-                            chunk = res.read(DOWNLOAD_CHUNK)
-                            if not chunk:
-                                break
-                            f.write(chunk)
-                            have += len(chunk)
-                            if progress:
-                                progress(have, rec.size)
-                failures = 0
-            except (RelayError, OSError) as e:
-                if isinstance(e, RelayError) and e.status in (401, 404):
-                    raise
-                failures += 1
-                if failures >= DOWNLOAD_TRIES:
-                    raise RelayError(f"録画を受け取れませんでした（{e}）。あとでもう一度試してください。") from e
-                log.warning("録画の受け取りが途中で切れました。続きから取り直します: %s", e)
-                sleep(min(30.0, 2.0 * failures))
-        part.replace(dest)
-        return dest
+        """録画を dest へ受け取る。録画は中継ではなく Google Drive にあり、途中で切れたら続きから取り直す。"""
+        try:
+            return gdrive.download(rec.file_id, rec.size, dest, progress=progress, sleep=sleep, opener=self.drive_opener)
+        except gdrive.DriveError as e:
+            raise RelayError(str(e), status=e.status) from e
 
 
 @dataclass(frozen=True)
@@ -250,8 +216,9 @@ class Poll:
 class RecorderClient:
     """録画係から中継へ。"""
 
-    def __init__(self, token: str, url: str | None = None, opener=None):
+    def __init__(self, token: str, url: str | None = None, opener=None, drive=None):
         self.http = _Http(url if url is not None else relay_url(), token.strip(), opener)
+        self.drive = drive  # gdrive.Drive。録画を上げる先
 
     def poll(self) -> Poll:
         d = self.http.json("POST", "/recorder/poll")
@@ -271,38 +238,31 @@ class RecorderClient:
         self.http.json("POST", "/recorder/events", body)
 
     def upload_start(self, session_id: str, path: Path) -> str:
-        d = self.http.json("POST", "/recorder/uploads",
+        """これから上げる録画を中継に知らせる（利用者に「あと 1 本ある」と見せる）。"""
+        d = self.http.json("POST", "/recorder/recordings",
                            {"session_id": session_id, "name": path.name, "size": path.stat().st_size})
         return str(d["recording_id"])
 
-    def upload(self, session_id: str, recording_id: str, path: Path, progress=None, sleep=time.sleep,
-               part_bytes: int = PART_BYTES) -> None:
-        """録画を分割して上げ、最後に 1 本にまとめてもらう。分割ごとに、失敗したら送り直す。"""
-        base = f"/recorder/uploads/{quote(session_id)}/{quote(recording_id)}"
-        total = path.stat().st_size
-        sent = 0
-        with open(path, "rb") as f:
-            n = 0
-            while True:
-                chunk = f.read(part_bytes)
-                if not chunk:
-                    break
-                n += 1
-                for attempt in range(1, PART_TRIES + 1):
-                    try:
-                        self._put(f"{base}/{n}", chunk)
-                        break
-                    except RelayError as e:
-                        if e.status in (401, 404, 409, 413) or attempt == PART_TRIES:
-                            raise
-                        log.warning("録画の分割 %d を送り直します: %s", n, e)
-                        sleep(min(60.0, 3.0 * attempt))
-                sent += len(chunk)
-                if progress:
-                    progress(sent, total)
-        self.http.json("POST", f"{base}/complete")
+    def upload(self, session_id: str, recording_id: str, path: Path, progress=None, clock=time.monotonic) -> str:
+        """録画を Google Drive へ上げ、その場所を中継に知らせる。途中の量も、ときどき知らせる。"""
+        if self.drive is None:
+            raise RelayError("録画を上げる先（Google Drive）が決まっていません。")
+        base = f"/recorder/recordings/{quote(session_id)}/{quote(recording_id)}"
+        told = [clock()]
 
-    def _put(self, path: str, chunk: bytes) -> None:
-        with self.http.request("PUT", path, chunk, headers={"Content-Type": "application/octet-stream"},
-                               timeout=PART_TIMEOUT) as res:
-            res.read(64 * 1024)
+        def step(sent: int, total: int) -> None:
+            if progress:
+                progress(sent, total)
+            if sent < total and clock() - told[0] >= PROGRESS_EVERY:
+                told[0] = clock()
+                try:
+                    self.http.json("POST", base, {"uploaded": sent})
+                except RelayError as e:  # 途中の量が伝わらなくても、上げるのは続ける
+                    log.warning("上げている量を中継に知らせられませんでした: %s", e)
+
+        try:
+            file_id = self.drive.upload(path, progress=step)
+        except gdrive.DriveError as e:
+            raise RelayError(str(e), status=e.status) from e
+        self.http.json("POST", base, {"file_id": file_id})
+        return file_id

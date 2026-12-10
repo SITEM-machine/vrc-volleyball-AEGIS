@@ -5,7 +5,8 @@
 - 撮影は同時に 1 件。指示は prepare / start / stop / finish。進み具合と状態は中継へ返す。
 - 準備完了のまま 30 分録画が始まらないとき、利用者の AEGIS が見に来なくなったとき、中継の側で撮影が
   無くなっていたときは、自分で撮影終了まで進めて、次の人が使えるようにする。撮れた録画は消さずに上げる。
-- 録画サーバーに残る録画は 3 日で消す。消すのは録画係が撮ったと記録したファイルだけ。
+- 録画は Google Drive へ上げ、その場所を中継ごしに利用者へ渡す（relay.RecorderClient.upload、gdrive.py）。
+- 録画サーバーに残る録画は 3 日で消す。消すのは録画係が撮ったと記録したファイルだけ。Drive の録画も 3 日で消す。
 
 画面（Qt）には依存しない。
 """
@@ -33,6 +34,7 @@ CLIENT_GONE_READY_MS = 5 * 60 * 1000  # 利用者の AEGIS が見に来なくな
 CLIENT_GONE_RECORDING_MS = 30 * 60 * 1000  # 同（録画中）。試合の途中で止めないよう長く待つ
 RELAY_LOST_LIMIT = 10 * 60.0  # 中継に届かないまま、撮影を終えるまで（録画していないとき）
 KEEP_SECONDS = 3 * 24 * 3600.0  # 録画サーバーに録画を残す長さ
+HOUSEKEEPING_EVERY = 30 * 60.0  # 空いているあいだに片付け（Drive の古い録画を消す など）を行う間隔
 
 _ABANDON = "_abandon"
 
@@ -111,12 +113,15 @@ class _Job:
 
 class Agent:
     def __init__(self, client: relay.RecorderClient, recorder: RecorderLike, store: RecordingStore | None = None, *,
-                 clock: Callable[[], float] = time.monotonic, inline: bool = False):
+                 clock: Callable[[], float] = time.monotonic, inline: bool = False,
+                 housekeeping: Callable[[], object] | None = None):
         self.client = client
         self.recorder = recorder
         self.store = store
         self.clock = clock
         self.inline = inline  # True: 操作と録画の送り出しを、その場で順に行う（テスト用）
+        self.housekeeping = housekeeping  # 空いているあいだに、ときどき呼ぶ片付け
+        self._kept_at: float | None = None
         self.session_id: str | None = None
         self.state: str | None = None  # relay.PREPARING / READY / RECORDING。撮影が無ければ None
         self._ready_since = 0.0
@@ -186,8 +191,10 @@ class Agent:
                 self._close("準備ができてから 30 分録画が始まらなかったので、撮影を終えました。")
             elif poll.client_idle_ms > (CLIENT_GONE_RECORDING_MS if self.state == relay.RECORDING else CLIENT_GONE_READY_MS):
                 self._close("AEGIS からの連絡が途絶えたので、撮影を終えました。録画は残してあります。")
-        if self.store is not None and self.session_id is None:
-            self.store.purge()
+        if self.session_id is None:
+            if self.store is not None:
+                self.store.purge()
+            self._keep_house()
         return POLL_ACTIVE if self.session_id else POLL_IDLE
 
     def _interrupt_prepare(self) -> None:
@@ -199,6 +206,18 @@ class Agent:
             self.recorder.cancel()
         except Exception:  # noqa: BLE001
             log.exception("準備を止められませんでした")
+
+    def _keep_house(self) -> None:
+        if self.housekeeping is None or not self._uploads.empty():
+            return
+        now = self.clock()
+        if self._kept_at is not None and now - self._kept_at < HOUSEKEEPING_EVERY:
+            return
+        self._kept_at = now
+        try:
+            self.housekeeping()
+        except Exception as e:  # noqa: BLE001 片付けの失敗で録画係を止めない
+            log.warning("片付けに失敗しました: %s", e)
 
     def _close(self, why: str) -> None:
         self._closing = True
@@ -318,6 +337,7 @@ class Agent:
             log.info("録画を上げました: %s", path.name)
         except (relay.RelayError, OSError) as e:
             log.warning("録画を上げられませんでした（録画は残してあります: %s）: %s", path, e)
+            self._event(sid, lines=[(capture.NG, f"録画を送り出せませんでした（{e}）。録画サーバーには残っています")])
 
     # -------------------------------------------------------------- 動かし続ける
     def _job_loop(self) -> None:

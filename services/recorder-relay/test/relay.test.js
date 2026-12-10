@@ -13,45 +13,10 @@ class FakeStorage {
   async list({ prefix }) { return new Map([...this.m].filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k, structuredClone(v)])); }
 }
 
-async function bytes(body) {
-  if (body instanceof Uint8Array) return body;
-  return new Uint8Array(await new Response(body).arrayBuffer());
-}
-
-class FakeBucket {
-  constructor() { this.objects = new Map(); this.uploads = new Map(); this.n = 0; }
-  async createMultipartUpload(key) { const uploadId = `u${++this.n}`; this.uploads.set(uploadId, { key, parts: new Map() }); return { uploadId }; }
-  resumeMultipartUpload(key, uploadId) {
-    const up = this.uploads.get(uploadId);
-    return {
-      uploadPart: async (n, body) => { up.parts.set(n, await bytes(body)); return { partNumber: n, etag: `e${n}` }; },
-      complete: async (parts) => {
-        const chunks = parts.map((p) => up.parts.get(p.partNumber));
-        const all = new Uint8Array(chunks.reduce((a, c) => a + c.length, 0));
-        let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
-        this.objects.set(key, all); this.uploads.delete(uploadId);
-      },
-      abort: async () => { this.uploads.delete(uploadId); },
-    };
-  }
-  async get(key, opts = {}) {
-    const all = this.objects.get(key);
-    if (!all) return null;
-    const m = opts.range && /^bytes=(\d+)-(\d*)$/.exec(opts.range.get("Range") || "");
-    if (m) {
-      const offset = Number(m[1]); const end = m[2] ? Number(m[2]) + 1 : all.length;
-      return { size: all.length, range: { offset, length: end - offset }, body: all.slice(offset, end) };
-    }
-    return { size: all.length, body: all };
-  }
-  async delete(key) { this.objects.delete(key); }
-}
-
 function setup() {
   const clock = { t: 1_000_000 };
-  const bucket = new FakeBucket();
-  const hub = new HubCore(new FakeStorage(), bucket, () => clock.t);
-  return { hub, bucket, clock };
+  const hub = new HubCore(new FakeStorage(), () => clock.t);
+  return { hub, clock };
 }
 
 const env = { ACCESS_CODES: JSON.stringify({ "code-aaaa-1111": "白金", "code-bbbb-2222": "別の人" }), RECORDER_TOKEN: "recorder-secret" };
@@ -140,50 +105,40 @@ test("録画係が落ちているあいだの撮影終了は、中継が撮影�
   assert.equal((await (await call("/recorder/poll", { method: "POST", ...REC })).json()).session, null);
 });
 
-test("録画は分割して上げ、本人だけが続きからも受け取れる", async () => {
+test("録画の場所は、上げ終わってから本人にだけ見える", async () => {
   const { hub } = setup();
   const call = app(hub);
   await call("/recorder/poll", { method: "POST", ...REC });
   const s = await (await call("/sessions", { method: "POST", body: { vrchat_name: "はっきん" } })).json();
-  const a = new Uint8Array(1000).fill(1); const b = new Uint8Array(500).fill(2);
-  const up = await (await call("/recorder/uploads", { method: "POST", ...REC, body: { session_id: s.id, name: "試合 1.mp4", size: 1500 } })).json();
-  const base = `/recorder/uploads/${s.id}/${up.recording_id}`;
-  assert.equal((await call(`${base}/1`, { method: "PUT", ...REC, body: a, headers: { "Content-Length": "1000" } })).status, 200);
-  assert.equal((await call(`${base}/complete`, { method: "POST", ...REC })).status, 409); // まだ足りない
-  assert.equal((await call(`/sessions/${s.id}/recordings/${up.recording_id}`)).status, 404); // まだ受け取れない
-  await call(`${base}/2`, { method: "PUT", ...REC, body: b, headers: { "Content-Length": "500" } });
-  await call(`${base}/2`, { method: "PUT", ...REC, body: b, headers: { "Content-Length": "500" } }); // 送り直しても数えすぎない
-  assert.equal((await call(`${base}/complete`, { method: "POST", ...REC })).status, 200);
+  const up = await (await call("/recorder/recordings", { method: "POST", ...REC, body: { session_id: s.id, name: "試合 1.mp4", size: 1500 } })).json();
+  const base = `/recorder/recordings/${s.id}/${up.recording_id}`;
+  assert.equal((await call(base, { method: "POST", ...REC, body: { uploaded: 1000 } })).status, 200);
+  assert.equal((await call(base, { method: "POST", ...REC, body: { uploaded: 2000 } })).status, 400);
+  let view = await (await call(`/sessions/${s.id}`)).json();
+  assert.deepEqual(view.recordings, [{ id: up.recording_id, name: "試合 1.mp4", size: 1500, ready: false, uploaded: 1000, file_id: "" }]);
 
-  const view = await (await call(`/sessions/${s.id}`)).json();
-  assert.deepEqual(view.recordings, [{ id: up.recording_id, name: "試合 1.mp4", size: 1500, ready: true, uploaded: 1500 }]);
+  assert.equal((await call(base, { method: "POST", ...REC, body: { file_id: "../x" } })).status, 400);
+  assert.equal((await call(base, { method: "POST", ...REC, body: { file_id: "1AbC_dEf-GhIjKlMnOpQrStUv" } })).status, 200);
+  assert.equal((await call(base, { method: "POST", ...REC, body: { uploaded: 10 } })).status, 409); // 上げ終わったあとは変えない
+  view = await (await call(`/sessions/${s.id}`)).json();
+  assert.deepEqual(view.recordings, [{ id: up.recording_id, name: "試合 1.mp4", size: 1500, ready: true, uploaded: 1500, file_id: "1AbC_dEf-GhIjKlMnOpQrStUv" }]);
 
-  const whole = await call(`/sessions/${s.id}/recordings/${up.recording_id}`);
-  assert.equal(whole.status, 200);
-  assert.equal((await whole.arrayBuffer()).byteLength, 1500);
-  const rest = await call(`/sessions/${s.id}/recordings/${up.recording_id}`, { headers: { Range: "bytes=1000-" } });
-  assert.equal(rest.status, 206);
-  assert.equal(rest.headers.get("Content-Range"), "bytes 1000-1499/1500");
-  assert.deepEqual([...new Uint8Array(await rest.arrayBuffer())], [...b]);
-  assert.equal((await call(`/sessions/${s.id}/recordings/${up.recording_id}`, { token: "code-bbbb-2222" })).status, 404);
+  assert.equal((await call(`/sessions/${s.id}`, { token: "code-bbbb-2222" })).status, 404); // ほかの人には撮影ごと見えない
+  assert.equal((await call(base, { method: "POST", body: { file_id: "1AbC_dEf-GhIjKlMnOpQrStUv" } })).status, 401); // 利用者は録画を登録できない
+  assert.equal((await call(`/sessions/${s.id}/recordings/${up.recording_id}`)).status, 404); // 録画そのものは中継に無い
 });
 
-test("終わって 3 日過ぎた撮影は録画ごと消える", async () => {
-  const { hub, bucket, clock } = setup();
+test("終わって 3 日過ぎた撮影の記録は消える", async () => {
+  const { hub, clock } = setup();
   const call = app(hub);
   await call("/recorder/poll", { method: "POST", ...REC });
   const s = await (await call("/sessions", { method: "POST", body: { vrchat_name: "はっきん" } })).json();
-  const up = await (await call("/recorder/uploads", { method: "POST", ...REC, body: { session_id: s.id, name: "a.mp4", size: 3 } })).json();
-  await call(`/recorder/uploads/${s.id}/${up.recording_id}/1`, { method: "PUT", ...REC, body: new Uint8Array(3), headers: { "Content-Length": "3" } });
-  await call(`/recorder/uploads/${s.id}/${up.recording_id}/complete`, { method: "POST", ...REC });
   await call("/recorder/events", { method: "POST", ...REC, body: { session_id: s.id, state: "finished" } });
 
   clock.t += KEEP_MS - 1000;
   assert.equal(await hub.cleanup(), 0);
-  assert.equal(bucket.objects.size, 1);
   clock.t += 2000;
   assert.equal(await hub.cleanup(), 1);
-  assert.equal(bucket.objects.size, 0);
   assert.equal((await call(`/sessions/${s.id}`)).status, 404);
 });
 

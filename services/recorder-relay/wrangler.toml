@@ -16,11 +16,8 @@ class_name = "Hub"
 tag = "v1"
 new_sqlite_classes = ["Hub"]
 
-# 録画の置き場。3 日過ぎたものは下の定期実行で消す
-[[r2_buckets]]
-binding = "BUCKET"
-bucket_name = "aegis-recordings"
-
+# 課金の起きる仕組み（R2 など）は使わない。無料プランで動く範囲に収める（録画は中継を通さない）
+# 終わった撮影の記録は、下の定期実行で 3 日過ぎたら消す
 [triggers]
 crons = ["17 * * * *"]
 

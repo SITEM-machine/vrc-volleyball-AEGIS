@@ -23,6 +23,23 @@ def test_中継のURLが無ければ始めない():
         service.build("t", url="", rec=object())
 
 
+def test_Driveの古い録画は_空いているあいだにときどき消す(tmp_path):
+    from test_remote_agent import FakeRecorder
+    client, t, calls = FakeClient(), [0.0], []
+    a = agent.Agent(client, FakeRecorder(tmp_path), clock=lambda: t[0], inline=True,
+                    housekeeping=lambda: calls.append(t[0]))
+    a.step()
+    a.step()
+    t[0] += agent.HOUSEKEEPING_EVERY
+    a.step()
+    assert calls == [0.0, agent.HOUSEKEEPING_EVERY]
+    client.current = "s1"  # 撮影のあいだは行わない
+    client.polls = [relay.Poll("s1", 0, (cmd("prepare", inviter="x"),))]
+    t[0] += agent.HOUSEKEEPING_EVERY
+    a.step()
+    assert len(calls) == 2
+
+
 def make(tmp_path, events=()):
     log = []
     batches = [list(b) for b in events]

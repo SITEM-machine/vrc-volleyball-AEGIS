@@ -288,53 +288,34 @@ def test_利用者の頼みと断られ方():
         relay.UserClient("code-1234", "http://relay.example")
 
 
-def test_録画は途中で切れても続きから受け取る(tmp_path):
+def test_録画係は録画をDriveへ上げて_場所を中継に知らせる(tmp_path):
     http = FakeHttp()
-    c = relay.UserClient("code-1234", "https://relay.example", http)
-    rec = relay.Recording("r_1", "a.mp4", 6, True)
-    seen = []
 
-    def serve(req):
-        rng = req.get_header("Range")
-        seen.append(rng)
-        if rng is None:
-            return (200, b"abc")  # 途中で切れた（3 バイトしか来ない）
-        return (206, b"def")
+    class FakeDrive:
+        def upload(self, path, progress=None):
+            progress(4, 10)
+            progress(10, 10)
+            return "drive-file-id-0001"
 
-    http.routes[("GET", "/sessions/s_1/recordings/r_1")] = serve
-    dest = c.download("s_1", rec, tmp_path / "in" / "a.mp4", sleep=lambda s: None)
-    assert dest.read_bytes() == b"abcdef"
-    assert seen == [None, "bytes=3-"]
-    assert not (tmp_path / "in" / "a.mp4.part").exists()
+    t = [0.0]
 
+    def clock():
+        t[0] += relay.PROGRESS_EVERY  # 呼ぶたびに間隔ぶん進む
+        return t[0]
 
-def test_録画係は分割して上げ_失敗した分割を送り直す(tmp_path):
-    http = FakeHttp()
-    c = relay.RecorderClient("token", "https://relay.example", http)
+    c = relay.RecorderClient("token", "https://relay.example", http, drive=FakeDrive())
     f = tmp_path / "rec.mp4"
     f.write_bytes(b"0123456789")
-    http.routes[("POST", "/recorder/uploads")] = (201, {"recording_id": "r_9"})
+    http.routes[("POST", "/recorder/recordings")] = (201, {"recording_id": "r_9"})
     rid = c.upload_start("s_1", f)
     assert json.loads(http.requests[-1].data) == {"session_id": "s_1", "name": "rec.mp4", "size": 10}
 
-    got, tries = {}, {"n": 0}
+    http.routes[("POST", "/recorder/recordings/s_1/r_9")] = (200, {"ok": True})
+    assert c.upload("s_1", rid, f, clock=clock) == "drive-file-id-0001"
+    assert [json.loads(r.data) for r in http.requests[1:]] == [{"uploaded": 4}, {"file_id": "drive-file-id-0001"}]
 
-    def part(n):
-        def serve(req):
-            if n == 2:
-                tries["n"] += 1
-                if tries["n"] == 1:
-                    return http_error(502, {})
-            got[n] = req.data
-            return (200, {"ok": True})
-        return serve
-
-    for n in (1, 2, 3):
-        http.routes[("PUT", f"/recorder/uploads/s_1/r_9/{n}")] = part(n)
-    http.routes[("POST", "/recorder/uploads/s_1/r_9/complete")] = (200, {"ok": True})
-    c.upload("s_1", rid, f, sleep=lambda s: None, part_bytes=4)
-    assert got == {1: b"0123", 2: b"4567", 3: b"89"}
-    assert tries["n"] == 2
+    with pytest.raises(relay.RelayError, match="Google Drive"):
+        relay.RecorderClient("token", "https://relay.example", http).upload("s_1", rid, f)
 
 
 def test_録画係の聞きに行く返事():

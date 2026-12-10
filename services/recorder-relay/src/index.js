@@ -3,15 +3,14 @@
 // 利用者の AEGIS（Authorization: Bearer <利用コード>）
 //   GET  /status                               録画サーバーが 空き / 使用中 / 停止中 か、自分の撮影
 //   POST /sessions {vrchat_name}               撮影準備を頼む（使用中なら 409、停止中なら 503）
-//   GET  /sessions/:id                         進み具合（1〜2 秒おきに見に来る）
+//   GET  /sessions/:id                         進み具合と、上がった録画の場所（1〜2 秒おきに見に来る）
 //   POST /sessions/:id/commands {command}      start / stop / finish
-//   GET  /sessions/:id/recordings/:rid         録画を受け取る（Range で続きから取れる）
 // 録画係（Authorization: Bearer <RECORDER_TOKEN>）
 //   POST /recorder/poll                        生きている印。指示があれば受け取る
 //   POST /recorder/events                      進み具合・状態
-//   POST /recorder/uploads {session_id,name,size}
-//   PUT  /recorder/uploads/:sid/:rid/:n        分割を上げる
-//   POST /recorder/uploads/:sid/:rid/complete
+//   POST /recorder/recordings {session_id,name,size}        これから上げる録画を知らせる
+//   POST /recorder/recordings/:sid/:rid {uploaded|file_id}  途中の量、または上げ終わった場所（Google Drive）
+// 録画そのものは中継を通らない（録画係が Google Drive へ上げ、利用者の AEGIS が Drive から受け取る）。
 import { HubCore, HubError } from "./hub.js";
 
 const JSON_MAX = 16 * 1024;
@@ -66,26 +65,6 @@ async function readJson(request) {
   }
 }
 
-function recordingResponse({ object, recording }, ranged) {
-  const headers = new Headers({
-    "Content-Type": "application/octet-stream",
-    "Accept-Ranges": "bytes",
-    "Cache-Control": "private, no-store",
-    "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(recording.name)}`,
-  });
-  const total = object.size;
-  const range = ranged && object.range ? object.range : null;
-  if (range) {
-    const offset = range.offset ?? Math.max(0, total - (range.suffix ?? 0));
-    const length = range.length ?? total - offset;
-    headers.set("Content-Range", `bytes ${offset}-${offset + length - 1}/${total}`);
-    headers.set("Content-Length", String(length));
-    return new Response(object.body, { status: 206, headers });
-  }
-  headers.set("Content-Length", String(total));
-  return new Response(object.body, { status: 200, headers });
-}
-
 // Durable Object の中で、道ごとに hub を呼ぶ。認証は外側（handle）で済んでいる
 export async function route(hub, request, who) {
   const url = new URL(request.url);
@@ -98,21 +77,13 @@ export async function route(hub, request, who) {
       if (m === "POST" && p.length === 1) return json(201, await hub.createSession(o, await readJson(request)));
       if (m === "GET" && p.length === 2) return json(200, await hub.getSession(o, p[1]));
       if (m === "POST" && p.length === 3 && p[2] === "commands") return json(202, await hub.command(o, p[1], await readJson(request)));
-      if (m === "GET" && p.length === 4 && p[2] === "recordings") {
-        const ranged = request.headers.has("Range");
-        return recordingResponse(await hub.download(o, p[1], p[3], ranged ? request.headers : null), ranged);
-      }
     }
   } else if (p[0] === "recorder") {
     if (m === "POST" && p.length === 2 && p[1] === "poll") return json(200, await hub.recorderPoll());
     if (m === "POST" && p.length === 2 && p[1] === "events") return json(200, await hub.recorderEvent(await readJson(request)));
-    if (p[1] === "uploads") {
-      if (m === "POST" && p.length === 2) return json(201, await hub.uploadStart(await readJson(request)));
-      if (m === "PUT" && p.length === 5) {
-        const length = Number(request.headers.get("Content-Length") || "0");
-        return json(200, await hub.uploadPart(p[2], p[3], Number(p[4]), request.body, length));
-      }
-      if (m === "POST" && p.length === 5 && p[4] === "complete") return json(200, await hub.uploadComplete(p[2], p[3]));
+    if (m === "POST" && p[1] === "recordings") {
+      if (p.length === 2) return json(201, await hub.recordingStart(await readJson(request)));
+      if (p.length === 4) return json(200, await hub.recordingUpdate(p[2], p[3], await readJson(request)));
     }
   }
   return json(404, { error: "not found" });
@@ -130,7 +101,7 @@ export async function routeSafely(hub, request, who) {
 
 export class Hub {
   constructor(state, env) {
-    this.hub = new HubCore(state.storage, env.BUCKET);
+    this.hub = new HubCore(state.storage);
   }
 
   async fetch(request) {
@@ -176,7 +147,7 @@ export async function handle(request, env, forward = (req) => stub(env).fetch(re
 
 export default {
   fetch: (request, env) => handle(request, env),
-  // 3 日過ぎた撮影と録画を消す
+  // 3 日過ぎた撮影の記録を消す
   scheduled: async (_event, env) => {
     await stub(env).fetch(new Request("https://hub/cleanup", { method: "POST", headers: { "X-Aegis-Kind": "cleanup" } }));
   },

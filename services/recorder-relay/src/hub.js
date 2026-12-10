@@ -3,13 +3,13 @@
 // 登場するのは 2 者。利用者の AEGIS（利用コードで確かめる）と、録画サーバーの録画係（専用の合言葉）。
 // 録画係は家のルーターの内側に居るので、自分から数秒おきに poll して指示を受け取り、結果を event で返す。
 // 撮影（session）は同時に 1 件だけ。使用中に別の人が頼んだら断る（順番待ちは作らない）。
-// 録画は R2 に分割して上げ、頼んだ本人だけが受け取れる。終わった撮影は 3 日で録画ごと消す。
+// 録画そのものは中継を通らない。録画係が Google Drive に上げ、その場所（ファイルの id）だけを中継が
+// 頼んだ本人に渡す。終わった撮影の記録は 3 日で消す（Drive の録画は録画係が 3 日で消す）。
 
 export const OFFLINE_AFTER_MS = 20_000; // 録画係の poll がこれだけ途絶えたら「停止中」
 export const KEEP_MS = 3 * 24 * 3600 * 1000; // 終わった撮影と録画を残す長さ
 export const MAX_LINES = 60; // 進み具合の行を持つ上限
 export const MAX_RECORDINGS = 40; // 1 回の撮影で受け付ける録画の本数
-export const PART_MAX_BYTES = 64 * 1024 * 1024; // 分割 1 つの上限
 export const FILE_MAX_BYTES = 40 * 1024 * 1024 * 1024; // 録画 1 本の上限
 
 const ACTIVE = new Set(["preparing", "ready", "recording"]);
@@ -38,10 +38,9 @@ function text(v, max) {
 
 export class HubCore {
   // storage: Durable Object の storage と同じ形（get / put / delete / list({prefix})）
-  // bucket: R2 のバケットと同じ形。now: 時刻（ミリ秒）を返す関数
-  constructor(storage, bucket, now = () => Date.now()) {
+  // now: 時刻（ミリ秒）を返す関数
+  constructor(storage, now = () => Date.now()) {
     this.storage = storage;
-    this.bucket = bucket;
     this.now = now;
   }
 
@@ -79,7 +78,10 @@ export class HubCore {
       lines: s.lines,
       error: s.error || "",
       recorder_online: online,
-      recordings: s.recordings.map((r) => ({ id: r.id, name: r.name, size: r.size, ready: r.ready, uploaded: r.uploaded })),
+      // file_id は Google Drive のファイルの id。上げ終わるまでは空
+      recordings: s.recordings.map((r) => ({
+        id: r.id, name: r.name, size: r.size, ready: r.ready, uploaded: r.uploaded, file_id: r.ready ? r.file_id : "",
+      })),
     };
   }
 
@@ -146,15 +148,6 @@ export class HubCore {
     return this._view(s, true);
   }
 
-  async download(owner, id, rid, rangeHeaders) {
-    const s = await this._owned(owner, id);
-    const r = s.recordings.find((x) => x.id === rid);
-    if (!r || !r.ready) throw new HubError(404, "その録画はまだ受け取れません");
-    const obj = await this.bucket.get(r.key, rangeHeaders ? { range: rangeHeaders } : {});
-    if (!obj) throw new HubError(404, "その録画はもう残っていません");
-    return { object: obj, recording: r };
-  }
-
   // ---- 録画係 ----
 
   async _enqueue(sessionId, command, args) {
@@ -200,7 +193,8 @@ export class HubCore {
     return { ok: true, rev: s.rev };
   }
 
-  async uploadStart(input) {
+  // 録画係が「この録画をこれから上げる」と知らせる。利用者には「あと 1 本ある」と見える
+  async recordingStart(input) {
     const s = await this._session(input && input.session_id);
     if (!s) throw new HubError(404, "その撮影は見つかりません");
     if (s.ended && this.now() - s.ended > 6 * 3600 * 1000) throw new HubError(409, "この撮影はもう締め切りました");
@@ -209,42 +203,27 @@ export class HubCore {
     if (!Number.isInteger(size) || size <= 0 || size > FILE_MAX_BYTES) throw new HubError(400, "録画の大きさが違います");
     const name = text(input.name, 120).replace(/[\\/:*?"<>|]/g, "_") || "recording.mp4";
     const rid = newId("r_");
-    const key = `${s.id}/${rid}`;
-    const up = await this.bucket.createMultipartUpload(key);
-    s.recordings.push({ id: rid, name, size, key, upload_id: up.uploadId, parts: [], uploaded: 0, ready: false });
+    s.recordings.push({ id: rid, name, size, uploaded: 0, ready: false, file_id: "" });
     await this._save(s);
     return { recording_id: rid };
   }
 
-  async _recording(sessionId, rid) {
+  // 上げている途中の量（uploaded）か、上げ終わった場所（file_id）を受け取る
+  async recordingUpdate(sessionId, rid, input) {
     const s = await this._session(sessionId);
     const r = s && s.recordings.find((x) => x.id === rid);
     if (!r) throw new HubError(404, "その録画は見つかりません");
     if (r.ready) throw new HubError(409, "その録画はもう上げ終わっています");
-    return { s, r };
-  }
-
-  async uploadPart(sessionId, rid, number, body, length) {
-    const { s, r } = await this._recording(sessionId, rid);
-    if (!Number.isInteger(number) || number < 1 || number > 10000) throw new HubError(400, "分割の番号が違います");
-    if (!Number.isInteger(length) || length <= 0 || length > PART_MAX_BYTES) throw new HubError(413, "分割が大きすぎます");
-    const up = this.bucket.resumeMultipartUpload(r.key, r.upload_id);
-    const part = await up.uploadPart(number, body);
-    r.parts = r.parts.filter((p) => p.partNumber !== number); // 送り直しは置き換え
-    r.parts.push({ partNumber: part.partNumber, etag: part.etag, size: length });
-    r.uploaded = r.parts.reduce((a, p) => a + p.size, 0);
-    await this._save(s);
-    return { ok: true, uploaded: r.uploaded };
-  }
-
-  async uploadComplete(sessionId, rid) {
-    const { s, r } = await this._recording(sessionId, rid);
-    if (r.uploaded !== r.size) throw new HubError(409, `録画がまだ全部届いていません（${r.uploaded} / ${r.size}）`);
-    const up = this.bucket.resumeMultipartUpload(r.key, r.upload_id);
-    const parts = [...r.parts].sort((a, b) => a.partNumber - b.partNumber).map(({ partNumber, etag }) => ({ partNumber, etag }));
-    await up.complete(parts);
-    r.ready = true;
-    r.parts = [];
+    if (input && input.file_id !== undefined) {
+      if (typeof input.file_id !== "string" || !/^[A-Za-z0-9_-]{10,128}$/.test(input.file_id)) throw new HubError(400, "録画の場所が違います");
+      r.file_id = input.file_id;
+      r.uploaded = r.size;
+      r.ready = true;
+    } else {
+      const n = Number(input && input.uploaded);
+      if (!Number.isInteger(n) || n < 0 || n > r.size) throw new HubError(400, "上げた量が違います");
+      r.uploaded = n;
+    }
     await this._save(s);
     return { ok: true };
   }
@@ -258,12 +237,6 @@ export class HubCore {
       // 終わっていない撮影でも、ずっと動きが無ければ（録画係が戻らなかった等）終わったものとして扱う
       const ended = s.ended || (this.now() - s.updated > KEEP_MS ? s.updated : 0);
       if (!ended || this.now() - ended < KEEP_MS) continue;
-      for (const r of s.recordings) {
-        if (!r.ready) {
-          try { await this.bucket.resumeMultipartUpload(r.key, r.upload_id).abort(); } catch { /* もう無い */ }
-        }
-        await this.bucket.delete(r.key);
-      }
       if ((await this.storage.get("active")) === s.id) await this.storage.delete("active");
       await this.storage.delete(key);
       removed += 1;

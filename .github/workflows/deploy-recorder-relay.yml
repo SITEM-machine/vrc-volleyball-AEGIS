@@ -1,6 +1,6 @@
 # 録画サーバーへの中継（services/recorder-relay、Cloudflare Worker）を置く・置き直す（ADR 0228）。
 # 手で実行（workflow_dispatch）するだけ。合言葉はリポジトリのシークレットから渡し、人や Claude の手元を通さない。
-#   シークレット CLOUDFLARE_API_TOKEN  : Cloudflare の API トークン（Workers に加えて R2 を置ける権限）
+#   シークレット CLOUDFLARE_API_TOKEN  : Cloudflare の API トークン（Workers を置ける権限）
 #   シークレット RECORDER_ACCESS_CODES : 利用コードと名前の対応（JSON）。例 {"k3x9-…": "白金"}
 #   シークレット RECORDER_TOKEN        : 録画サーバーだけが持つ合言葉
 #   変数       CLOUDFLARE_ACCOUNT_ID  : Cloudflare のアカウント ID
@@ -43,14 +43,6 @@ jobs:
             if (Object.keys(codes).some((c) => c.length < 8)) throw new Error("利用コードは 8 文字以上にしてください");
             if ((process.env.RECORDER_TOKEN || "").length < 24) throw new Error("RECORDER_TOKEN は 24 文字以上にしてください");
           '
-      - name: 録画の置き場（R2）が無ければ作る
-        uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          workingDirectory: services/recorder-relay
-          command: r2 bucket create aegis-recordings
-        continue-on-error: true # もうあるときは失敗するが、そのまま進む。本当に無ければ次の「置く」で止まる
       - name: 置く
         id: deploy
         uses: cloudflare/wrangler-action@v4
