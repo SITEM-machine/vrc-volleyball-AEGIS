@@ -268,6 +268,7 @@ class Agent:
             self._set(relay.READY)
             self._event(sid, state=relay.READY, lines=lines)
             return
+        log.warning("撮影の準備が先へ進めない結果でした。片付けます: %s", [t for lv, t in lines if lv != capture.OK])
         if not error:
             error = next((t for lv, t in lines if lv == capture.NG), "") or next((t for lv, t in lines if lv == capture.WARN), "")
         # 準備できなかったら、開いたものを片付けて空きに戻す

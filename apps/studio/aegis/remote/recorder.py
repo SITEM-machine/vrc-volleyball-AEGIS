@@ -107,7 +107,8 @@ class Recorder:
 
     def __init__(self, session: capture.Session | None = None, game=vrc_launch, camera=camera_open.open_camera,
                  tail=vrc_log.Tail, clock=time.monotonic, now=None, sleep=time.sleep,
-                 ready_limit: float = READY_LIMIT, invite_timeout: float = INVITE_TIMEOUT, watchdog: bool = True):
+                 ready_limit: float = READY_LIMIT, invite_timeout: float = INVITE_TIMEOUT, watchdog: bool = True,
+                 world: str = vrc_launch.VOLLEYBALL_WORLD):
         self.session = session or capture.Session()
         self.game = game
         self.camera = camera
@@ -117,6 +118,7 @@ class Recorder:
         self.sleep = sleep
         self.ready_limit = ready_limit
         self.invite_timeout = invite_timeout
+        self.world = world  # 撮れるワールド。ほかのワールドからの招待は、コートが無く撮れないので受けない
         self.last_saved: Path | None = None
         self._state = IDLE
         self._ready_since = 0.0
@@ -236,7 +238,14 @@ class Recorder:
                     waiting_login = False
                     self._say(f"録画アカウントがログインしました。{inviter} さんからの{relay.INVITE_WAITING}")
                 if is_invite_from(e, inviter, since):
-                    return e
+                    if vrc_log.split_location(e.location or "")[0] == self.world:
+                        return e
+                    if e.id not in ignored:
+                        ignored.add(e.id)
+                        self._say(f"{e.sender_name} さんからの招待が来ましたが、行き先が VRC Volleyball ではないので"
+                                  f"受けません（{e.world_name or '別のワールド'}）。VRC Volleyball のインスタンスから、"
+                                  "もう一度招待してください")
+                    continue
                 if (isinstance(e, vrc_log.Notification) and e.kind == "invite" and e.id not in ignored
                         and e.created_at is not None and e.created_at >= since):
                     ignored.add(e.id)

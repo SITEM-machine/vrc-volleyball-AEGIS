@@ -110,7 +110,7 @@ def make(events=(), running=True, **kw):
     batches = [list(b) for b in events]
     rec = recorder.Recorder(session=FakeSession(log), game=game, camera=camera(log),
                             tail=lambda from_end=True: FakeTail(batches), clock=clock, now=lambda: NOW,
-                            sleep=clock.sleep, watchdog=False, **kw)
+                            sleep=clock.sleep, watchdog=False, **{"world": LOCATION.split(":")[0], **kw})
     return rec, log, clock, game
 
 
@@ -319,3 +319,14 @@ def test_VRChat_が動いていれば_すぐ招待の案内を出す():
     said = []
     rec.prepare("ばれー太郎", progress=said.append)
     assert said[0] == "ばれー太郎 さんからの招待を待っています"
+
+
+def test_バレーのワールドでない招待は受けずに_招待し直しを待つ():
+    elsewhere = vrc_log.Notification("invite", "ばれー太郎", HOST, "not_home", NOW,
+                                     f"wrld_99999999-9999-4999-8999-999999999999:1~private({HOST})", "だれかの家")
+    rec, log, _, _ = make(events=[[elsewhere], [elsewhere], [invite()]])
+    said = []
+    rec.prepare("ばれー太郎", progress=said.append)
+    assert rec.state == READY and ("launch", LOCATION) in log
+    wrong = [s for s in said if "VRC Volleyball ではない" in s]
+    assert len(wrong) == 1 and "だれかの家" in wrong[0] and "もう一度招待" in wrong[0]
