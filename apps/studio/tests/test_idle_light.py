@@ -43,7 +43,8 @@ def test_progress_rebuilds_only_that_card(qapp, tmp_path, monkeypatch):
     assert home.cards[key] is not before[key]
     assert all(home.cards[k] is before[k] for k in before if k != key)
     texts = [lb.text() for lb in home.cards[key].findChildren(QtWidgets.QLabel)]
-    assert any("40%" in t for t in texts)
+    assert "解析中" in texts
+    assert not any("40%" in t for t in texts)  # 何 % かは窓の下のステータスにだけ出す
 
 
 def test_thumbnail_is_not_made_twice_at_once(qapp):

@@ -22,6 +22,7 @@ from ..remote import session as remote_session
 from . import icons, motion, theme
 from .components import Card, Choice, PageHeader, button, card_row, label, page_root, restyle, step_title
 from .setup import GREEN, VRC_PLUS_NOTE
+from .status import Item
 
 log = logging.getLogger(__name__)
 
@@ -527,15 +528,17 @@ class CapturePage(QWidget):
             self._set(f"lock{id(b)}", locked, lambda v, b=b: (b.setEnabled(not v), b.setToolTip(tip if v else "")))
         self._set("lock_note", locked, self.rec_lock.setVisible)
         self._set("cam_note", self._camera_ok is False and not st.recording, self.rec_cam.setVisible)
-        doing_remote = {"prepare": "録画サーバーに頼んでいます…（録画アカウントへの招待を待っています。"
-                                   "招待が届いてから準備完了まで、1〜2 分かかります）",
+        # いま進めている操作は、録画の枠ではなく窓の下のステータスに出す（ADR 0229）
+        doing_remote = {"prepare": "録画サーバーに頼んでいます…　録画アカウントへの招待を待っています"
+                                   "（招待が届いてから準備完了まで 1〜2 分）",
                         "start": "録画サーバーで録画を始めています…", "stop": "録画サーバーの録画を止めています…",
                         "finish": "録画サーバーの撮影を終えています…"}
-        doing = doing_remote if remote else {"prepare": "準備しています…（OBS が開くまで少し待ちます。初めてのときは、Windows の"
-                             "「ネットワークへのアクセスを許可」の確認が出たら「許可」を押してください。"
-                             "最後に数秒のテスト撮影をして、映りを確かめます）",
-                 "start": "VRChat のドリーを再生してから、録画を始めています…",
-                 "stop": "録画を止めています…", "finish": "撮影を終えています…"}
+        doing = doing_remote if remote else {
+            "prepare": "準備しています…　初めてのときは、Windows の「ネットワークへのアクセスを許可」が出たら「許可」を"
+                       "押してください（最後に数秒のテスト撮影で映りを確かめます）",
+            "start": "VRChat のドリーを再生してから、録画を始めています…",
+            "stop": "録画を止めています…", "finish": "撮影を終えています…"}
+        self._show_status("capture", Item(doing[busy], icon="video") if busy in doing else None)
         self._set("prep", busy is None and not st.recording and not (remote and st.connected), self.b_prep.setEnabled)
         self._set("end", busy is None and (st.obs_running or (bool(saved) and not remote)), self.b_end.setEnabled)
         self._set("rec", busy is None and st.connected, self.b_rec.setEnabled)
@@ -546,8 +549,8 @@ class CapturePage(QWidget):
             self.b_rec.style().unpolish(self.b_rec)
             self.b_rec.style().polish(self.b_rec)
         self._set("rec_kind", "danger" if st.recording else "primary", kind)
-        if busy:
-            text, style = doing.get(busy, ""), f"color: {theme.SUB}; font-weight: 700;"
+        if busy == "prepare":
+            text, style = "準備が済むと録画できます", f"color: {theme.SUB}; font-weight: 700;"
         elif st.recording:
             ms = st.duration_ms + int((time.monotonic() - self._status_at) * 1000)
             text = f"{icons.img_tag('circle', theme.RED, 14)}&nbsp;録画中　{fmt_duration(ms)}"
@@ -575,18 +578,30 @@ class CapturePage(QWidget):
         if saved:
             names = "、".join(p.name for p in saved[-3:])
             saved_text = f"この撮影で {len(saved)} 本保存しました（最新: {names}）"
-        if remote and self.remote is not None:
-            rv = self.remote.receiving()
-            waiting = rv.pending
-            if rv.name:
-                saved_text += f"　録画を受け取っています（{fmt_size(rv.have)} / {fmt_size(rv.size)}）"
-            elif waiting:
-                saved_text += f"　録画サーバーが録画を送り出しています（あと {waiting} 本。届いたら自動で受け取ります）"
-            if rv.failed:
-                saved_text += f"　受け取りに失敗しました。自動でやり直します（{rv.failed}）"
+        self._show_status("receive", self._receive_item() if remote else None)
         self._set("saved", saved_text.strip(), self.rec_saved.setText)
         self._set("saved_vis", bool(saved_text), self.rec_saved.setVisible)
         self._set("import_vis", bool(saved) and not st.recording and busy is None, self.b_import.setVisible)
+
+    def _receive_item(self) -> Item | None:
+        """録画サーバーから録画を受け取っている様子。録画の操作とは別なので、窓の下のステータスに出す。"""
+        if self.remote is None:
+            return None
+        rv = self.remote.receiving()
+        if rv.name:
+            return Item(f"録画を受け取っています　{fmt_size(rv.have)} / {fmt_size(rv.size)}",
+                        rv.have / rv.size if rv.size else None, icon="download")
+        if rv.failed:
+            return Item(f"録画を受け取れませんでした。自動でやり直します（{rv.failed}）", icon="download", tone="warn")
+        if rv.pending:
+            return Item(f"録画サーバーが録画を送り出しています（あと {rv.pending} 本。届いたら自動で受け取ります）",
+                        icon="download")
+        return None
+
+    def _show_status(self, key: str, item: Item | None) -> None:
+        strip = getattr(self.win, "status", None)
+        if strip is not None:
+            strip.set(key, item)
 
     def _show_stage(self, stage: str) -> None:
         self.prep_badge.set_state("todo" if stage == "prep" else "done")
