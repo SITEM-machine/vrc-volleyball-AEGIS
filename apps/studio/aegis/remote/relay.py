@@ -30,6 +30,8 @@ RELAY_URL = "https://aegis-recorder-relay.vrc-volleyball-aegis.workers.dev"
 RECORDER_ACCOUNT = "aegis-staff"
 # 録画アカウントのプロフィール（フレンド申請を送る先）。招待はフレンドからしか送れない
 RECORDER_PROFILE_URL = "https://vrchat.com/home/user/usr_27f948fd-09da-47f0-84eb-bd3f0a9c6863"
+# 録画係が「招待を送ってよい」と知らせる行に入れる言葉。利用者の画面は、この言葉を見てから招待を促す
+INVITE_WAITING = "招待を待っています"
 TIMEOUT = 15  # 秒
 PROGRESS_EVERY = 5.0  # 録画を上げている量を中継に知らせる間隔（秒）
 
