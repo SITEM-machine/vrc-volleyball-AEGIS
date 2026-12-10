@@ -42,6 +42,7 @@ class FakeObs:
         self.password = password
         self.recording = False
         self.requests = []
+        self.not_ready = 0  # この回数だけ「まだ準備中」（207）と断る
         self.srv = socket.socket()
         self.srv.bind(("127.0.0.1", 0))
         self.srv.listen()
@@ -85,6 +86,13 @@ class FakeObs:
                     d = msg["d"]
                     self.requests.append(d["requestType"])
                     data, ok = {}, True
+                    if self.not_ready:
+                        self.not_ready -= 1
+                        _send_text(conn, json.dumps({"op": 7, "d": {
+                            "requestType": d["requestType"], "requestId": d["requestId"],
+                            "requestStatus": {"result": False, "code": 207,
+                                              "comment": "OBS is not ready to perform the request."}}}))
+                        continue
                     if d["requestType"] == "StartRecord":
                         ok, self.recording = not self.recording, True
                     elif d["requestType"] == "StopRecord":
@@ -130,6 +138,18 @@ def test_refused_request_raises(fake):
     with obs_ws.Obs(fake.port, "pw") as o:
         with pytest.raises(obs_ws.WsError, match="StopRecord"):
             o.request("StopRecord")
+
+
+def test_waits_while_obs_is_not_ready(fake):
+    """起動した直後の OBS は「まだ準備中」と断る。少し待って送り直す。待っても駄目なら、そのまま伝える。"""
+    fake.not_ready = 3
+    waits = []
+    with obs_ws.Obs(fake.port, "pw") as o:
+        assert o.request("GetRecordStatus", sleep=waits.append)["outputActive"] is False
+        assert waits == [obs_ws.READY_RETRY] * 3
+        fake.not_ready = 100
+        with pytest.raises(obs_ws.WsError, match="207"):
+            o.request("GetRecordStatus", ready_timeout=1.0, sleep=lambda s: None)
 
 
 def test_wrong_password(fake):
