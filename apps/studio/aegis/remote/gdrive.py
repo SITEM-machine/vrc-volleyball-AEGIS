@@ -122,7 +122,7 @@ def _token_request(fields: dict, opener=None) -> dict:
         raise DriveError(f"Google に届きませんでした（{e}）") from e
 
 
-def login(client_json: Path, *, open_browser=webbrowser.open, opener=None, timeout: float = 300.0,
+def login(client_json: Path, *, open_browser=webbrowser.open, opener=None, timeout: float = 900.0,
           save_to: Path | None = None, say=print) -> Path:
     """ブラウザで Google にサインインしてもらい、更新用のトークンを保存する。サインインそのものは人が行う。"""
     client_id, client_secret = read_client(client_json)
@@ -153,7 +153,8 @@ def login(client_json: Path, *, open_browser=webbrowser.open, opener=None, timeo
     url = auth_url(client_id, redirect, state, verifier)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        say("ブラウザで、録画用の Google アカウントにサインインして、許可してください。")
+        say("この PC のブラウザで、録画を置く Google アカウントにサインインして、許可してください（15 分以内）。")
+        say("許可のあと Google はこの PC の中へ戻ってくるので、ほかの PC やスマホで開いて許可しても届きません。")
         say(f"ブラウザが開かないときは、この URL を開いてください:\n{url}")
         open_browser(url)
         end = time.monotonic() + timeout
