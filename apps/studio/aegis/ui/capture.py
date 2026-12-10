@@ -268,6 +268,7 @@ class CapturePage(QWidget):
         scroll.setWidget(inner)
         root.addWidget(scroll, 1)
 
+        self._hidden = False  # 画面が隠れている（撮影が続くあいだは、隠れても中継に聞き続ける）
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self._tick)
@@ -474,6 +475,9 @@ class CapturePage(QWidget):
     def _tick(self) -> None:
         """1 秒ごと。録画中は経過時間だけ手元で進め、OBS には数秒に 1 回だけ聞く。"""
         self._ticks += 1
+        if self._hidden and not self._must_keep_asking():
+            self._timer.stop()  # 隠れたまま撮影が終わった
+            return
         every = POLL_RECORDING_S if self._status.recording else POLL_IDLE_S
         if self._ticks % every == 0:
             self._poll()
@@ -606,6 +610,7 @@ class CapturePage(QWidget):
         self.need_setup.setVisible(left > 0)
 
     def showEvent(self, e):
+        self._hidden = False
         self.refresh_setup()
         self._poll()
         self._ask_server()
@@ -613,8 +618,21 @@ class CapturePage(QWidget):
         super().showEvent(e)
 
     def hideEvent(self, e):
-        self._timer.stop()
+        self._hidden = True
+        if not self._must_keep_asking():
+            self._timer.stop()
         super().hideEvent(e)
+
+    def _must_keep_asking(self) -> bool:
+        """画面が隠れても中継に聞き続けるべきか。
+
+        録画サーバーは、利用者の AEGIS が見に来なくなると撮影を自分で終える。別の画面へ移ったり
+        窓を最小化したりしただけで試合の途中の録画が切れないよう、撮影が続くあいだと、録画を
+        受け取り終えるまでは聞き続ける。
+        """
+        if self.mode != REMOTE or self.remote is None:
+            return False
+        return bool(self._busy) or self._status.obs_running or self.remote.receiving().pending > 0
 
     def shutdown(self) -> None:
         self._timer.stop()

@@ -79,3 +79,27 @@ def test_撮影の途中は_録画する場所を切り替えられない(page):
     p._set_status(capture.Status(True, True, False))
     p._render()
     assert not p.where_choice.isEnabled() and not p.b_prep.isEnabled() and p.b_rec.isEnabled()
+
+
+def test_撮影の途中は_画面が隠れても中継に聞き続ける(page):
+    session.save_account("code-1234", "はっきん")
+    p = page()
+    p._choose_mode("remote")
+    p._win_keep.show()
+    assert p._timer.isActive()
+    p._set_status(capture.Status(True, True, True))
+    p._win_keep.hide()  # 別の画面へ移った・最小化した
+    assert p._timer.isActive()
+    # 隠れたまま撮影が終われば、次の時計で止まる
+    p._set_status(capture.Status(False, False, False))
+    p._tick()
+    assert not p._timer.isActive()
+
+
+def test_撮影していなければ_画面が隠れたら聞くのをやめる(page):
+    session.save_account("code-1234", "はっきん")
+    p = page()
+    p._choose_mode("remote")
+    p._win_keep.show()
+    p._win_keep.hide()
+    assert not p._timer.isActive()

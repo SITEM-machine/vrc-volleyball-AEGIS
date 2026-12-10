@@ -21,11 +21,11 @@ new_sqlite_classes = ["Hub"]
 [triggers]
 crons = ["17 * * * *"]
 
-# 利用コードの総当たりを防ぐ: 同じ IP から 1 分に 120 回まで（状態の問い合わせが 1〜2 秒おきに来る）
+# 利用コードの総当たりを防ぐ: 同じ IP から 1 分に 300 回まで（状態の問い合わせが 1〜2 秒おきに来る。利用者と録画サーバーが同じ回線に居ることもある）
 [[ratelimits]]
 name = "PER_IP_LIMITER"
 namespace_id = "2051"
 
   [ratelimits.simple]
-  limit = 120
+  limit = 300
   period = 60
