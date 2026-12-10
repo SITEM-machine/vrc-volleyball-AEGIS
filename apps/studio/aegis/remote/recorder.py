@@ -33,7 +33,7 @@ from pathlib import Path
 from .. import capture
 from ..capture import OK, WARN, Report
 from ..paths import bundle_dir
-from . import camera_open, vrc_launch, vrc_log
+from . import camera_open, relay, vrc_launch, vrc_log
 
 log = logging.getLogger(__name__)
 
@@ -46,6 +46,7 @@ READY_LIMIT = 30 * 60.0
 JOIN_SETTLE = 3.0      # 入室の直後はメニューの読み込みが続くので、少し待ってからカメラを開く
 WATCH_INTERVAL = 10.0
 POLL = 1.0
+LOGIN_WAIT = 90.0     # VRChat を起動してからログインを見るまで、長くてもここまで待って招待の案内を出す
 
 
 class RecorderError(Exception):
@@ -217,21 +218,32 @@ class Recorder:
 
     def _wait_invite(self, inviter: str) -> vrc_log.Notification:
         since = self.now() - timedelta(seconds=INVITE_GRACE)
-        tail = self.tail(from_end=False)  # 少し前に届いた招待も拾う（古いものは時刻で外す）
-        if not self.game.running():
-            self._say("招待を受けるために VRChat を起動しています")
+        waiting_login = not self.game.running()
+        if waiting_login:
+            # ログインが済むまでは招待が届かないので、「招待して」と言うのはログインを見てからにする
+            tail = self.tail()  # 起動の前に、いまのログの終わりから読み始める
+            self._say("録画アカウントの VRChat を起動しています（ログインが済むまで、招待は少し待ってください）")
             self.game.launch(None)
-        self._say(f"{inviter} さんからの招待を待っています")
+            login_by = self.clock() + LOGIN_WAIT
+        else:
+            tail = self.tail(from_end=False)  # 少し前に届いた招待も拾う（古いものは時刻で外す）
+            self._say(f"{inviter} さんからの{relay.INVITE_WAITING}")
         end = self.clock() + self.invite_timeout
         ignored: set[str] = set()
         while True:
             for e in tail.read_events():
+                if waiting_login and isinstance(e, vrc_log.Login):
+                    waiting_login = False
+                    self._say(f"録画アカウントがログインしました。{inviter} さんからの{relay.INVITE_WAITING}")
                 if is_invite_from(e, inviter, since):
                     return e
                 if (isinstance(e, vrc_log.Notification) and e.kind == "invite" and e.id not in ignored
                         and e.created_at is not None and e.created_at >= since):
                     ignored.add(e.id)
                     self._say(f"{e.sender_name} さんからの招待が来ましたが、{inviter} さんではないので受けません")
+            if waiting_login and self.clock() >= login_by:  # ログインの行を見逃しても、案内は出す
+                waiting_login = False
+                self._say(f"{inviter} さんからの{relay.INVITE_WAITING}")
             self._check_cancel()
             if self.clock() >= end:
                 raise RecorderError(f"{int(self.invite_timeout // 60)} 分待っても、{inviter} さんからの招待が"

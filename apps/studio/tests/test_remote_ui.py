@@ -158,3 +158,17 @@ def test_録画アカウントへフレンド申請する先を開ける(page, m
     assert "フレンド申請" in p.invite_text.text() and not p.b_friend.isHidden()
     p.b_friend.click()
     assert opened == [relay.RECORDER_PROFILE_URL] and opened[0].startswith("https://vrchat.com/home/user/usr_")
+
+
+def test_招待を促すのは_録画アカウントがログインしてから(page):
+    session.save_account("code-1234", "はっきん")
+    p = page()
+    p._choose_mode("remote")
+    p._busy = "prepare"
+    assert "招待してください" not in p._prepare_note() and "ログインが済んでから" in p._prepare_note()
+    p._remote_progress([("ok", "録画アカウントの VRChat を起動しています（ログインが済むまで、招待は少し待ってください）")])
+    assert "招待してください" not in p._prepare_note()
+    p._remote_progress([("ok", "起動しています"), ("ok", "録画アカウントがログインしました。はっきん さんからの招待を待っています")])
+    assert "いま aegis-staff を招待してください" in p._prepare_note()
+    p._remote_progress([("ok", "起動"), ("ok", "招待を待っています"), ("ok", "VRChat を起動して、招待されたインスタンスへ入っています")])
+    assert "招待してください" not in p._prepare_note() and "準備を進めています" in p._prepare_note()

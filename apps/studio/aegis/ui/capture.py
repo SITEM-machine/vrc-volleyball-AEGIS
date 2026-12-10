@@ -301,6 +301,7 @@ class CapturePage(QWidget):
         scroll.setWidget(inner)
         root.addWidget(scroll, 1)
 
+        self._remote_lines: list[tuple[str, str]] = []  # 録画サーバーから届いた、準備の進み具合
         self._cancelling = False  # 「準備をやめる」を押して、返事を待っている
         self._hidden = False  # 画面が隠れている（撮影が続くあいだは、隠れても中継に聞き続ける）
         self._timer = QTimer(self)
@@ -343,7 +344,8 @@ class CapturePage(QWidget):
             f"<b>初めてのとき</b>　録画アカウント <b>{relay.RECORDER_ACCOUNT}</b> に<b>フレンド申請</b>を送り、承認されるのを"
             "待ってください（下のボタンでプロフィールを開けます。VRChat の中で名前を検索しても送れます）。"
             "招待はフレンドからしか送れません。<br>"
-            f"<b>撮影のたびに</b>　「録画サーバーに頼む」を押したあと、<b>{remote_session.saved_name()}</b> さんから録画アカウント "
+            f"<b>撮影のたびに</b>　「録画サーバーに頼む」を押し、<b>録画アカウントがログインしたと出てから</b>、"
+            f"<b>{remote_session.saved_name()}</b> さんから録画アカウント "
             f"<b>{relay.RECORDER_ACCOUNT}</b> を、試合のインスタンスへ<b>招待</b>してください。"
             "招待が届くと、録画アカウントが入ってきてカメラを準備します。この PC では VRChat のカメラも OBS も動かしません。")
         self.prep_text.setText("録画サーバーに撮影の準備を頼みます。招待を受けて入室し、カメラと OBS を準備して、テスト撮影で映りを確かめます。"
@@ -392,8 +394,20 @@ class CapturePage(QWidget):
             text = server_html(theme.WARN, "前に頼んだ撮影が続いています", "「録画サーバーに頼む」を押すと、続きに戻れます")
         self.where_text.setText(f"{text}　<span style='color:{theme.SUB};'>（{time.strftime('%H:%M')} 時点）</span>")
 
+    def _prepare_note(self) -> str:
+        """録画サーバーの準備のあいだ、ステータスに出す一文。招待を促すのは、録画アカウントがログインしてから。"""
+        said = [t for _lv, t in self._remote_lines]
+        if not any(relay.INVITE_WAITING in t for t in said):
+            return "録画サーバーが録画アカウントを起動しています…　招待はログインが済んでから（まもなく案内します）"
+        if relay.INVITE_WAITING in said[-1]:
+            return (f"録画アカウントがログインしました。いま {relay.RECORDER_ACCOUNT} を招待してください"
+                    "（招待が届いてから準備完了まで 1〜2 分）")
+        return "録画サーバーが準備を進めています…（準備完了まで 1〜2 分）"
+
     def _remote_progress(self, lines) -> None:
         if self._busy == "prepare" and self.mode == REMOTE:
+            self._remote_lines = list(lines)
+            self._render()
             self.prep_log.set_lines(lines)
 
     def _saved_now(self) -> list[Path]:
@@ -482,6 +496,7 @@ class CapturePage(QWidget):
         if self._busy:
             return
         self._cancelling = False
+        self._remote_lines = []
         self.prep_log.begin("録画サーバーに撮影の準備を頼みます" if self.mode == REMOTE else
                             "OBS と VRChat のカメラの準備を始めます")
         self._show_log(True)
@@ -609,8 +624,7 @@ class CapturePage(QWidget):
         self._set("lock_note", locked, self.rec_lock.setVisible)
         self._set("cam_note", self._camera_ok is False and not st.recording, self.rec_cam.setVisible)
         # いま進めている操作は、録画の枠ではなく窓の下のステータスに出す（ADR 0230）
-        doing_remote = {"prepare": "録画サーバーに頼んでいます…　録画アカウントへの招待を待っています"
-                                   "（招待が届いてから準備完了まで 1〜2 分）",
+        doing_remote = {"prepare": self._prepare_note(),
                         "start": "録画サーバーで録画を始めています…", "stop": "録画サーバーの録画を止めています…",
                         "finish": "録画サーバーの撮影を終えています…"}
         doing = doing_remote if remote else {

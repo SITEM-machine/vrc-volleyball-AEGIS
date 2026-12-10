@@ -296,3 +296,26 @@ def test_ensure_ffmpeg_uses_installed_aegis(tmp_path, monkeypatch):
     env = {"AEGIS_FFMPEG": "x"}  # 指定済み・PATH にあるものはそのまま
     recorder.ensure_ffmpeg(env, which=lambda n: "C:/bin/ffprobe.exe" if n == "ffprobe" else None, installs=[install])
     assert env == {"AEGIS_FFMPEG": "x"}
+
+
+def test_招待の案内は_録画アカウントのログインを見てから出す():
+    login = vrc_log.Login("rec-staff", ME)
+    rec, _, _, _ = make(events=[[], [], [login], [invite()]], running=False)
+    said = []
+    rec.prepare("ばれー太郎", progress=said.append)
+    assert "起動しています" in said[0] and "招待を待っています" not in said[0]
+    assert said[1] == "録画アカウントがログインしました。ばれー太郎 さんからの招待を待っています"
+
+
+def test_ログインの行を見逃しても_しばらくしたら招待の案内を出す():
+    rec, _, clock, _ = make(events=[[] for _ in range(int(recorder.LOGIN_WAIT) + 2)] + [[invite()]], running=False)
+    said = []
+    rec.prepare("ばれー太郎", progress=said.append)
+    assert said[1] == "ばれー太郎 さんからの招待を待っています"
+
+
+def test_VRChat_が動いていれば_すぐ招待の案内を出す():
+    rec, _, _, _ = make(events=[[invite()]])
+    said = []
+    rec.prepare("ばれー太郎", progress=said.append)
+    assert said[0] == "ばれー太郎 さんからの招待を待っています"
