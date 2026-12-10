@@ -20,6 +20,7 @@ from .. import capture, obs, settings
 from ..remote import relay
 from ..remote import session as remote_session
 from . import icons, motion, theme
+from .syslog import CHECK, FAILED, READY, SystemLog
 from .components import Card, Choice, PageHeader, button, card_row, label, page_root, restyle, step_title
 from .setup import GREEN, VRC_PLUS_NOTE
 
@@ -87,6 +88,15 @@ def report_html(report: capture.Report) -> str:
         name, color = _MARK[level]
         rows.append(f'<p style="margin:4px 0;">{icons.img_tag(name, color)}　{text}</p>')
     return "".join(rows)
+
+
+def prep_outcome(report: capture.Report) -> tuple[str, str]:
+    """準備の結果から、ログの終わりの状態と一文。"""
+    if report.test_ok is False or any(level == capture.NG for level, _ in report.lines):
+        return FAILED, "準備に問題があります。FAIL の行を直して、もう一度押してください"
+    if report.camera_ok is False or not report.ok:
+        return CHECK, "準備は済みました。WARN の行を確かめてから録画してください"
+    return READY, "準備完了。② で録画を始められます"
 
 
 def fmt_duration(ms: int) -> str:
@@ -210,6 +220,10 @@ class CapturePage(QWidget):
                                "sub", wrap=True)
         self.prep_text.setTextFormat(Qt.TextFormat.RichText)
         pc.addWidget(self.prep_text)
+        # 押したあとは説明の代わりに、準備の進み具合をログのように流す
+        self.prep_log = SystemLog()
+        self.prep_log.setVisible(False)
+        pc.addWidget(self.prep_log)
         pl.addLayout(pc, 1)
         self.b_prep = button("録画できる状態にする", "primary", lambda: self._prepare(False))
         pl.addWidget(self.b_prep, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -313,6 +327,7 @@ class CapturePage(QWidget):
                                if remote else
                                "OBS を AEGIS の設定で開き、VRChat のカメラを Spout で流して、2 視点のパスを再生します。")
         self.b_prep.setText("録画サーバーに頼む" if remote else "録画できる状態にする")
+        self._show_log(False)
         self.end_text.setText("録画を止め、録画アカウントを退出させて、録画サーバーを空けます。" if remote else
                               "録画を止め、VRChat のドリーとカメラを閉じ、OBS を終了します。")
         self.b_end.setText("録画サーバーの撮影を終える" if remote else "OBS とカメラを閉じる")
@@ -350,7 +365,7 @@ class CapturePage(QWidget):
 
     def _remote_progress(self, lines) -> None:
         if self._busy == "prepare" and self.mode == REMOTE:
-            self.prep_text.setText(report_html(remote_session._report(lines)))
+            self.prep_log.set_lines(lines)
 
     def _saved_now(self) -> list[Path]:
         return self.remote.saved if self.mode == REMOTE and self.remote is not None else self._saved
@@ -375,6 +390,7 @@ class CapturePage(QWidget):
         if name != "poll":
             self._busy = None
         if isinstance(err, capture.ObsNeedsRestart) and name == "prepare":
+            self.prep_log.end(CHECK, str(err))
             if QMessageBox.question(self, "試合を録画する", f"{err}\n\nOBS を閉じて開き直しますか？") == QMessageBox.StandardButton.Yes:
                 self._prepare(True)
             self._render()
@@ -382,7 +398,7 @@ class CapturePage(QWidget):
         if isinstance(err, capture.ObsNotReady) and name == "prepare":
             # 初回は Windows の許可の確認でつながらないことがある。許可してもらってから続きを行う
             log.warning("OBS につながりません（許可待ちの可能性）: %s", err)
-            self.prep_text.setText(f'<p style="color:#D99A00;"><b>!</b>　{capture.FIREWALL_HINT}</p>')
+            self.prep_log.end(CHECK, "OBS につながりませんでした", [(capture.WARN, capture.FIREWALL_HINT)])
             if QMessageBox.question(self, "試合を録画する", f"{err}\n\n今すぐもう一度つなぎますか？") == QMessageBox.StandardButton.Yes:
                 self._prepare(False)
             self._render()
@@ -392,6 +408,8 @@ class CapturePage(QWidget):
                 log.warning("撮影の状態を読めません: %s", err)
             else:
                 log.warning("撮影の操作（%s）に失敗: %s", name, err)
+                if name == "prepare":
+                    self.prep_log.end(FAILED, f"準備できませんでした（{err}）")
                 QMessageBox.warning(self, "試合を録画する", str(err) if isinstance(err, capture.CaptureError) else
                                     f"うまくいきませんでした。\n{err}")
         elif name == "poll":
@@ -400,7 +418,7 @@ class CapturePage(QWidget):
         elif name == "prepare":
             log.info("撮影の準備: %s", result.lines)
             self._camera_ok = result.camera_ok
-            self.prep_text.setText(report_html(result))
+            self.prep_log.end(*prep_outcome(result), result.lines)
             self._poll()
         elif name in ("start", "stop"):
             if name == "start":
@@ -427,7 +445,18 @@ class CapturePage(QWidget):
 
     # ------------------------------------------------------------------ 操作
     def _prepare(self, restart: bool) -> None:
+        if self._busy:
+            return
+        self.prep_log.begin("録画サーバーに撮影の準備を頼みます" if self.mode == REMOTE else
+                            "OBS と VRChat のカメラの準備を始めます")
+        self._show_log(True)
         self._run("prepare", self.session.prepare, restart)
+
+    def _show_log(self, on: bool) -> None:
+        if not on:
+            self.prep_log.clear()
+        self.prep_log.setVisible(on)
+        self.prep_text.setVisible(not on)
 
     def _toggle_record(self) -> None:
         if self._status.recording:
