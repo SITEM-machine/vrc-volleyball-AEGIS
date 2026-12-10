@@ -23,6 +23,8 @@ log = logging.getLogger(__name__)
 
 # 中継の URL。空のあいだは「録画サーバーに頼む」を出さない（AEGIS_RECORDER_RELAY_URL で差し替えられる）
 RELAY_URL = ""
+# 録画サーバーで動く VRChat のアカウント（録画アカウント）の表示名。主催者がこの名前を招待する
+RECORDER_ACCOUNT = "aegis-staff"
 TIMEOUT = 15  # 秒
 PART_BYTES = 32 * 1024 * 1024  # 録画を上げるときの分割の大きさ（中継の上限は 64 MB）
 PART_TIMEOUT = 600
