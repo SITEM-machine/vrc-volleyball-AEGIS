@@ -146,3 +146,15 @@ def test_自分の撮影のあいだは_この撮影で使っていると出す(
     p._set_status(capture.Status(True, True, False))
     p._render()
     assert "この撮影で使っています" in p.where_text.text()
+
+
+def test_録画アカウントへフレンド申請する先を開ける(page, monkeypatch):
+    from aegis.ui import capture as ui_capture
+    session.save_account("code-1234", "はっきん")
+    p = page()
+    p._choose_mode("remote")
+    opened = []
+    monkeypatch.setattr(ui_capture.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
+    assert "フレンド申請" in p.invite_text.text() and not p.b_friend.isHidden()
+    p.b_friend.click()
+    assert opened == [relay.RECORDER_PROFILE_URL] and opened[0].startswith("https://vrchat.com/home/user/usr_")
