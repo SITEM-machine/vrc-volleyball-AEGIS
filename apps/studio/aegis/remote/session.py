@@ -67,6 +67,10 @@ def _report(lines, **kw) -> capture.Report:
     return capture.Report(lines=[(lv if lv in known else capture.OK, t) for lv, t in lines], **kw)
 
 
+class PrepareCancelled(capture.CaptureError):
+    """利用者が準備の途中でやめた（失敗ではない）。"""
+
+
 def _passing(e: relay.RelayError) -> bool:
     """少し待てば直る見込みの失敗か（届かなかった・混雑・中継の側の不調）。"""
     return e.status in (0, 429) or e.status >= 500
@@ -93,6 +97,7 @@ class RemoteSession:
         self._now: tuple[str, int, int] | None = None
         self._failed = ""
         self._dl_lock = threading.Lock()
+        self._cancel = False  # 準備の途中で「やめる」が押された
 
     # -------------------------------------------------------------- 中継に聞く
     def _wait(self, until: Callable[[relay.SessionView], bool], timeout: float, what: str) -> relay.SessionView:
@@ -117,6 +122,8 @@ class RemoteSession:
                 return v
             if v.state == relay.FAILED:
                 raise capture.CaptureError(v.error or f"{what}できませんでした。")
+            if v.state == relay.FINISHED:  # 待っているあいだに撮影が終わった（準備をやめた等）
+                raise PrepareCancelled("撮影の準備をやめました。" if self._cancel else "撮影は終わっています。")
             if not v.recorder_online and self.clock() >= end - timeout + 30:
                 raise capture.CaptureError("録画サーバーと連絡が取れなくなりました。少し待ってから、もう一度試してください。")
             if self.clock() >= end:
@@ -139,6 +146,7 @@ class RemoteSession:
     def prepare(self, restart_obs: bool = False) -> capture.Report:
         """録画サーバーに撮影準備を頼み、準備完了まで待つ。主催者が録画アカウントを招待するのを待つので、長くかかる。"""
         with self._lock:
+            self._cancel = False
             if self.session_id is None or self._view is None or not self._view.active:
                 try:
                     v = self.client.request_session(self.vrchat_name)
@@ -149,6 +157,8 @@ class RemoteSession:
                     v = self._relay(self.client.session, mine)  # 前に頼んだ撮影が続いている。そこへ戻る
                 self.session_id, self._view = v.id, v
                 self._recording_since = None
+                if self._cancel:  # 頼んでいる最中に「やめる」が押された
+                    self._relay(self.client.command, self.session_id, "finish")
             try:
                 v = self._wait(lambda s: s.state in (relay.READY, relay.RECORDING), PREPARE_TIMEOUT, "撮影の準備が")
             except relay.RelayError as e:
@@ -156,6 +166,13 @@ class RemoteSession:
             if v.state == relay.RECORDING and self._recording_since is None:
                 self._recording_since = self.clock()
             return _report(v.lines, camera_ok=True, test_ok=True)
+
+    def cancel_prepare(self) -> None:
+        """準備の途中でやめる。準備を待っている prepare() は PrepareCancelled で終わる。別のスレッドから呼ぶ。"""
+        self._cancel = True
+        sid = self.session_id
+        if sid is not None:
+            self._relay(self.client.command, sid, "finish")
 
     def start(self) -> capture.Report:
         with self._lock:

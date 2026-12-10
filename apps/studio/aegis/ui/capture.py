@@ -9,6 +9,7 @@ OBS・VRChat への操作は時間がかかるので、1 本の裏のスレッ�
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -283,6 +284,7 @@ class CapturePage(QWidget):
         scroll.setWidget(inner)
         root.addWidget(scroll, 1)
 
+        self._cancelling = False  # 「準備をやめる」を押して、返事を待っている
         self._hidden = False  # 画面が隠れている（撮影が続くあいだは、隠れても中継に聞き続ける）
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
@@ -404,7 +406,11 @@ class CapturePage(QWidget):
                 self._prepare(False)
             self._render()
             return
-        if err is not None:
+        if isinstance(err, remote_session.PrepareCancelled) and name == "prepare":
+            log.info("撮影の準備をやめた: %s", err)
+            self.prep_log.end(CHECK, str(err))
+            self._set_status(capture.Status(False, False, False))
+        elif err is not None:
             if name == "poll":
                 log.warning("撮影の状態を読めません: %s", err)
             else:
@@ -448,6 +454,7 @@ class CapturePage(QWidget):
     def _prepare(self, restart: bool) -> None:
         if self._busy:
             return
+        self._cancelling = False
         self.prep_log.begin("録画サーバーに撮影の準備を頼みます" if self.mode == REMOTE else
                             "OBS と VRChat のカメラの準備を始めます")
         self._show_log(True)
@@ -472,10 +479,27 @@ class CapturePage(QWidget):
             self._run("start", self.session.start)
 
     def _finish(self) -> None:
+        if self._busy == "prepare" and self.mode == REMOTE and self.remote is not None:
+            self._cancel_prepare()
+            return
         if self._status.recording and QMessageBox.question(
                 self, "試合を録画する", "録画中です。録画を止めてから終えますか？") != QMessageBox.StandardButton.Yes:
             return
         self._run("finish", self.session.finish)
+
+    def _cancel_prepare(self) -> None:
+        """録画サーバーの準備を途中でやめる。準備を待つスレッドとは別に指示を送る。"""
+        remote = self.remote
+
+        def job():
+            try:
+                remote.cancel_prepare()
+            except Exception as e:  # noqa: BLE001
+                log.warning("準備をやめる指示を送れませんでした: %s", e)
+
+        self._cancelling = True
+        threading.Thread(target=job, daemon=True).start()
+        self._render()
 
     def _import_last(self) -> None:
         saved = self._saved_now()
@@ -569,7 +593,11 @@ class CapturePage(QWidget):
             "stop": "録画を止めています…", "finish": "撮影を終えています…"}
         self._show_status("capture", Item(doing[busy], icon="video") if busy in doing else None)
         self._set("prep", busy is None and not st.recording and not (remote and st.connected), self.b_prep.setEnabled)
-        self._set("end", busy is None and (st.obs_running or (bool(saved) and not remote)), self.b_end.setEnabled)
+        cancellable = remote and busy == "prepare" and not self._cancelling  # 招待を待つあいだなど、準備の途中でやめられる
+        self._set("end", cancellable or (busy is None and (st.obs_running or (bool(saved) and not remote))),
+                  self.b_end.setEnabled)
+        self._set("end_label", "準備をやめる" if cancellable else
+                  "録画サーバーの撮影を終える" if remote else "OBS とカメラを閉じる", self.b_end.setText)
         self._set("rec", busy is None and st.connected, self.b_rec.setEnabled)
         self._set("rec_text", "録画を止めて保存" if st.recording else "録画をはじめる", self.b_rec.setText)
 

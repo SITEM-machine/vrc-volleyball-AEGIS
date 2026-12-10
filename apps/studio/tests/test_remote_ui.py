@@ -1,4 +1,5 @@
 """撮影の画面で、録画する場所（この PC・録画サーバー）を切り替える。"""
+import time
 import os
 
 import pytest
@@ -103,3 +104,22 @@ def test_撮影していなければ_画面が隠れたら聞くのをやめる(
     p._win_keep.show()
     p._win_keep.hide()
     assert not p._timer.isActive()
+
+
+def test_準備の途中は_やめるボタンになる(page):
+    session.save_account("code-1234", "はっきん")
+    p = page()
+    p._choose_mode("remote")
+    called = []
+    p.remote.cancel_prepare = lambda: called.append(1)
+    p._busy = "prepare"
+    p._render()
+    assert p.b_end.isEnabled() and p.b_end.text() == "準備をやめる"
+    p._finish()
+    for _ in range(50):
+        if called:
+            break
+        time.sleep(0.01)
+    assert called == [1] and not p.b_end.isEnabled()
+    p._finished("prepare", None, session.PrepareCancelled("撮影の準備をやめました。"))
+    assert p._busy is None and p.b_end.text() == "録画サーバーの撮影を終える" and p.b_prep.isEnabled()
