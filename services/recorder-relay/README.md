@@ -30,3 +30,12 @@ Cloudflare のアカウントで R2 を有効にしておく（ダッシュボ�
 cd services/recorder-relay
 npm test
 ```
+
+## 録画サーバーで録画係を動かす
+
+録画サーバー（録画アカウントで VRChat にログイン済み、OBS を「撮影の準備」で入れた Windows の PC）で、リポジトリの `apps/studio` から動かす。
+
+1. 中継の合言葉（`RECORDER_TOKEN` と同じ値）を `%LOCALAPPDATA%\AEGIS\recorder\token.txt` に 1 行で書く（環境変数 `AEGIS_RECORDER_TOKEN` でもよい）。
+2. `python -m aegis.remote serve` を動かす（中継の URL がアプリに入るまでは、環境変数 `AEGIS_RECORDER_RELAY_URL` で指す）。
+
+動いているあいだ、数秒おきに中継へ聞きに行き、頼まれた撮影を進める。記録は `%LOCALAPPDATA%\AEGIS\logs\recorder.log`。VRChat の窓は 1280×720・日本語表示・メインの画面にある前提で操作する。手で 1 件だけ試すときは `python -m aegis.remote prepare --self-instance --record 30`。

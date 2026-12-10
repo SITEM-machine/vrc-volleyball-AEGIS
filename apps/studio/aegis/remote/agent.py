@@ -44,6 +44,7 @@ class RecorderLike(Protocol):
     def start(self) -> capture.Report: ...
     def stop(self) -> Path | None: ...
     def finish(self) -> tuple[capture.Report, Path | None]: ...
+    def cancel(self) -> None: ...  # 準備の待ち（招待待ちなど）を止める。片付けはしない
 
 
 def report_failed(report: capture.Report) -> bool:
@@ -121,6 +122,7 @@ class Agent:
         self._ready_since = 0.0
         self._relay_lost_since: float | None = None
         self._closing = False  # 自分で撮影を終えることにした（同じことを二度頼まない）
+        self._cancelled = False  # 準備の途中で「撮影終了」が来たので、準備を止めた
         self._jobs: queue.Queue[_Job] = queue.Queue()
         self._uploads: queue.Queue[tuple[str, str, Path]] = queue.Queue()
         self._stop = threading.Event()
@@ -140,6 +142,7 @@ class Agent:
         if state is None:
             self.session_id = None
             self._closing = False
+            self._cancelled = False
 
     # -------------------------------------------------------------- 聞きに行く
     def step(self) -> float:
@@ -168,6 +171,8 @@ class Agent:
                 self.state = relay.PREPARING
             elif c.session_id != self.session_id or c.command not in ("start", "stop", "finish"):
                 continue
+            if c.command == "finish":
+                self._interrupt_prepare()
             self._submit(_Job(c.command, c.session_id, c.args))
 
         if self.session_id and not self._closing:
@@ -175,6 +180,7 @@ class Agent:
                 # 中継の側で撮影が閉じられた（録画係が止まっているあいだに「撮影終了」された等）
                 log.info("中継に撮影が無くなっていたので、片付けます")
                 self._closing = True
+                self._interrupt_prepare()
                 self._submit(_Job(_ABANDON, self.session_id, {}))
             elif self.state == relay.READY and self.clock() - self._ready_since > READY_IDLE_LIMIT:
                 self._close("準備ができてから 30 分録画が始まらなかったので、撮影を終えました。")
@@ -184,8 +190,19 @@ class Agent:
             self.store.purge()
         return POLL_ACTIVE if self.session_id else POLL_IDLE
 
+    def _interrupt_prepare(self) -> None:
+        """準備の途中なら、招待待ちなどを止める。準備は「止めた」で終わり、そこで片付けまで済ませる。"""
+        if self.state != relay.PREPARING or self._cancelled:
+            return
+        self._cancelled = True
+        try:
+            self.recorder.cancel()
+        except Exception:  # noqa: BLE001
+            log.exception("準備を止められませんでした")
+
     def _close(self, why: str) -> None:
         self._closing = True
+        self._interrupt_prepare()
         self._submit(_Job("finish", self.session_id or "", {"why": why}))
 
     def _submit(self, job: _Job) -> None:
@@ -235,7 +252,11 @@ class Agent:
             self.recorder.finish()
         except Exception:  # noqa: BLE001
             log.exception("準備に失敗したあとの片付けに失敗しました")
+        cancelled = self._cancelled
         self._set(None)
+        if cancelled:  # 利用者が準備の途中で「撮影終了」した。失敗ではなく、終了として返す
+            self._event(sid, state=relay.FINISHED, lines=[(capture.OK, "撮影の準備を止めて、片付けました")])
+            return
         self._event(sid, state=relay.FAILED, lines=lines, error=error or "撮影の準備ができませんでした。")
 
     def _start(self, sid: str) -> None:

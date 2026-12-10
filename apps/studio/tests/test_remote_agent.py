@@ -76,6 +76,9 @@ class FakeRecorder:
         self.calls.append("finish")
         return capture.Report(lines=[(capture.OK, "片付けました")]), None
 
+    def cancel(self):
+        self.calls.append("cancel")
+
 
 class Clock:
     t = 0.0
@@ -345,3 +348,38 @@ def test_録画係の聞きに行く返事():
     c.event("s_1", state=relay.READY, lines=[("ok", "準備ができました")])
     assert json.loads(http.requests[-1].data) == {"session_id": "s_1", "state": "ready",
                                                    "lines": [{"level": "ok", "text": "準備ができました"}]}
+
+
+def test_準備の途中で撮影終了が来たら_待ちを止めて終了として返す(tmp_path):
+    """別スレッドで準備が進んでいるあいだに finish が来る。招待待ちを止め、失敗ではなく終了で返す。"""
+    import threading
+
+    client, rec = FakeClient(), FakeRecorder(tmp_path)
+    waiting, stopped = threading.Event(), threading.Event()
+
+    def prepare(inviter, progress):
+        rec.calls.append(f"prepare:{inviter}")
+        waiting.set()
+        assert stopped.wait(5)
+        raise capture.CaptureError("準備を止めました。")
+
+    def cancel():
+        rec.calls.append("cancel")
+        stopped.set()
+
+    rec.prepare, rec.cancel = prepare, cancel
+    a = agent.Agent(client, rec)
+    client.current = "s1"
+    client.polls = [relay.Poll("s1", 0, (cmd("prepare", inviter="x"),))]
+    a.step()
+    worker = threading.Thread(target=lambda: a._do(a._jobs.get(timeout=5)))
+    worker.start()
+    assert waiting.wait(5) and a.state == relay.PREPARING
+    client.polls = [relay.Poll("s1", 0, (cmd("finish"),))]
+    a.step()
+    worker.join(5)
+    assert rec.calls == ["prepare:x", "cancel", "finish"]
+    assert client.states() == ["finished"] and client.events[-1]["error"] is None
+    assert a.session_id is None
+    a._do(a._jobs.get(timeout=1))  # 待ち行列に残った finish は、撮影が終わっているので何もしない
+    assert rec.calls == ["prepare:x", "cancel", "finish"]
