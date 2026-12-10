@@ -40,7 +40,16 @@ POLL_IDLE_S = 3
 SETTLE_S = 8
 
 LOCAL, REMOTE = "local", "remote"
-_SERVER_STATE = {relay.IDLE: "いま空いています", relay.BUSY: "いま使用中です", relay.OFFLINE: "いま止まっています"}
+# 録画サーバーをいま呼べるか: (色, 見出し, 説明)
+_SERVER_STATE = {
+    relay.IDLE: (theme.GREEN, "空いています", "いま頼めます"),
+    relay.BUSY: (theme.WARN, "使用中です", "ほかの撮影が終わるまで頼めません"),
+    relay.OFFLINE: (theme.RED, "止まっています", "録画サーバーの電源が入っていないか、動いていません"),
+}
+
+
+def server_html(color: str, head: str, note: str) -> str:
+    return f'<span style="color:{color};">●</span>&nbsp;<b>録画サーバー: {head}</b>　{note}'
 
 
 def fmt_size(n: int) -> str:
@@ -161,7 +170,8 @@ class CapturePage(QWidget):
         self.where_choice.set_value(LOCAL)
         self.where_choice.changed.connect(self._choose_mode)
         wc.addWidget(self.where_choice)
-        self.where_text = label("", "sub", wrap=True)
+        self.where_text = label("", "sub", wrap=True)  # 録画サーバーをいま呼べるか
+        self.where_text.setTextFormat(Qt.TextFormat.RichText)
         wc.addWidget(self.where_text)
         wl.addLayout(wc, 1)
         self.b_account = button("録画サーバーの設定", None, self._edit_account)
@@ -344,9 +354,12 @@ class CapturePage(QWidget):
 
     def _ask_server(self) -> None:
         """録画サーバーが空いているかを聞く（撮影を始める前の表示用）。"""
-        if self.mode != REMOTE or self.remote is None or self._status.obs_running or self._busy:
+        if self._status.obs_running or self._busy or not relay.relay_enabled() or not remote_session.configured():
             return
-        client = self.remote.client
+        try:  # この PC で録画する人にも、録画サーバーが空いているかは見せる
+            client = self.remote.client if self.remote is not None else relay.UserClient(remote_session.saved_code())
+        except relay.RelayError:
+            return
 
         def job():
             try:
@@ -356,15 +369,15 @@ class CapturePage(QWidget):
         self._pool.submit(job)
 
     def _server_status(self, st, err) -> None:
-        if self.mode != REMOTE:
-            return
+        if self._status.obs_running or self._busy:
+            return  # 聞いているあいだに撮影が始まった
         if err is not None:
-            self.where_text.setText(f"録画サーバーの様子が分かりません（{err}）")
+            self.where_text.setText(server_html(theme.SUB, "様子が分かりません", str(err)))
             return
-        text = f"録画サーバーは{_SERVER_STATE.get(st.recorder, 'いま止まっています')}。"
-        if st.session is not None and self.remote is not None and self.remote.session_id is None:
-            text = "前に頼んだ撮影が続いています。「録画サーバーに頼む」を押すと、続きに戻れます。"
-        self.where_text.setText(text)
+        text = server_html(*_SERVER_STATE.get(st.recorder, _SERVER_STATE[relay.OFFLINE]))
+        if st.session is not None and (self.remote is None or self.remote.session_id is None):
+            text = server_html(theme.WARN, "前に頼んだ撮影が続いています", "「録画サーバーに頼む」を押すと、続きに戻れます")
+        self.where_text.setText(f"{text}　<span style='color:{theme.SUB};'>（{time.strftime('%H:%M')} 時点）</span>")
 
     def _remote_progress(self, lines) -> None:
         if self._busy == "prepare" and self.mode == REMOTE:
@@ -448,6 +461,7 @@ class CapturePage(QWidget):
             log.info("撮影を終える: %s", report.lines)
             self.end_text.setText(report_html(report))
             self._set_status(capture.Status(False, False, False))
+            self._ask_server()  # 空いたことをすぐ出す
         self._render()
 
     # ------------------------------------------------------------------ 操作
@@ -565,8 +579,8 @@ class CapturePage(QWidget):
         # 撮影の途中（OBS が開いている・録画サーバーに頼んでいる）は、録画する場所を切り替えない
         self._set("where", busy is None and not st.obs_running, self.where_choice.setEnabled)
         self._set("account", busy is None and not st.obs_running, self.b_account.setEnabled)
-        if not remote:
-            self._set("where_text", "", self.where_text.setText)
+        if remote and (st.obs_running or busy):
+            self.where_text.setText(server_html(theme.WARN, "この撮影で使っています", "撮影を終えると空きます"))
         # 録画のあいだ（始める・止めるの途中も）は、解析を休み、ほかの画面へ移れないようにする
         locked = st.recording or busy in ("start", "stop")
         motion.suspend(locked)  # 録画のあいだは画面の演出も止める（VRChat と OBS に力を回す）
