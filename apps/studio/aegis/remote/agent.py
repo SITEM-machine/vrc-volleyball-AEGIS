@@ -179,6 +179,7 @@ class Agent:
             elif c.session_id != self.session_id or c.command not in ("start", "stop", "finish"):
                 continue
             if c.command == "finish":
+                log.info("利用者から撮影終了の指示が来ました（状態: %s）", self.state)
                 self._interrupt_prepare()
             self._submit(_Job(c.command, c.session_id, c.args))
 
@@ -222,6 +223,7 @@ class Agent:
             log.warning("片付けに失敗しました: %s", e)
 
     def _close(self, why: str) -> None:
+        log.info("録画係の判断で撮影を終えます: %s", why)
         self._closing = True
         self._interrupt_prepare()
         self._submit(_Job("finish", self.session_id or "", {"why": why}))

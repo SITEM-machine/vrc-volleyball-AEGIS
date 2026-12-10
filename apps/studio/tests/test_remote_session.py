@@ -252,3 +252,23 @@ def test_断られたものは_待たずに理由を出す(tmp_path):
     with pytest.raises(capture.CaptureError, match="利用コード"):
         s._wait(lambda v: False, 600.0, "録画を開始")
     assert user.left == 0
+
+
+def test_準備の途中でやめられる(rig):
+    s, user, _, _ = rig
+    user.views = [view(relay.PREPARING), view(relay.PREPARING), view(relay.FINISHED, [("ok", "撮影の準備を止めて、片付けました")])]
+    real = user.session
+
+    def session_(sid):  # 2 回目に見に行ったところで、別のスレッドから「やめる」が押されたことにする
+        if len(user.views) == 2 and not user.commands:
+            s.cancel_prepare()
+        return real(sid)
+
+    user.session = session_
+    with pytest.raises(session.PrepareCancelled, match="やめました"):
+        s.prepare()
+    assert user.commands == ["finish"]
+    # やめたあとは、もう一度頼める
+    user.views = [view(relay.READY, READY_LINES)]
+    assert s.prepare().test_ok is True
+    assert user.requested == ["はっきん", "はっきん"]
