@@ -14,8 +14,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtWidgets import QDialog, QDialogButtonBox, QGridLayout, QLineEdit, QMessageBox, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLineEdit, QMessageBox, QScrollArea, QVBoxLayout, QWidget
 
 from .. import capture, obs, settings
 from ..remote import relay
@@ -218,6 +219,12 @@ class CapturePage(QWidget):
         self.invite_text = label("", "sub", wrap=True)
         self.invite_text.setTextFormat(Qt.TextFormat.RichText)
         il.addWidget(self.invite_text)
+        fr = QHBoxLayout()
+        self.b_friend = button("録画アカウントのプロフィールを開く（フレンド申請）", None, self._open_recorder_profile)
+        self.b_friend.setToolTip(relay.RECORDER_PROFILE_URL)
+        fr.addWidget(self.b_friend)
+        fr.addStretch(1)
+        il.addLayout(fr)
         self.invite.setVisible(False)
         lay.addWidget(self.invite)
 
@@ -333,8 +340,11 @@ class CapturePage(QWidget):
         self.invite.setVisible(remote)
         self.b_setup_head.setVisible(not remote)
         self.invite_text.setText(
-            f"「録画サーバーに頼む」を押したあと、<b>{remote_session.saved_name()}</b> さんから録画アカウント "
-            f"<b>{relay.RECORDER_ACCOUNT}</b> を、試合のインスタンスへ<b>招待</b>してください（フレンドになっている必要があります）。"
+            f"<b>初めてのとき</b>　録画アカウント <b>{relay.RECORDER_ACCOUNT}</b> に<b>フレンド申請</b>を送り、承認されるのを"
+            "待ってください（下のボタンでプロフィールを開けます。VRChat の中で名前を検索しても送れます）。"
+            "招待はフレンドからしか送れません。<br>"
+            f"<b>撮影のたびに</b>　「録画サーバーに頼む」を押したあと、<b>{remote_session.saved_name()}</b> さんから録画アカウント "
+            f"<b>{relay.RECORDER_ACCOUNT}</b> を、試合のインスタンスへ<b>招待</b>してください。"
             "招待が届くと、録画アカウントが入ってきてカメラを準備します。この PC では VRChat のカメラも OBS も動かしません。")
         self.prep_text.setText("録画サーバーに撮影の準備を頼みます。招待を受けて入室し、カメラと OBS を準備して、テスト撮影で映りを確かめます。"
                                if remote else
@@ -346,6 +356,9 @@ class CapturePage(QWidget):
         self.b_end.setText("録画サーバーの撮影を終える" if remote else "OBS とカメラを閉じる")
         self.refresh_setup()
         self._ask_server()
+
+    def _open_recorder_profile(self) -> None:
+        QDesktopServices.openUrl(QUrl(relay.RECORDER_PROFILE_URL))
 
     def _edit_account(self) -> None:
         if AccountDialog(self).exec() == QDialog.DialogCode.Accepted and self.mode == REMOTE and not self._status.obs_running:
