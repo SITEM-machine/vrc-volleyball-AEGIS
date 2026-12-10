@@ -23,8 +23,9 @@ from . import gdrive
 
 log = logging.getLogger(__name__)
 
-# 中継の URL。空のあいだは「録画サーバーに頼む」を出さない（AEGIS_RECORDER_RELAY_URL で差し替えられる）
-RELAY_URL = ""
+# 中継の URL（Cloudflare のサブドメイン vrc-volleyball-aegis、Worker の名前 aegis-recorder-relay）。
+# 空にすると「録画サーバーに頼む」を出さない。AEGIS_RECORDER_RELAY_URL で差し替えられる
+RELAY_URL = "https://aegis-recorder-relay.vrc-volleyball-aegis.workers.dev"
 # 録画サーバーで動く VRChat のアカウント（録画アカウント）の表示名。主催者がこの名前を招待する
 RECORDER_ACCOUNT = "aegis-staff"
 TIMEOUT = 15  # 秒
