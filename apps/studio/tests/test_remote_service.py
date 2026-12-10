@@ -46,7 +46,7 @@ def make(tmp_path, events=()):
     session = FakeSession(log)
     rec = recorder.Recorder(session=session, game=FakeGame(log), camera=camera(log),
                             tail=lambda from_end=True: FakeTail(batches), sleep=lambda s: None,
-                            now=lambda: invite().created_at, watchdog=False)
+                            now=lambda: invite().created_at, watchdog=False, world=LOCATION.split(":")[0])
     client = FakeClient()
     client.current = "s1"
     a = agent.Agent(client, service.RecorderForAgent(rec), agent.RecordingStore(tmp_path / "r.json"), inline=True)
