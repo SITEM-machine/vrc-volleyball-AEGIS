@@ -38,7 +38,7 @@ from .widgets import VideoView, fmt_time
 
 
 def _status_text(m: Match) -> str:
-    """カードに出す、止まっている・失敗した試合の文。解析の進み具合は窓の下のステータスにだけ出す（ADR 0229）。"""
+    """カードに出す、止まっている・失敗した試合の文。解析の進み具合は窓の下のステータスにだけ出す（ADR 0230）。"""
     a = m.analysis
     if a.status == "stopped":
         return "解析を止めています（メニューから再開できます）"
@@ -841,7 +841,7 @@ class MainWindow(QMainWindow):
         self.queue = AnalysisQueue()
         self._tutorial_hint_pending = False
         self.stack = QStackedWidget()
-        # 進行中の作業のステータスは、どの画面でも見える窓の下端に 1 か所だけ出す（ADR 0229）
+        # 進行中の作業のステータスは、どの画面でも見える窓の下端に 1 か所だけ出す（ADR 0230）
         self.status = StatusStrip()
         central = QWidget()
         cl = QVBoxLayout(central)

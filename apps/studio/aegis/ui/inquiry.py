@@ -146,7 +146,7 @@ class InquiryPage(QWidget):
         self._show_status(None)
 
     def _show_status(self, text: str | None) -> None:
-        """送っている途中は窓の下のステータスに出す（ADR 0229）。"""
+        """送っている途中は窓の下のステータスに出す（ADR 0230）。"""
         strip = getattr(self.win, "status", None)
         if strip is None:
             return

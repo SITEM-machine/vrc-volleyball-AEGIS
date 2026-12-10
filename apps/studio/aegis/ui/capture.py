@@ -528,7 +528,7 @@ class CapturePage(QWidget):
             self._set(f"lock{id(b)}", locked, lambda v, b=b: (b.setEnabled(not v), b.setToolTip(tip if v else "")))
         self._set("lock_note", locked, self.rec_lock.setVisible)
         self._set("cam_note", self._camera_ok is False and not st.recording, self.rec_cam.setVisible)
-        # いま進めている操作は、録画の枠ではなく窓の下のステータスに出す（ADR 0229）
+        # いま進めている操作は、録画の枠ではなく窓の下のステータスに出す（ADR 0230）
         doing_remote = {"prepare": "録画サーバーに頼んでいます…　録画アカウントへの招待を待っています"
                                    "（招待が届いてから準備完了まで 1〜2 分）",
                         "start": "録画サーバーで録画を始めています…", "stop": "録画サーバーの録画を止めています…",
