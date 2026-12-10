@@ -192,3 +192,63 @@ def test_利用コードと表示名を設定に残す(tmp_path, monkeypatch):
     assert not session.configured()
     session.save_account(" code-1234 ", "はっきん")
     assert session.saved_code() == "code-1234" and session.saved_name() == "はっきん" and session.configured()
+
+
+class Flaky(FakeUser):
+    """session() と command() が、決めた回数だけ失敗してから通る。"""
+
+    def __init__(self, error, times):
+        super().__init__()
+        self.error, self.left = error, times
+
+    def _maybe(self):
+        if self.left > 0:
+            self.left -= 1
+            raise self.error
+
+    def session(self, sid):
+        self._maybe()
+        return super().session(sid)
+
+    def command(self, sid, command):
+        self._maybe()
+        return super().command(sid, command)
+
+
+def _flaky(tmp_path, error, times):
+    user, clock = Flaky(error, 0), Clock()
+    s = session.RemoteSession(user, "はっきん", tmp_path, sleep=lambda x: setattr(clock, "t", clock.t + x), clock=clock,
+                              background=False)
+    user.views = [view(relay.READY, READY_LINES)]
+    s.prepare()
+    user.left = times
+    return s, user
+
+
+@pytest.mark.parametrize("status", [0, 429, 502])
+def test_中継に一瞬届かなくても_待って聞き直す(tmp_path, status):
+    s, user = _flaky(tmp_path, relay.RelayError("届きません", status=status), 0)
+    user.views = [view(relay.READY, READY_LINES), view(relay.RECORDING, READY_LINES)]
+    s._relay(user.command, "s_1", "start")
+    user.left = 3
+    assert s._wait(lambda v: v.state == relay.RECORDING, 60.0, "録画を開始").state == relay.RECORDING
+
+
+def test_混雑で断られた指示は送り直す(tmp_path):
+    s, user = _flaky(tmp_path, relay.RelayError("混んでいます", status=429), 2)
+    user.views = [view(relay.RECORDING, READY_LINES)]
+    s.start()
+    assert user.commands == ["start"]
+
+
+def test_届かないのが続けば_理由を出して諦める(tmp_path):
+    s, user = _flaky(tmp_path, relay.RelayError("中継に届きません", status=0), 10**6)
+    with pytest.raises(capture.CaptureError, match="中継に届きません"):
+        s._wait(lambda v: False, 600.0, "録画を開始")
+
+
+def test_断られたものは_待たずに理由を出す(tmp_path):
+    s, user = _flaky(tmp_path, relay.RelayError("利用コードが違います", status=401), 1)
+    with pytest.raises(capture.CaptureError, match="利用コード"):
+        s._wait(lambda v: False, 600.0, "録画を開始")
+    assert user.left == 0

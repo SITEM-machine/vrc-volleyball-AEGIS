@@ -25,6 +25,8 @@ PREPARE_TIMEOUT = 12 * 60.0  # 招待を待つ時間を含む
 START_TIMEOUT = 60.0
 STOP_TIMEOUT = 60.0
 FINISH_TIMEOUT = 120.0
+MISS_LIMIT = 10  # 中継に続けて届かなくても、ここまでは待って聞き直す（約 30 秒）
+BUSY_RETRIES = 3  # 混雑で断られた指示を送り直す回数
 
 # 設定（settings.json）の鍵
 KEY_CODE = "recorder_code"
@@ -65,6 +67,11 @@ def _report(lines, **kw) -> capture.Report:
     return capture.Report(lines=[(lv if lv in known else capture.OK, t) for lv, t in lines], **kw)
 
 
+def _passing(e: relay.RelayError) -> bool:
+    """少し待てば直る見込みの失敗か（届かなかった・混雑・中継の側の不調）。"""
+    return e.status in (0, 429) or e.status >= 500
+
+
 class RemoteSession:
     def __init__(self, client: relay.UserClient, vrchat_name: str, dest_dir: Path | None = None, *,
                  sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
@@ -91,8 +98,18 @@ class RemoteSession:
     def _wait(self, until: Callable[[relay.SessionView], bool], timeout: float, what: str) -> relay.SessionView:
         end = self.clock() + timeout
         shown = 0
+        misses = 0
         while True:
-            v = self._view = self.client.session(self.session_id)
+            try:
+                v = self._view = self.client.session(self.session_id)
+            except relay.RelayError as e:
+                # 回線の一瞬の途切れや混雑では諦めない（録画サーバーの側は進んでいる）
+                misses += 1
+                if not _passing(e) or misses > MISS_LIMIT or self.clock() >= end:
+                    raise capture.CaptureError(str(e)) from e
+                self.sleep(POLL * 2)
+                continue
+            misses = 0
             if self.on_progress and len(v.lines) != shown:
                 shown = len(v.lines)
                 self.on_progress(list(v.lines))
@@ -107,10 +124,16 @@ class RemoteSession:
             self.sleep(POLL)
 
     def _relay(self, fn, *args):
-        try:
-            return fn(*args)
-        except relay.RelayError as e:
-            raise capture.CaptureError(str(e)) from e
+        tries = 0
+        while True:
+            try:
+                return fn(*args)
+            except relay.RelayError as e:
+                # 混雑で断られた（429）ときは中継に届いていないので、送り直してよい
+                tries += 1
+                if e.status != 429 or tries > BUSY_RETRIES:
+                    raise capture.CaptureError(str(e)) from e
+                self.sleep(POLL * 2)
 
     # -------------------------------------------------------------- 外から呼ぶ
     def prepare(self, restart_obs: bool = False) -> capture.Report:
