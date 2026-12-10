@@ -601,10 +601,11 @@ class ReviewPage(QWidget):
             self.ball_h = self.ball_h_done = self.ball_board = None
         self._measure_ball_heights()
         a = m.analysis
+        # 解析の進み具合（何 %）は窓の下のステータスにだけ出す（ADR 0230）。ここはラリーが無い理由だけ
         self.status.setText({
-            "detecting": f"解析中 {a.progress * 100:.0f}%… 終わるとラリーが出ます",
-            "analyzing": "ラリーをまとめています…",
-            "pending": "解析の順番待ち",
+            "detecting": "解析が終わるとラリーが出ます",
+            "analyzing": "解析が終わるとラリーが出ます",
+            "pending": "解析が終わるとラリーが出ます",
             "stopped": "解析を止めています",
             "error": "解析できませんでした",
         }.get(a.status, ""))

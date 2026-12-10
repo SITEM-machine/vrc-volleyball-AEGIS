@@ -10,7 +10,7 @@ from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit, QMainWindow,
-    QMenu, QMessageBox, QProgressBar, QProgressDialog, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
+    QMenu, QMessageBox, QProgressDialog, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from .. import __version__
@@ -31,24 +31,20 @@ from .inquiry import InquiryPage
 from .review import ReviewPage
 from .capture import CapturePage
 from .setup import SetupPage
+from .status import Item, StatusStrip
 from .tutorial import TutorialPage
 from .video import VideoReader
 from .widgets import VideoView, fmt_time
 
 
-def _status_text(m: Match) -> tuple[str, float | None]:
+def _status_text(m: Match) -> str:
+    """カードに出す、止まっている・失敗した試合の文。解析の進み具合は窓の下のステータスにだけ出す（ADR 0230）。"""
     a = m.analysis
-    if a.status == "detecting":
-        return "選手とボールを読んでいます…", a.progress
-    if a.status == "analyzing":
-        return "ラリーをまとめています…", 1.0
-    if a.status == "pending":
-        return a.message or "解析の順番待ち", 0.0
     if a.status == "stopped":
-        return "解析を止めています（メニューから再開できます）", None
+        return "解析を止めています（メニューから再開できます）"
     if a.status == "error":
-        return "解析できませんでした: " + a.message, None
-    return "", None
+        return "解析できませんでした: " + a.message
+    return ""
 
 
 def _result(m: Match) -> tuple[list[tuple[int, int]], int, int] | None:
@@ -68,9 +64,7 @@ def _result(m: Match) -> tuple[list[tuple[int, int]], int, int] | None:
 def _status_chip(m: Match) -> tuple[str, str, str] | None:
     """サムネイルの左上に出す札 (文字, 文字の色, 地の色)。"""
     st = m.analysis.status
-    if st == "detecting":
-        return f"解析中 {m.analysis.progress * 100:.0f}%", "white", theme.SIGNAL
-    if st == "analyzing":
+    if st in ("detecting", "analyzing"):  # 何 % かは窓の下のステータスに出す（ここには重ねない）
         return "解析中", "white", theme.SIGNAL
     if st == "pending":
         return "順番待ち", "white", "#8A90A0"
@@ -85,53 +79,6 @@ def _status_chip(m: Match) -> tuple[str, str, str] | None:
     if todo:
         return f"要確認 {todo}", "white", theme.ACCENT
     return "確認済み", "white", theme.GREEN
-
-
-class SweepBar(QProgressBar):
-    """解析中の進み具合のバー。AEGIS の色で、進んだ部分に光の筋がゆっくり流れる（読んでいる感じを出す）。
-    筋は見えているあいだだけ動かし、録画中（演出を止めているとき）は動かさない。"""
-
-    def __init__(self):
-        super().__init__()
-        self.setProperty("tone", "signal")
-        self.setRange(0, 1000)
-        self.setFixedHeight(8)
-        self._t = QTimer(self)
-        self._t.setInterval(40)
-        self._t.timeout.connect(self._tick)
-
-    def _tick(self):
-        if motion.enabled():
-            self.update()
-
-    def showEvent(self, e):
-        self._t.start()
-        super().showEvent(e)
-
-    def hideEvent(self, e):
-        self._t.stop()
-        super().hideEvent(e)
-
-    def paintEvent(self, e):
-        super().paintEvent(e)
-        if not motion.enabled() or self.maximum() <= 0:
-            return
-        from PySide6.QtGui import QLinearGradient, QPainter, QPainterPath
-        from PySide6.QtCore import QRectF
-        w = self.width() * self.value() / self.maximum()
-        if w < 6:
-            return
-        x = -40 + (w + 80) * motion.sweep_phase()
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        clip = QPainterPath()
-        clip.addRoundedRect(QRectF(0, 0, w, self.height()), 4, 4)
-        p.setClipPath(clip)
-        g = QLinearGradient(x - 40, 0, x + 40, 0)
-        g.setColorAt(0, theme.qcolor("#FFFFFF", 0))
-        g.setColorAt(0.5, theme.qcolor("#FFFFFF", 150))
-        g.setColorAt(1, theme.qcolor("#FFFFFF", 0))
-        p.fillRect(QRectF(x - 40, 0, 80, self.height()), g)
 
 
 # ====================================================================== ホーム
@@ -187,13 +134,9 @@ class MatchCard(Card):
             sline.addWidget(label(f"{n} ラリー", "sub"), 0, Qt.AlignmentFlag.AlignVCenter)
             sline.addStretch()
             lay.addLayout(sline)
-        text, prog = _status_text(m)
+        text = _status_text(m)
         if text:
             lay.addWidget(label(text, "sub", wrap=True))
-        if prog is not None:
-            bar = SweepBar()
-            bar.setValue(int(prog * 1000))
-            lay.addWidget(bar)
         self.clicked.connect(lambda: win.open_match(self.m))
 
     def set_thumb(self, path: str) -> None:
@@ -393,7 +336,7 @@ class HomePage(QWidget):
         self.version_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.version_label.setToolTip("今の版")
         foot.addWidget(self.version_label)
-        # 文字が「新しい版を探しています…」「v0.x.y に更新」に変わっても、版の位置が揺れないよう幅を取っておく
+        # 文字が「v0.x.y に更新」に変わっても、版の位置が揺れないよう幅を取っておく
         self.update_button.setText("v00.00.00 に更新")
         self.update_button.setStyleSheet("font-weight: 700;")
         self.update_button.setMinimumWidth(self.update_button.sizeHint().width())
@@ -428,8 +371,8 @@ class HomePage(QWidget):
             set_icon(b, "download", theme.ACCENT_DARK)
             b.setToolTip("新しい版があります。押すと更新します")
             b.setStyleSheet(f"color: {theme.ACCENT_DARK}; font-weight: 700; text-align: right;")
-        elif state == "checking":
-            b.setText("新しい版を探しています…")
+        elif state == "checking":  # 探していることは窓の下のステータスに出す（ボタンの文字は変えない）
+            b.setText("最新版にする")
             set_icon(b, "rotate-cw")
             b.setToolTip("")
             b.setStyleSheet("text-align: right;")
@@ -898,7 +841,16 @@ class MainWindow(QMainWindow):
         self.queue = AnalysisQueue()
         self._tutorial_hint_pending = False
         self.stack = QStackedWidget()
-        self.setCentralWidget(self.stack)
+        # 進行中の作業のステータスは、どの画面でも見える窓の下端に 1 か所だけ出す（ADR 0230）
+        self.status = StatusStrip()
+        central = QWidget()
+        cl = QVBoxLayout(central)
+        cl.setContentsMargins(0, 0, 0, 0)
+        cl.setSpacing(0)
+        cl.addWidget(self.stack, 1)
+        cl.addWidget(self.status)
+        self.setCentralWidget(central)
+        self.toast_bottom = self.status.height() + 14  # 知らせはステータスの帯の上に出す
         self.home = HomePage(self)
         self.import_page = ImportPage(self)
         self.review_page = ReviewPage(self)
@@ -933,6 +885,7 @@ class MainWindow(QMainWindow):
             if m.analysis.status in ("pending", "detecting", "analyzing"):
                 self._seen_status[str(m.folder)] = m.analysis.status
                 self.queue.enqueue(m)
+        self._show_analysis_status()
 
     def _on_queue_changed(self, folder: str):
         self._pending.add(folder)
@@ -952,6 +905,26 @@ class MainWindow(QMainWindow):
                 self.review_page.on_analysis_changed(f)
         for f in folders:
             self._notify_finished(f)
+        self._show_analysis_status()
+
+    def _show_analysis_status(self) -> None:
+        """解析の進み具合を、窓の下のステータスに出す（試合のカードや見直しの画面には出さない）。"""
+        q = self.queue
+        cur, waiting = q.current, q.waiting
+        more = f"　ほかに {waiting} 試合が順番待ち" if waiting and cur is not None else ""
+        if q.paused and (cur is not None or waiting):
+            n = waiting + (cur is not None)
+            self.status.set("analysis", Item(f"録画中は解析を休んでいます（{n} 試合。録画を止めると続きから進みます）",
+                                             icon="pause", tone="warn"))
+        elif cur is not None and cur.analysis.status == "detecting":
+            p = cur.analysis.progress
+            self.status.set("analysis", Item(f"「{cur.name}」を解析中　選手とボールを読んでいます {p * 100:.0f}%{more}", p))
+        elif cur is not None:
+            self.status.set("analysis", Item(f"「{cur.name}」を解析中　ラリーをまとめています{more}", 1.0))
+        elif waiting:
+            self.status.set("analysis", Item(f"{waiting} 試合が解析の順番待ち", icon="pause"))
+        else:
+            self.status.clear("analysis")
 
     _RUNNING = ("pending", "detecting", "analyzing")
 
@@ -1038,6 +1011,7 @@ class MainWindow(QMainWindow):
         if manual:
             self._update_manual = True
             self.home.set_update_state("checking")
+            self.status.set("update", Item("新しい版を探しています…", icon="rotate-cw"))
         if self._update_thread is not None:
             return
         th = _UpdateCheckThread()
@@ -1072,6 +1046,7 @@ class MainWindow(QMainWindow):
     def _on_update_checked(self) -> None:
         self._update_thread = None
         self._update_manual = False
+        self.status.clear("update")
         if self._pending_update is None:
             self.home.set_update_state("idle")
 

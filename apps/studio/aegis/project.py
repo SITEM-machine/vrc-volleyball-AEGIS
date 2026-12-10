@@ -18,6 +18,7 @@ import json
 import os
 import re
 import shutil
+import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -161,7 +162,7 @@ class Match:
         d["version"] = 1
         tmp = self.json_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(self.json_path)
+        _retry_locked(lambda: tmp.replace(self.json_path))
 
     def set_analysis(self, status: str | None = None, progress: float | None = None, message: str | None = None) -> None:
         """解析状態だけを書き換える（画面側の表示名の直しを上書きしない）。"""
@@ -180,7 +181,7 @@ class Match:
 
     @classmethod
     def load(cls, folder: Path) -> "Match":
-        d = json.loads((folder / "match.json").read_text(encoding="utf-8"))
+        d = json.loads(_retry_locked(lambda: (folder / "match.json").read_text(encoding="utf-8")))
         d.pop("app", None)
         d.pop("version", None)
         old_opened = d.pop("last_opened", None)  # 以前は試合フォルダに書いていた。設定へ移す
@@ -289,6 +290,18 @@ class Match:
         tmp = self.rallies_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
         tmp.replace(self.rallies_path)
+
+
+def _retry_locked(fn, tries: int = 20, wait_s: float = 0.02):
+    """Windows では、解析のスレッドが match.json を置き換えている一瞬に画面のスレッドが読む（またはその逆）と
+    PermissionError になる。少し待って読み直す・置き直す。"""
+    for i in range(tries):
+        try:
+            return fn()
+        except PermissionError:
+            if i == tries - 1:
+                raise
+            time.sleep(wait_s)
 
 
 def name_digs(plays: list[dict]) -> None:

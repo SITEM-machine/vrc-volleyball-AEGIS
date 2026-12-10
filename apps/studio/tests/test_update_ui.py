@@ -50,7 +50,9 @@ def test_manual_click_during_startup_check_reports_result(qapp, win, monkeypatch
     monkeypatch.setattr(update, "check", lambda: (gate.wait(5), None)[1])
     win.check_update(manual=False)
     win.on_update_button()  # 起動時の確認の途中で押す
-    assert win.home.update_button.text() == "新しい版を探しています…"
+    # 探していることは窓の下のステータスにだけ出す（ボタンの文字は変えない）
+    assert win.status.text("update") == "新しい版を探しています…"
+    assert win.home.update_button.text() == "最新版にする"
     assert not win.home.update_button.isEnabled()
     gate.set()
     win._update_thread.wait(5000)
@@ -58,6 +60,7 @@ def test_manual_click_during_startup_check_reports_result(qapp, win, monkeypatch
     qapp.processEvents()
     assert win.boxes and win.boxes[0][0] == "info" and "最新" in win.boxes[0][1]
     assert win.home.update_button.text() == "最新版にする" and win.home.update_button.isEnabled()
+    assert win.status.text("update") == ""
 
 
 def test_startup_check_failure_is_silent(qapp, win, monkeypatch):

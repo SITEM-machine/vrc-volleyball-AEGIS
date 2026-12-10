@@ -221,7 +221,10 @@ class Toast(QWidget):
         host.installEventFilter(self)
 
     def _place(self) -> None:
-        self.move((self.host.width() - self.width()) // 2, self.host.height() - self.height() - 28 + int(8 * (1 - self.opacity)))
+        # 窓の下端にステータスの帯があるときは、その上に出す（帯を隠さない）
+        bottom = getattr(self.host, "toast_bottom", 28)
+        self.move((self.host.width() - self.width()) // 2,
+                  self.host.height() - self.height() - bottom + int(8 * (1 - self.opacity)))
 
     def eventFilter(self, obj, e):
         if obj is self.host and e.type() == QEvent.Type.Resize:

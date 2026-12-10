@@ -62,6 +62,12 @@ class AnalysisQueue(QObject):
                 self._stop.set()
 
     @property
+    def waiting(self) -> int:
+        """順番待ちの試合の数（いま解析している試合は数えない）。"""
+        with self._lock:
+            return len(self._queue)
+
+    @property
     def paused(self) -> bool:
         return self._paused
 
