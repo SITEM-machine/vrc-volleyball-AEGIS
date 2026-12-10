@@ -22,7 +22,7 @@ import urllib.error
 import urllib.request
 import webbrowser
 from datetime import datetime, timedelta, timezone
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 
@@ -130,6 +130,8 @@ def login(client_json: Path, *, open_browser=webbrowser.open, opener=None, timeo
     got: dict = {}
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = 10  # ブラウザが先回りして開く、何も送ってこない接続で止まらないようにする
+
         def do_GET(self):  # noqa: N802
             q = parse_qs(urlparse(self.path).query)
             if q.get("state", [""])[0] == state:
@@ -144,7 +146,9 @@ def login(client_json: Path, *, open_browser=webbrowser.open, opener=None, timeo
         def log_message(self, *args):  # 記録に URL（認可コード）を残さない
             pass
 
-    server = HTTPServer(("127.0.0.1", 0), Handler)
+    # 接続ごとに別のスレッドで受ける。1 本ずつ受けると、ブラウザの空の接続に詰まって戻りの合図を読めない
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
     redirect = f"http://127.0.0.1:{server.server_address[1]}"
     url = auth_url(client_id, redirect, state, verifier)
     threading.Thread(target=server.serve_forever, daemon=True).start()

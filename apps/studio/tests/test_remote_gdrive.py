@@ -219,12 +219,16 @@ def test_サインインの流れ_ブラウザから戻ってきた合図でト�
 
     client = tmp_path / "client.json"
     client.write_text(json.dumps({"installed": {"client_id": "cid", "client_secret": "cs"}}), encoding="utf-8")
-    asked = {}
+    asked, held = {}, []
 
     def browser(url):  # 人がサインインを済ませ、Google がこの PC へ戻してくる所を真似る
         q = parse_qs(urlparse(url).query)
 
         def back():
+            import socket
+            port = int(q["redirect_uri"][0].rsplit(":", 1)[1])
+            idle = socket.create_connection(("127.0.0.1", port))  # ブラウザが先回りして開く、何も送らない接続
+            held.append(idle)
             proxyless = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             proxyless.open(f"{q['redirect_uri'][0]}/?state=wrong&code=bad", timeout=5).read()  # 別の合図は無視する
             proxyless.open(f"{q['redirect_uri'][0]}/?state={q['state'][0]}&code=the-code", timeout=5).read()
@@ -236,6 +240,7 @@ def test_サインインの流れ_ブラウザから戻ってきた合図でト�
 
     path = gdrive.login(client, open_browser=browser, opener=token, save_to=tmp_path / "r" / "google.json",
                         say=lambda s: None, timeout=10)
+    held[0].close()
     assert asked["code"] == "the-code" and asked["grant_type"] == "authorization_code" and asked["code_verifier"]
     assert json.loads(path.read_text(encoding="utf-8")) == {"client_id": "cid", "client_secret": "cs",
                                                             "refresh_token": "the-refresh"}
