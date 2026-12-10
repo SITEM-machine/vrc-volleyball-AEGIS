@@ -1,0 +1,31 @@
+# AEGIS の録画サーバーへの中継（ADR 0228）。手順は README.md。
+name = "aegis-recorder-relay"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# シークレット（npx wrangler secret put …、または deploy-recorder-relay のワークフローから）
+#   ACCESS_CODES   : 利用コードと名前の対応（JSON）。例 {"k3x9-…": "白金"}
+#   RECORDER_TOKEN : 録画サーバー（録画係）だけが持つ合言葉
+
+# 録画サーバーは 1 台なので、状態を持つ Durable Object も 1 つ（名前 "main"）
+[[durable_objects.bindings]]
+name = "HUB"
+class_name = "Hub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Hub"]
+
+# 課金の起きる仕組み（R2 など）は使わない。無料プランで動く範囲に収める（録画は中継を通さない）
+# 終わった撮影の記録は、下の定期実行で 3 日過ぎたら消す
+[triggers]
+crons = ["17 * * * *"]
+
+# 利用コードの総当たりを防ぐ: 同じ IP から 1 分に 120 回まで（状態の問い合わせが 1〜2 秒おきに来る）
+[[ratelimits]]
+name = "PER_IP_LIMITER"
+namespace_id = "2051"
+
+  [ratelimits.simple]
+  limit = 120
+  period = 60

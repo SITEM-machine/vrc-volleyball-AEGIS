@@ -1,0 +1,70 @@
+# 録画サーバーへの中継（services/recorder-relay、Cloudflare Worker）を置く・置き直す（ADR 0228）。
+# 手で実行（workflow_dispatch）するだけ。合言葉はリポジトリのシークレットから渡し、人や Claude の手元を通さない。
+#   シークレット CLOUDFLARE_API_TOKEN  : Cloudflare の API トークン（Workers を置ける権限）
+#   シークレット RECORDER_ACCESS_CODES : 利用コードと名前の対応（JSON）。例 {"k3x9-…": "白金"}
+#   シークレット RECORDER_TOKEN        : 録画サーバーだけが持つ合言葉
+#   変数       CLOUDFLARE_ACCOUNT_ID  : Cloudflare のアカウント ID
+# 利用コードを足す・止めるときは、シークレットを差し替えてもう一度実行する。
+name: deploy-recorder-relay
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-recorder-relay
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: services/recorder-relay
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - name: テスト
+        run: npm test
+      - name: 合言葉がそろっているか確かめる
+        env:
+          ACCESS_CODES: ${{ secrets.RECORDER_ACCESS_CODES }}
+          RECORDER_TOKEN: ${{ secrets.RECORDER_TOKEN }}
+        run: |
+          set -euo pipefail
+          node -e '
+            const codes = JSON.parse(process.env.ACCESS_CODES || "null");
+            if (!codes || typeof codes !== "object" || Array.isArray(codes) || !Object.keys(codes).length) throw new Error("RECORDER_ACCESS_CODES は {\"コード\": \"名前\"} の形の JSON にしてください");
+            if (Object.keys(codes).some((c) => c.length < 8)) throw new Error("利用コードは 8 文字以上にしてください");
+            if ((process.env.RECORDER_TOKEN || "").length < 24) throw new Error("RECORDER_TOKEN は 24 文字以上にしてください");
+          '
+      - name: 置く
+        id: deploy
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: services/recorder-relay
+          command: deploy
+          secrets: |
+            ACCESS_CODES
+            RECORDER_TOKEN
+        env:
+          ACCESS_CODES: ${{ secrets.RECORDER_ACCESS_CODES }}
+          RECORDER_TOKEN: ${{ secrets.RECORDER_TOKEN }}
+      - name: 動いているか確かめる
+        env:
+          URL: ${{ steps.deploy.outputs.deployment-url }}
+        run: |
+          set -euo pipefail
+          echo "中継の URL: $URL" | tee -a "$GITHUB_STEP_SUMMARY"
+          for _ in 1 2 3 4 5; do
+            if curl -fsS "$URL/health"; then echo; exit 0; fi
+            sleep 5
+          done
+          echo "::error::$URL/health が答えません"; exit 1

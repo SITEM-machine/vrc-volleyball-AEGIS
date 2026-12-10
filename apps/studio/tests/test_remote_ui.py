@@ -1,0 +1,81 @@
+"""撮影の画面で、録画する場所（この PC・録画サーバー）を切り替える。"""
+import os
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+
+from aegis import capture, settings  # noqa: E402
+from aegis.remote import relay, session  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
+class Win(QtWidgets.QMainWindow):
+    queue = None
+
+    def show_setup(self, *_):
+        pass
+
+    def show_home(self):
+        pass
+
+
+class FakeUser:
+    def __init__(self, *a, **k):
+        pass
+
+    def status(self):
+        return relay.ServerStatus(relay.BUSY, None)
+
+
+@pytest.fixture
+def page(qapp, tmp_path, monkeypatch):
+    monkeypatch.setenv("AEGIS_HOME", str(tmp_path))
+    monkeypatch.setattr(relay, "UserClient", FakeUser)
+
+    def make(url="https://relay.example"):
+        monkeypatch.setenv("AEGIS_RECORDER_RELAY_URL", url)
+        from aegis.ui.capture import CapturePage
+        win = Win()
+        p = CapturePage(win)
+        win.setCentralWidget(p)
+        p._win_keep = win
+        return p
+    return make
+
+
+def test_中継が決まっていなければ_録画する場所は出さない(page):
+    p = page(url="")
+    assert p.where.isHidden() and p.mode == "local" and p.session is p.local
+
+
+def test_録画サーバーに切り替えると_操作の相手と文が替わる(page):
+    session.save_account("code-1234", "はっきん")
+    p = page()
+    assert not p.where.isHidden() and p.mode == "local"
+    p._choose_mode("remote")
+    assert p.session is p.remote and isinstance(p.remote, session.RemoteSession)
+    assert p.b_prep.text() == "録画サーバーに頼む"
+    assert "aegis-staff" in p.invite_text.text() and "はっきん" in p.invite_text.text()
+    assert p.before.isHidden() and not p.invite.isHidden() and p.need_setup.isHidden()
+    assert settings.flag(session.KEY_USE)
+    p._server_status(relay.ServerStatus(relay.BUSY, None), None)
+    assert "使用中" in p.where_text.text()
+    # 次に開いたときも録画サーバーのまま
+    assert page().mode == "remote"
+    p._choose_mode("local")
+    assert p.session is p.local and p.b_prep.text() == "録画できる状態にする" and not settings.flag(session.KEY_USE)
+
+
+def test_撮影の途中は_録画する場所を切り替えられない(page):
+    session.save_account("code-1234", "はっきん")
+    p = page()
+    p._choose_mode("remote")
+    p._set_status(capture.Status(True, True, False))
+    p._render()
+    assert not p.where_choice.isEnabled() and not p.b_prep.isEnabled() and p.b_rec.isEnabled()

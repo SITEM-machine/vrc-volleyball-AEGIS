@@ -1,0 +1,10 @@
+{
+  "name": "aegis-recorder-relay",
+  "private": true,
+  "type": "module",
+  "description": "AEGIS の録画サーバーへの中継（Cloudflare Worker + Durable Object + R2）",
+  "scripts": {
+    "test": "node --test",
+    "deploy": "npx wrangler@4 deploy"
+  }
+}

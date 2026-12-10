@@ -2,6 +2,9 @@
 
 ① 撮影の準備をまとめて行う → ② 録画開始・録画停止を何度でも → ③ 撮影を終える。
 OBS・VRChat への操作は時間がかかるので、1 本の裏のスレッドで順に走らせる。
+
+中継が決まっていれば、録画を録画サーバーに頼むこともできる（ADR 0228）。手順は同じで、操作の相手が
+この PC の OBS・VRChat（capture.Session）から録画サーバー（remote.session.RemoteSession）に替わる。
 """
 from __future__ import annotations
 
@@ -11,11 +14,13 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtWidgets import QMessageBox, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDialog, QDialogButtonBox, QGridLayout, QLineEdit, QMessageBox, QScrollArea, QVBoxLayout, QWidget
 
-from .. import capture, obs
+from .. import capture, obs, settings
+from ..remote import relay
+from ..remote import session as remote_session
 from . import icons, motion, theme
-from .components import Card, PageHeader, button, card_row, label, page_root, restyle, step_title
+from .components import Card, Choice, PageHeader, button, card_row, label, page_root, restyle, step_title
 from .setup import GREEN, VRC_PLUS_NOTE
 
 log = logging.getLogger(__name__)
@@ -30,6 +35,50 @@ POLL_IDLE_S = 3
 # 録画を始めた・止めた直後の OBS は、まだ前の状態（止まっている・録画中）を返すことがある。
 # この秒数のあいだは、操作の結果と食い違う返事を受け取らない（解析を休む・続けるが行ったり来たりしないように）
 SETTLE_S = 8
+
+LOCAL, REMOTE = "local", "remote"
+_SERVER_STATE = {relay.IDLE: "いま空いています", relay.BUSY: "いま使用中です", relay.OFFLINE: "いま止まっています"}
+
+
+def fmt_size(n: int) -> str:
+    return f"{n / 1024 ** 3:.1f} GB" if n >= 1024 ** 3 else f"{n / 1024 ** 2:.0f} MB"
+
+
+class AccountDialog(QDialog):
+    """録画サーバーを使うための、利用コードと VRChat の表示名。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("録画サーバーの設定")
+        self.setMinimumWidth(460)
+        lay = QVBoxLayout(self)
+        lay.setSpacing(theme.GAP)
+        lay.addWidget(label("録画サーバーを使うには、運営者から受け取った利用コードが要ります。", "sub", wrap=True))
+        grid = QGridLayout()
+        grid.setVerticalSpacing(4)
+        grid.addWidget(label("利用コード", "field"), 0, 0)
+        self.code = QLineEdit(remote_session.saved_code())
+        self.code.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
+        grid.addWidget(self.code, 1, 0)
+        grid.addWidget(label("VRChat の表示名（録画アカウントを招待する人。ふつうは試合の主催者）", "field"), 2, 0)
+        self.name = QLineEdit(remote_session.saved_name())
+        self.name.setPlaceholderText("VRChat で表示されている名前をそのまま")
+        grid.addWidget(self.name, 3, 0)
+        lay.addLayout(grid)
+        box = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        box.button(QDialogButtonBox.StandardButton.Save).setText("保存")
+        box.button(QDialogButtonBox.StandardButton.Cancel).setText("やめる")
+        box.accepted.connect(self._save)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+
+    def _save(self) -> None:
+        code, name = self.code.text().strip(), self.name.text().strip()
+        if len(code) < 8 or not name:
+            QMessageBox.warning(self, self.windowTitle(), "利用コード（8 文字以上）と、VRChat の表示名を入れてください。")
+            return
+        remote_session.save_account(code, name)
+        self.accept()
 
 
 def report_html(report: capture.Report) -> str:
@@ -48,16 +97,23 @@ def fmt_duration(ms: int) -> str:
 class _Bridge(QObject):
     """裏のスレッドの結果を画面のスレッドへ渡す。"""
     done = Signal(object, object, object)  # (名前, 結果, 例外)
+    progress = Signal(object)  # 録画サーバーの準備の途中の行
+    server = Signal(object, object)  # 録画サーバーの空き具合（ServerStatus, 例外）
 
 
 class CapturePage(QWidget):
     def __init__(self, win):
         super().__init__()
         self.win = win
-        self.session = capture.Session()
+        self.local = capture.Session()
+        self.remote: remote_session.RemoteSession | None = None
+        self.session = self.local  # いま操作する相手。録画サーバーに頼むときは self.remote
+        self.mode = LOCAL
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="capture")
         self._bridge = _Bridge()
         self._bridge.done.connect(self._finished)
+        self._bridge.progress.connect(self._remote_progress)
+        self._bridge.server.connect(self._server_status)
         self._busy: str | None = None
         self._status = capture.Status(False, False, False)
         self._status_at = time.monotonic()  # _status を受け取った時刻（録画の経過時間を手元で進める基準）
@@ -83,6 +139,24 @@ class CapturePage(QWidget):
         lay.setSpacing(theme.GAP)
         lay.setContentsMargins(0, 0, 0, 0)
 
+        # どこで録画するか（中継が決まっているときだけ出す）
+        self.where = Card()
+        wl = card_row(self.where)
+        wc = QVBoxLayout()
+        wc.setSpacing(4)
+        wc.addWidget(label("どこで録画するか", "h2"))
+        self.where_choice = Choice([("この PC で録画する", LOCAL), ("録画サーバーに頼む", REMOTE)], wrap=False)
+        self.where_choice.set_value(LOCAL)
+        self.where_choice.changed.connect(self._choose_mode)
+        wc.addWidget(self.where_choice)
+        self.where_text = label("", "sub", wrap=True)
+        wc.addWidget(self.where_text)
+        wl.addLayout(wc, 1)
+        self.b_account = button("録画サーバーの設定", None, self._edit_account)
+        wl.addWidget(self.b_account, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.where.setVisible(relay.relay_enabled())
+        lay.addWidget(self.where)
+
         # 撮影の準備がまだのとき（初めての人）は、まずそちらへ案内する
         self.need_setup = Card()
         nl = card_row(self.need_setup)
@@ -99,7 +173,7 @@ class CapturePage(QWidget):
 
         # 撮影のたびに VRChat の中で確かめること（OSC には無い操作）。ふだんドリーを使う人は設定を
         # 変えていることがあるので、最初の 1 回だけにせず毎回の確かめとして並べる
-        before = Card()
+        before = self.before = Card()
         bl = card_row(before, vertical=True)
         bl.setSpacing(4)
         bl.addWidget(label("撮影のたびに VRChat で確かめること", "h2"))
@@ -113,6 +187,17 @@ class CapturePage(QWidget):
         note.setTextFormat(Qt.TextFormat.RichText)
         bl.addWidget(note)
         lay.addWidget(before)
+
+        # 録画サーバーに頼むときに、VRChat で行うこと
+        self.invite = Card()
+        il = card_row(self.invite, vertical=True)
+        il.setSpacing(4)
+        il.addWidget(label("録画サーバーに頼むときに行うこと", "h2"))
+        self.invite_text = label("", "sub", wrap=True)
+        self.invite_text.setTextFormat(Qt.TextFormat.RichText)
+        il.addWidget(self.invite_text)
+        self.invite.setVisible(False)
+        lay.addWidget(self.invite)
 
         # ① 準備
         self.prep = Card()
@@ -186,7 +271,88 @@ class CapturePage(QWidget):
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self._tick)
+        if relay.relay_enabled() and settings.flag(remote_session.KEY_USE) and remote_session.configured():
+            self._set_mode(REMOTE)
         self._render()
+
+    # ------------------------------------------------------------------ 録画する場所
+    def _choose_mode(self, mode: str) -> None:
+        if mode == REMOTE and not remote_session.configured() and AccountDialog(self).exec() != QDialog.DialogCode.Accepted:
+            self.where_choice.set_value(self.mode)
+            return
+        self._set_mode(mode)
+        settings.set_flag(remote_session.KEY_USE, mode == REMOTE)
+        self._render()
+
+    def _set_mode(self, mode: str) -> None:
+        """操作する相手を切り替える。撮影の途中では切り替えない（_render で選択を止めている）。"""
+        self.mode = mode
+        if mode == REMOTE:
+            try:
+                client = relay.UserClient(remote_session.saved_code())
+            except relay.RelayError as e:
+                QMessageBox.warning(self, "試合を録画する", str(e))
+                self.mode = mode = LOCAL
+            else:
+                self.remote = remote_session.RemoteSession(client, remote_session.saved_name(),
+                                                           on_progress=self._bridge.progress.emit)
+        self.session = self.remote if mode == REMOTE else self.local
+        self.where_choice.set_value(mode)
+        self._status = capture.Status(False, False, False)
+        self._camera_ok = None
+        remote = mode == REMOTE
+        self.before.setVisible(not remote)
+        self.invite.setVisible(remote)
+        self.b_setup_head.setVisible(not remote)
+        self.invite_text.setText(
+            f"「録画サーバーに頼む」を押したあと、<b>{remote_session.saved_name()}</b> さんから録画アカウント "
+            f"<b>{relay.RECORDER_ACCOUNT}</b> を、試合のインスタンスへ<b>招待</b>してください（フレンドになっている必要があります）。"
+            "招待が届くと、録画アカウントが入ってきてカメラを準備します。この PC では VRChat のカメラも OBS も動かしません。")
+        self.prep_text.setText("録画サーバーに撮影の準備を頼みます。招待を受けて入室し、カメラと OBS を準備して、テスト撮影で映りを確かめます。"
+                               if remote else
+                               "OBS を AEGIS の設定で開き、VRChat のカメラを Spout で流して、2 視点のパスを再生します。")
+        self.b_prep.setText("録画サーバーに頼む" if remote else "録画できる状態にする")
+        self.end_text.setText("録画を止め、録画アカウントを退出させて、録画サーバーを空けます。" if remote else
+                              "録画を止め、VRChat のドリーとカメラを閉じ、OBS を終了します。")
+        self.b_end.setText("録画サーバーの撮影を終える" if remote else "OBS とカメラを閉じる")
+        self.refresh_setup()
+        self._ask_server()
+
+    def _edit_account(self) -> None:
+        if AccountDialog(self).exec() == QDialog.DialogCode.Accepted and self.mode == REMOTE and not self._status.obs_running:
+            self._set_mode(REMOTE)
+            self._render()
+
+    def _ask_server(self) -> None:
+        """録画サーバーが空いているかを聞く（撮影を始める前の表示用）。"""
+        if self.mode != REMOTE or self.remote is None or self._status.obs_running or self._busy:
+            return
+        client = self.remote.client
+
+        def job():
+            try:
+                self._bridge.server.emit(client.status(), None)
+            except Exception as e:  # noqa: BLE001
+                self._bridge.server.emit(None, e)
+        self._pool.submit(job)
+
+    def _server_status(self, st, err) -> None:
+        if self.mode != REMOTE:
+            return
+        if err is not None:
+            self.where_text.setText(f"録画サーバーの様子が分かりません（{err}）")
+            return
+        text = f"録画サーバーは{_SERVER_STATE.get(st.recorder, 'いま止まっています')}。"
+        if st.session is not None and self.remote is not None and self.remote.session_id is None:
+            text = "前に頼んだ撮影が続いています。「録画サーバーに頼む」を押すと、続きに戻れます。"
+        self.where_text.setText(text)
+
+    def _remote_progress(self, lines) -> None:
+        if self._busy == "prepare" and self.mode == REMOTE:
+            self.prep_text.setText(report_html(remote_session._report(lines)))
+
+    def _saved_now(self) -> list[Path]:
+        return self.remote.saved if self.mode == REMOTE and self.remote is not None else self._saved
 
     # ------------------------------------------------------------------ 裏で走らせる
     def _run(self, name: str, fn, *args) -> None:
@@ -281,9 +447,10 @@ class CapturePage(QWidget):
         self._run("finish", self.session.finish)
 
     def _import_last(self) -> None:
-        if self._saved and self._saved[-1].is_file():
+        saved = self._saved_now()
+        if saved and saved[-1].is_file():
             self.win.show_import()
-            self.win.import_page._load(str(self._saved[-1]))
+            self.win.import_page._load(str(saved[-1]))
 
     def _settling(self, st: capture.Status) -> bool:
         """録画を始めた・止めた直後で、OBS の返事がまだ追いついていないなら True（その返事は使わない）。"""
@@ -310,6 +477,8 @@ class CapturePage(QWidget):
         every = POLL_RECORDING_S if self._status.recording else POLL_IDLE_S
         if self._ticks % every == 0:
             self._poll()
+            if self._ticks % 15 == 0:
+                self._ask_server()
         elif self._status.recording:
             self._render()
 
@@ -333,6 +502,13 @@ class CapturePage(QWidget):
 
     def _render(self) -> None:
         st, busy = self._status, self._busy
+        remote = self.mode == REMOTE
+        saved = self._saved_now()
+        # 撮影の途中（OBS が開いている・録画サーバーに頼んでいる）は、録画する場所を切り替えない
+        self._set("where", busy is None and not st.obs_running, self.where_choice.setEnabled)
+        self._set("account", busy is None and not st.obs_running, self.b_account.setEnabled)
+        if not remote:
+            self._set("where_text", "", self.where_text.setText)
         # 録画のあいだ（始める・止めるの途中も）は、解析を休み、ほかの画面へ移れないようにする
         locked = st.recording or busy in ("start", "stop")
         motion.suspend(locked)  # 録画のあいだは画面の演出も止める（VRChat と OBS に力を回す）
@@ -347,13 +523,17 @@ class CapturePage(QWidget):
             self._set(f"lock{id(b)}", locked, lambda v, b=b: (b.setEnabled(not v), b.setToolTip(tip if v else "")))
         self._set("lock_note", locked, self.rec_lock.setVisible)
         self._set("cam_note", self._camera_ok is False and not st.recording, self.rec_cam.setVisible)
-        doing = {"prepare": "準備しています…（OBS が開くまで少し待ちます。初めてのときは、Windows の"
+        doing_remote = {"prepare": "録画サーバーに頼んでいます…（録画アカウントへの招待を待っています。"
+                                   "招待が届いてから準備完了まで、1〜2 分かかります）",
+                        "start": "録画サーバーで録画を始めています…", "stop": "録画サーバーの録画を止めています…",
+                        "finish": "録画サーバーの撮影を終えています…"}
+        doing = doing_remote if remote else {"prepare": "準備しています…（OBS が開くまで少し待ちます。初めてのときは、Windows の"
                              "「ネットワークへのアクセスを許可」の確認が出たら「許可」を押してください。"
                              "最後に数秒のテスト撮影をして、映りを確かめます）",
                  "start": "VRChat のドリーを再生してから、録画を始めています…",
                  "stop": "録画を止めています…", "finish": "撮影を終えています…"}
-        self._set("prep", busy is None and not st.recording, self.b_prep.setEnabled)
-        self._set("end", busy is None and (st.obs_running or bool(self._saved)), self.b_end.setEnabled)
+        self._set("prep", busy is None and not st.recording and not (remote and st.connected), self.b_prep.setEnabled)
+        self._set("end", busy is None and (st.obs_running or (bool(saved) and not remote)), self.b_end.setEnabled)
         self._set("rec", busy is None and st.connected, self.b_rec.setEnabled)
         self._set("rec_text", "録画を止めて保存" if st.recording else "録画をはじめる", self.b_rec.setText)
 
@@ -371,6 +551,8 @@ class CapturePage(QWidget):
         elif st.connected:
             text = "止まっています（何度でも撮り直せます）"
             style = f"color: {theme.TEXT}; font-weight: 700;"
+        elif remote:
+            text, style = "録画サーバーにまだ頼んでいません。① で頼みます", f"color: {theme.SUB}; font-weight: 700;"
         elif st.obs_running:
             text, style = "OBS につながっていません。① を押してください", f"color: {theme.SUB}; font-weight: 700;"
         else:
@@ -385,16 +567,27 @@ class CapturePage(QWidget):
         self._set("stage", stage, self._show_stage)
         self._set("state_text", text, self.rec_state.setText)
         self._set("state_style", style, self.rec_state.setStyleSheet)
-        if self._saved:
-            names = "、".join(p.name for p in self._saved[-3:])
-            self._set("saved", f"この撮影で {len(self._saved)} 本保存しました（最新: {names}）", self.rec_saved.setText)
-        self._set("saved_vis", bool(self._saved), self.rec_saved.setVisible)
-        self._set("import_vis", bool(self._saved) and not st.recording and busy is None, self.b_import.setVisible)
+        saved_text = ""
+        if saved:
+            names = "、".join(p.name for p in saved[-3:])
+            saved_text = f"この撮影で {len(saved)} 本保存しました（最新: {names}）"
+        if remote and self.remote is not None:
+            rv = self.remote.receiving()
+            waiting = rv.pending
+            if rv.name:
+                saved_text += f"　録画を受け取っています（{fmt_size(rv.have)} / {fmt_size(rv.size)}）"
+            elif waiting:
+                saved_text += f"　録画サーバーが録画を送り出しています（あと {waiting} 本。届いたら自動で受け取ります）"
+            if rv.failed:
+                saved_text += f"　受け取りに失敗しました。自動でやり直します（{rv.failed}）"
+        self._set("saved", saved_text.strip(), self.rec_saved.setText)
+        self._set("saved_vis", bool(saved_text), self.rec_saved.setVisible)
+        self._set("import_vis", bool(saved) and not st.recording and busy is None, self.b_import.setVisible)
 
     def _show_stage(self, stage: str) -> None:
         self.prep_badge.set_state("todo" if stage == "prep" else "done")
         self.rec_badge.set_state({"prep": "blocked", "live": "live"}.get(stage, "todo"))
-        self.end_badge.set_state("blocked" if stage == "prep" and not self._saved else "todo")
+        self.end_badge.set_state("blocked" if stage == "prep" and not self._saved_now() else "todo")
         for card, on in ((self.prep, stage == "prep"), (self.rec, stage == "rec")):
             card.set_selected(on)
         self.rec.setProperty("live", "true" if stage == "live" else "false")
@@ -404,6 +597,9 @@ class CapturePage(QWidget):
         """撮影の準備が済んでいなければ、いちばん上にその案内を出す。"""
         if self._status.recording:  # 録画できているなら準備は済んでいる。VRChat から戻るたびに調べ直さない
             return
+        if self.mode == REMOTE:  # 録画サーバーに頼むときは、この PC に OBS は要らない
+            self.need_setup.setVisible(False)
+            return
         left = obs.readiness().remaining
         self.need_setup_text.setText(
             f"OBS Studio と AEGIS 用の設定が要ります（あと {left} 手順）。")
@@ -412,6 +608,7 @@ class CapturePage(QWidget):
     def showEvent(self, e):
         self.refresh_setup()
         self._poll()
+        self._ask_server()
         self._timer.start()
         super().showEvent(e)
 
