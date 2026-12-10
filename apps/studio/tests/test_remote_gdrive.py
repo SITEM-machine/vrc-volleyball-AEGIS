@@ -196,6 +196,42 @@ def test_受け取る_途中で切れても続きから(tmp_path):
     assert not (tmp_path / "in" / "a.mp4.part").exists()
 
 
+def test_中継から聞いた大きさが実際と違っても_1度で受け取り終える(tmp_path):
+    """録画係が止めた直後に測った大きさは、実際のファイルと違うことがある。Drive の返す大きさを正とする。"""
+    body = b"0123456789"
+    for told in (7, 15):  # 実際より小さい・大きい
+        calls = []
+
+        def opener(req, timeout=None):
+            calls.append(req.get_header("Range"))
+            assert len(calls) < 4, "受け取り直しを繰り返している"
+            start = int(req.get_header("Range").split("=")[1].rstrip("-")) if req.get_header("Range") else 0
+            if start >= len(body):
+                raise http_error(416)
+            head = {"Content-Type": "video/mp4", "Content-Length": str(len(body) - start)}
+            if start:
+                head["Content-Range"] = f"bytes {start}-{len(body) - 1}/{len(body)}"
+            return Res(body[start:], status=206 if start else 200, headers=head)
+
+        dest = gdrive.download("file-1", told, tmp_path / f"{told}.mp4", opener=opener, sleep=lambda s: None)
+        assert dest.read_bytes() == body and calls == [None]
+
+    # 前の残りの書きかけが実際より長いときは、頭から受け取り直す
+    (tmp_path / "x.mp4.part").write_bytes(b"x" * 20)
+    seen = []
+
+    def opener2(req, timeout=None):
+        seen.append(req.get_header("Range"))
+        if req.get_header("Range"):
+            raise http_error(416)
+        return Res(body, headers={"Content-Type": "video/mp4", "Content-Length": str(len(body))})
+
+    # 1 度目の 416 では大きさが分からないので手元の分を全部とみなさないよう、先に頭から聞いて大きさを知る場合を確かめる
+    (tmp_path / "x.mp4.part").unlink()
+    dest = gdrive.download("file-1", 10, tmp_path / "x.mp4", opener=opener2, sleep=lambda s: None)
+    assert dest.read_bytes() == body and seen == [None]
+
+
 def test_受け取れないときは_手で保存する行き先を伝える(tmp_path):
     page = lambda req, timeout=None: Res(b"<html>", headers={"Content-Type": "text/html; charset=utf-8"})  # noqa: E731
     with pytest.raises(gdrive.DriveError, match="drive.google.com/file/d/file-1/view"):

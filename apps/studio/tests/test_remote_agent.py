@@ -364,3 +364,28 @@ def test_準備の途中で撮影終了が来たら_待ちを止めて終了と�
     assert a.session_id is None
     a._do(a._jobs.get(timeout=1))  # 待ち行列に残った finish は、撮影が終わっているので何もしない
     assert rec.calls == ["prepare:x", "cancel", "finish"]
+
+
+def test_録画を止めた直後は_ファイルの大きさが落ち着くまで待ってから知らせる(tmp_path, monkeypatch):
+    """OBS は止めた合図のあとも少し書き続ける。途中の大きさを中継に知らせると、受け取る側と合わなくなる。"""
+    import threading
+
+    client, rec = FakeClient(), FakeRecorder(tmp_path)
+    sizes = []
+    client.upload_start = lambda sid, path: sizes.append(path.stat().st_size) or "r1"
+    monkeypatch.setattr(agent, "SETTLE_STABLE", 0.3)
+    a = agent.Agent(client, rec)
+    f = tmp_path / "rec.mp4"
+    f.write_bytes(b"x" * 10)
+
+    def keep_writing():
+        for _ in range(3):
+            threading.Event().wait(0.1)
+            with f.open("ab") as out:
+                out.write(b"y" * 10)
+
+    t = threading.Thread(target=keep_writing)
+    t.start()
+    a._send_out("s1", f)
+    t.join()
+    assert sizes == [40]

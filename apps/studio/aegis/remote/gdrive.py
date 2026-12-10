@@ -360,6 +360,17 @@ class Drive:
 
 # ---------------------------------------------------------------------- 利用者側
 
+def _total_size(res, have: int) -> int | None:
+    """返事から、ファイル全体の大きさを読む。続きの返事なら Content-Range、頭からなら Content-Length。"""
+    rng = res.headers.get("Content-Range") or ""
+    if "/" in rng and rng.rsplit("/", 1)[1].isdigit():
+        return int(rng.rsplit("/", 1)[1])
+    length = res.headers.get("Content-Length") or ""
+    if getattr(res, "status", 200) == 200 and str(length).isdigit():
+        return int(length)
+    return None
+
+
 def download(file_id: str, size: int, dest: Path, progress=None, sleep=time.sleep, opener=None) -> Path:
     """Drive の録画を dest へ受け取る。途中で切れたら、受け取れた所の続きから取り直す。
 
@@ -371,14 +382,17 @@ def download(file_id: str, size: int, dest: Path, progress=None, sleep=time.slee
     dest.parent.mkdir(parents=True, exist_ok=True)
     url = DOWNLOAD_URL.format(id=quote(file_id))
     by_hand = f"ブラウザで {VIEW_URL.format(id=quote(file_id))} を開くと、手で保存できます。"
+    # 全体の大きさは、Drive が返す値を正とする。中継から聞いた size は目安で、録画係が録画を止めた直後に
+    # 測るため、実際のファイルと違うことがある（合わないと決めつけて受け取り直すと、終わらなくなる）
+    total: int | None = None
     failures = 0
     while True:
         have = part.stat().st_size if part.exists() else 0
-        if have > size:
+        if total is not None and have == total:
+            break
+        if total is not None and have > total:
             part.unlink()
             have = 0
-        if have == size:
-            break
         try:
             headers = {"User-Agent": f"AEGIS/{__version__}"}
             if have:
@@ -389,6 +403,7 @@ def download(file_id: str, size: int, dest: Path, progress=None, sleep=time.slee
                     raise DriveError("Google Drive が録画を渡してくれませんでした。" + by_hand, status=403)
                 if have and getattr(res, "status", 206) != 206:
                     have = 0  # 続きを返してくれなかったので、頭から受け取り直す
+                total = _total_size(res, have) or total
                 with open(part, "ab" if have else "wb") as f:
                     while True:
                         data = res.read(DOWNLOAD_CHUNK)
@@ -397,11 +412,23 @@ def download(file_id: str, size: int, dest: Path, progress=None, sleep=time.slee
                         f.write(data)
                         have += len(data)
                         if progress:
-                            progress(have, size)
+                            progress(have, total or size)
+            if total is None and have >= size:  # 大きさを教えてくれなかった。聞いていた分は届いたので、これで全部とする
+                total = have
             failures = 0
         except DriveError:
             raise
         except urllib.error.HTTPError as e:
+            if e.code == 416 and have:
+                if total is None:  # 「その先は無い」と言われた。大きさを聞けていないので、手元の分で全部とする
+                    total = have
+                    continue
+                # 手元の書きかけが、Drive のファイルより長い。頭から受け取り直す
+                part.unlink()
+                failures += 1
+                if failures >= DOWNLOAD_TRIES:
+                    raise DriveError("録画を受け取れませんでした（416）。" + by_hand, status=416) from e
+                continue
             if e.code in (403, 404):
                 raise DriveError("録画はもう残っていないか、受け取れなくなっています（保存は 3 日間です）。" + by_hand,
                                  status=e.code) from e

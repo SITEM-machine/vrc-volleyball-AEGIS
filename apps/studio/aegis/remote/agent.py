@@ -34,6 +34,8 @@ CLIENT_GONE_READY_MS = 5 * 60 * 1000  # 利用者の AEGIS が見に来なくな
 CLIENT_GONE_RECORDING_MS = 30 * 60 * 1000  # 同（録画中）。試合の途中で止めないよう長く待つ
 RELAY_LOST_LIMIT = 10 * 60.0  # 中継に届かないまま、撮影を終えるまで（録画していないとき）
 KEEP_SECONDS = 3 * 24 * 3600.0  # 録画サーバーに録画を残す長さ
+SETTLE_STABLE = 2.0  # 録画のファイルの大きさが、これだけ変わらなければ「書き終えた」とみなす（秒）
+SETTLE_LIMIT = 60.0
 HOUSEKEEPING_EVERY = 30 * 60.0  # 空いているあいだに片付け（Drive の古い録画を消す など）を行う間隔
 
 _ABANDON = "_abandon"
@@ -318,6 +320,7 @@ class Agent:
         """録画を中継に登録して、送り出しの待ち行列へ入れる。登録は先に済ませ、利用者に「あと 1 本ある」と見せる。"""
         if path is None:
             return
+        self._settle(path)
         try:
             if self.store is not None:
                 self.store.add(path)
@@ -330,6 +333,27 @@ class Agent:
             self._upload(sid, rid, path)
         else:
             self._uploads.put((sid, rid, path))
+
+    def _settle(self, path: Path) -> None:
+        """録画のファイルを OBS が書き終えるまで待つ。止めた直後は、まだ大きさが増えていることがある。
+
+        大きさが SETTLE_STABLE 秒のあいだ変わらなければ書き終えたとみなす。長くても SETTLE_LIMIT 秒で進む。
+        """
+        if self.inline:
+            return
+        end = self.clock() + SETTLE_LIMIT
+        last, since = -1, self.clock()
+        while self.clock() < end:
+            try:
+                size = path.stat().st_size
+            except OSError:
+                size = -1
+            if size != last:
+                last, since = size, self.clock()
+            elif size > 0 and self.clock() - since >= SETTLE_STABLE:
+                return
+            time.sleep(0.25)
+        log.warning("録画のファイルの大きさが落ち着きませんでした（そのまま進みます）: %s", path)
 
     def _upload(self, sid: str, rid: str, path: Path) -> None:
         try:
