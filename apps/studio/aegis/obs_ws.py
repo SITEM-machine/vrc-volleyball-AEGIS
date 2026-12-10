@@ -13,11 +13,17 @@ import json
 import os
 import socket
 import struct
+import time
 import uuid
 
 RPC_VERSION = 1
 # 録画の開始・停止の結果だけ受け取り、ほかのイベントは購読しない
 EVENT_SUBSCRIPTIONS = 0
+
+
+NOT_READY = 207  # OBS がまだ準備中（起動した直後）
+READY_TIMEOUT = 30.0
+READY_RETRY = 0.5
 
 
 class WsError(Exception):
@@ -154,18 +160,29 @@ class Obs:
             if msg.get("op") == op and (request_id is None or msg["d"].get("requestId") == request_id):
                 return msg
 
-    def request(self, kind: str, data: dict | None = None) -> dict:
-        """リクエストを 1 つ送り、成功なら responseData（無ければ {}）を返す。"""
-        rid = uuid.uuid4().hex
-        d = {"requestType": kind, "requestId": rid}
-        if data:
-            d["requestData"] = data
-        self.ws.send_text(json.dumps({"op": 6, "d": d}))
-        res = self._next(7, rid)["d"]
-        status = res.get("requestStatus", {})
-        if not status.get("result"):
+    def request(self, kind: str, data: dict | None = None, *, ready_timeout: float = READY_TIMEOUT,
+                sleep=time.sleep) -> dict:
+        """リクエストを 1 つ送り、成功なら responseData（無ければ {}）を返す。
+
+        OBS は起動した直後、つながっても中の準備が済むまで「まだ準備中」（207）と断る。そのあいだは少し待って
+        送り直す（起動してすぐ録画の準備に入る録画サーバーで起きた）。
+        """
+        waited = 0.0
+        while True:
+            rid = uuid.uuid4().hex
+            d = {"requestType": kind, "requestId": rid}
+            if data:
+                d["requestData"] = data
+            self.ws.send_text(json.dumps({"op": 6, "d": d}))
+            res = self._next(7, rid)["d"]
+            status = res.get("requestStatus", {})
+            if status.get("result"):
+                return res.get("responseData") or {}
+            if status.get("code") == NOT_READY and waited < ready_timeout:
+                sleep(READY_RETRY)
+                waited += READY_RETRY
+                continue
             raise WsError(f"OBS が「{kind}」を断りました（{status.get('code')} {status.get('comment', '')}）。")
-        return res.get("responseData") or {}
 
     def close(self) -> None:
         self.ws.close()
