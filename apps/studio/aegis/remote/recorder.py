@@ -33,7 +33,7 @@ from pathlib import Path
 from .. import capture
 from ..capture import OK, WARN, Report
 from ..paths import bundle_dir
-from . import camera_open, relay, vrc_launch, vrc_log
+from . import camera_open, relay, vrc_launch, vrc_log, vrc_status
 
 log = logging.getLogger(__name__)
 
@@ -102,13 +102,13 @@ class Recorder:
     """録画係の 1 件の仕事。どの操作も同時には 1 つだけ走る（finish と cancel は prepare の途中でも呼べる）。
 
     session（capture.Session）、game（VRChat の起動・終了。既定は vrc_launch）、camera（カメラを開く関数）、
-    tail（vrc_log.Tail を作る関数）、時計（clock は経過時間、now は UTC の今）はテストで差し替える。
+    status（VRChat のステータスの色を変える関数）、tail（vrc_log.Tail を作る関数）、時計（clock は経過時間、now は UTC の今）はテストで差し替える。
     """
 
     def __init__(self, session: capture.Session | None = None, game=vrc_launch, camera=camera_open.open_camera,
                  tail=vrc_log.Tail, clock=time.monotonic, now=None, sleep=time.sleep,
                  ready_limit: float = READY_LIMIT, invite_timeout: float = INVITE_TIMEOUT, watchdog: bool = True,
-                 world: str = vrc_launch.VOLLEYBALL_WORLD):
+                 world: str = vrc_launch.VOLLEYBALL_WORLD, status=vrc_status.set_status):
         self.session = session or capture.Session()
         self.game = game
         self.camera = camera
@@ -119,7 +119,9 @@ class Recorder:
         self.ready_limit = ready_limit
         self.invite_timeout = invite_timeout
         self.world = world  # 撮れるワールド。ほかのワールドからの招待は、コートが無く撮れないので受けない
+        self.status = status
         self.last_saved: Path | None = None
+        self._busy_shown = False  # ステータスをオレンジにしたまま（撮影を終えるときに緑へ戻す）
         self._state = IDLE
         self._ready_since = 0.0
         self._progress = lambda _text: None
@@ -192,6 +194,8 @@ class Recorder:
             report.add(OK, f"{invite.sender_name} さんの招待を受けました（{invite.world_name or '行き先'}）")
         assert location is not None
         if self.game.running():
+            self._show_busy(report)  # 移る前に。色はアカウントに残るので、起動し直しても変わらない
+            self._check_cancel()
             self._say("VRChat を終了しています（行き先を指定して起動し直すため）")
             if not self.game.quit():
                 raise RecorderError("VRChat が終了しませんでした。VRChat の画面に確認が出ていないか見てください。")
@@ -217,6 +221,25 @@ class Recorder:
         report.lines += prep.lines
         report.camera_ok, report.test_ok = prep.camera_ok, prep.test_ok
         return report
+
+    def _show_busy(self, report: Report) -> None:
+        """撮影に入るしるしに、ステータスをオレンジ（きいてみてね）にする。できなくても撮影は続ける。"""
+        self._say("VRChat のステータスをオレンジ（きいてみてね）にしています")
+        self._busy_shown = True  # 途中で失敗しても変わっているかもしれないので、終えるときに緑を確かめる
+        if self.status(vrc_status.ASK):
+            report.add(OK, "VRChat のステータスをオレンジ（きいてみてね）にしました")
+        else:
+            report.add(WARN, "VRChat のステータスをオレンジにできませんでした（撮影は続けます）")
+
+    def _show_free(self, report: Report) -> None:
+        """オレンジにしていたら、VRChat を閉じる前に緑（オンライン）へ戻す。"""
+        if not self._busy_shown:
+            return
+        if self.status(vrc_status.ACTIVE):
+            self._busy_shown = False
+            report.add(OK, "VRChat のステータスを緑（オンライン）に戻しました")
+        else:  # 次の撮影を終えるときにもう一度戻す
+            report.add(WARN, "VRChat のステータスを緑に戻せませんでした。録画アカウントの色を確かめてください")
 
     def _wait_invite(self, inviter: str) -> vrc_log.Notification:
         since = self.now() - timedelta(seconds=INVITE_GRACE)
@@ -294,6 +317,7 @@ class Recorder:
         if saved is not None:
             self.last_saved = saved
         if self.game.running():
+            self._show_free(report)
             if self.game.quit():
                 report.add(OK, "VRChat を終了しました")
             else:
