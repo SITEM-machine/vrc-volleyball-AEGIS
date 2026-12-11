@@ -5,6 +5,7 @@ from aegis.analyze import (
     classify_rally,
     contact_candidates,
     find_serve,
+    from_serving_team,
     is_serve_miss,
     label_plays,
     separate_repeats,
@@ -307,3 +308,13 @@ def test_old_receive_after_a_spike_becomes_a_dig():
              {"frame": 70, "kind": "attack"}, {"frame": 90, "kind": "receive"}]
     name_digs(plays)
     assert [p["kind"] for p in plays] == ["serve", "receive", "toss", "attack", "dig"]
+
+
+def test_without_a_found_serve_the_rally_starts_from_the_serving_team():
+    # サーブが見つからなかった。前のラリーのあとで青がボールを渡し合い、赤のサーバーがボールをついてから打った
+    contacts = [_c(0, 2, L), _c(30, 1, L), _c(200, 5, R), _c(260, 5, R), _c(320, 4, R), _c(400, 3, L)]
+    kept = from_serving_team(contacts, "red")
+    assert [c[0] for c in kept] == [320, 400]
+    assert kinds(label_plays(kept)) == [("serve", "red-1"), ("receive", "blue-4")]
+    # サーブ側の接触が無ければ、そのまま
+    assert from_serving_team(contacts[:2], "red") == contacts[:2]

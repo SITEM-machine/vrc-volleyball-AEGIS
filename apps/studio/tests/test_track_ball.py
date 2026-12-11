@@ -2,7 +2,7 @@
 import cv2
 import numpy as np
 
-from aegis import detect
+from aegis import analyze, detect
 from aegis.analyze import static_balls, track_ball
 
 N = 600
@@ -114,3 +114,48 @@ def test_red_stick_on_white_line_is_not_a_ball():
         cv2.line(img, (1000, 300), (1000, 500), (255, 255, 255), 3)  # 白線
         cv2.line(img, (970, 420), (1030, 380), (40, 30, 200), 3)  # 赤い棒
     assert detect._ball_candidates(_frame_with(stick)) == []
+
+
+def test_green_parts_of_an_avatar_are_not_tracked_as_the_ball():
+    # 緑の服・飾りのアバター（blue-3）の近くに、その人といっしょに動く緑の候補が試合中ずっと写る。
+    # 試合のボールはそこから離れた所を動いている。ボールはアバターに張り付かず、試合のボールを追う
+    n = 1200
+    players = np.full((n, 8, 2), np.nan, np.float32)
+    walk = lambda f: (400.0 + 100 * np.sin(f / 50), 300.0 + 0.1 * f)  # noqa: E731
+    rows = []
+    for f in range(n):
+        px, py = walk(f)
+        players[f, 2] = (px, py)
+        rows.append((f, px + 30.0, py - 35.0, 600.0, 0, 0, 1.0))  # アバターの緑（大きい）
+        rows.append((f, px - 20.0, py - 40.0, 300.0, 0, 0, 1.0))
+        rows.append((f, 1200.0 + 300 * np.sin(f / 40), 600.0, 150.0, 0, 0, 1.0))  # 試合のボール
+    b = np.array(rows, np.float32)
+    att = analyze.attached_balls(b, players, 30.0)
+    assert att[b[:, 3] >= 300].all() and not att[b[:, 3] == 150].any()
+    ball = track_ball(b, n, 30.0, players)
+    assert np.nanmax(np.abs(ball[:, 1] - 600.0)) < 1
+
+
+def test_ball_held_before_the_serve_is_still_tracked():
+    # サーバーが 13 秒ボールを持ってついてから打つ。持っているあいだもボールは外さない
+    n = 1500
+    players = np.full((n, 8, 2), np.nan, np.float32)
+    players[:, 4] = (1700.0, 400.0)
+    rows = []
+    for f in range(n):
+        x, y = (1700.0 + 20, 400.0 - 10) if f < 390 else (1720.0 - 8 * (f - 390), 390.0)
+        if x > 0:
+            rows.append((f, x, y, 150.0, 0, 0, 1.0))
+    b = np.array(rows, np.float32)
+    assert not analyze.attached_balls(b, players, 30.0).any()
+
+
+def test_ball_near_the_carrier_with_a_trail_is_kept():
+    n = 1200
+    players = np.full((n, 8, 2), np.nan, np.float32)
+    players[:, 0] = (500.0, 500.0)
+    rows = [(f, 530.0, 500.0, 600.0, 0, 0, 1.0) for f in range(n)]
+    rows.append((600, 480.0, 520.0, 150.0, 0, 300, 1.0))  # その人が触れた試合のボール（赤のトレイル）
+    b = np.array(rows, np.float32)
+    att = analyze.attached_balls(b, players, 30.0)
+    assert att[:-1].all() and not att[-1]

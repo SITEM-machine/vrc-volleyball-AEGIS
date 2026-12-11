@@ -236,20 +236,23 @@ class MatchCard(Card):
         m = self.m
         if QMessageBox.question(self, "ラリーと得点の判定だけやり直す", "ラリー・プレー・決まり手を作り直します。\n手で直した内容は消えます。よろしいですか？") != QMessageBox.StandardButton.Yes:
             return
-        if m.rallies_path.exists():
-            m.rallies_path.unlink()
-        self.win.queue.enqueue(m, front=True)
+        def prepare():
+            if m.rallies_path.exists():
+                m.rallies_path.unlink()
+
+        self.win.queue.redo(m, prepare)
 
     def _redo_all(self):
         m = self.m
         if QMessageBox.question(self, "最初から解析し直す", "映像の読み取りからやり直します（時間がかかります）。\n手で直した内容も消えます。よろしいですか？") != QMessageBox.StandardButton.Yes:
             return
-        self.win.queue.stop(m)
-        shutil.rmtree(m.work_dir, ignore_errors=True)
-        for p in (m.tracks_path, m.rallies_path):
-            if p.exists():
-                p.unlink()
-        self.win.queue.enqueue(m, front=True)
+        def prepare():
+            shutil.rmtree(m.work_dir, ignore_errors=True)
+            for p in (m.tracks_path, m.rallies_path):
+                if p.exists():
+                    p.unlink()
+
+        self.win.queue.redo(m, prepare)
 
     def _delete(self):
         m = self.m
