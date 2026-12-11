@@ -32,7 +32,7 @@ from .review import ReviewPage
 from .capture import CapturePage
 from .setup import SetupPage
 from .status import Item, StatusStrip, SweepBar
-from .tutorial import TutorialPage
+from .tutorial import TutorialPage, needs_local_setup
 from .video import VideoReader
 from .widgets import VideoView, fmt_time
 
@@ -987,10 +987,11 @@ class MainWindow(QMainWindow):
         motion.switch(self.stack, self.capture_page)
 
     def finish_tutorial(self):
-        """チュートリアルを終えたあと。撮影の準備が済んでいなければその画面へ、済んでいればホームへ。
+        """チュートリアルを終えたあと。この PC で録画する人で撮影の準備が済んでいなければその画面へ、
+        それ以外はホームへ（録画サーバーに頼むなら、この PC の撮影の準備は要らない。ADR 0233）。
         「使い方」をもう一度見る場所の案内は、ホームに来たときに出す。"""
         self._tutorial_hint_pending = True
-        if obs.readiness().remaining:
+        if needs_local_setup():
             self.show_setup("home")
         else:
             self.show_home()

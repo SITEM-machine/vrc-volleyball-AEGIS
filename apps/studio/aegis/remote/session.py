@@ -52,6 +52,11 @@ def configured() -> bool:
     return bool(saved_code() and saved_name())
 
 
+def use_server() -> bool:
+    """録画を録画サーバーに頼むか。一度も選んでいなければ頼む（ADR 0233）。中継が無ければ頼めない。"""
+    return relay.relay_enabled() and settings.flag(KEY_USE, True)
+
+
 @dataclass(frozen=True)
 class Receiving:
     """受け取りの今。録画サーバーが上げている途中のものも数える。"""
