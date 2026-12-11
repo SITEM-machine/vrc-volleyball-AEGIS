@@ -32,6 +32,7 @@ class AnalysisQueue(QObject):
         self._thread: threading.Thread | None = None
         self._closing = False
         self._paused = False
+        self._redo: dict[str, object] = {}  # やり直す試合のフォルダ → 始める直前に呼ぶ片付け（redo）
 
     @property
     def current(self) -> Match | None:
@@ -50,6 +51,21 @@ class AnalysisQueue(QObject):
                 self._queue.append(m)
         self.changed.emit(str(m.folder))
         self._kick()
+
+    def redo(self, m: Match, prepare) -> None:
+        """m を解析し直す。prepare（前の結果を消す片付け）は、m の解析が走っていない時に解析のスレッドで呼ぶ。
+
+        解析中の試合をそのまま消して入れ直すと、走っている解析が消したあとへ前の結果を書き戻し、
+        入れ直しも「解析中」として断られて、やり直しが黙って行われない。走っていれば止めて、終わってから
+        片付けて先頭へ入れ直す。
+        """
+        with self._lock:
+            self._redo[str(m.folder)] = prepare
+            if self._current and self._current.folder == m.folder:
+                self._stop.set()
+                return
+            self._queue = [q for q in self._queue if q.folder != m.folder]
+        self.enqueue(m, front=True)
 
     def stop(self, m: Match) -> None:
         with self._lock:
@@ -132,7 +148,10 @@ class AnalysisQueue(QObject):
                 m = self._queue.pop(0)
                 self._current = m
                 self._stop.clear()
+                prepare = self._redo.pop(str(m.folder), None)
             try:
+                if prepare is not None:
+                    prepare()
                 self._process(m)
             except InterruptedError:
                 if self._closing:  # アプリを閉じるための中断。状態はそのままにして次の起動で続ける
@@ -147,6 +166,12 @@ class AnalysisQueue(QObject):
             except Exception as e:  # noqa: BLE001
                 m.set_analysis("error", message=explain(e))
                 log.exception("解析に失敗: %s", m.folder)
+            with self._lock:
+                again = str(m.folder) in self._redo and not self._closing
+                if again:  # 走っているあいだに「やり直す」が押された。片付けてから先頭で解析し直す
+                    m.set_analysis("pending", message=PAUSED_MESSAGE if self._paused else "")
+                    if all(q.folder != m.folder for q in self._queue):
+                        self._queue.insert(0, m)
             self.changed.emit(str(m.folder))
 
     def _process(self, m: Match) -> None:

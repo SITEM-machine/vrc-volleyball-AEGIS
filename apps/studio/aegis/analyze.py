@@ -31,6 +31,12 @@ WEAK_TOL = 20.0  # 赤と白だけの（弱い）候補は、前の動きから�
 STATIC_CELL = 6.0
 STATIC_WIN = 150  # 5 秒。サーブの前にボールを持って立つ時間より十分長く
 STATIC_FILL = 0.9
+# 人にくっついたまま動く候補（緑の服・髪・飾りのアバターの一部）も追わない。前後 ATTACH_WIN コマのうち、その人が
+# 写っていたフレームの ATTACH_FILL 以上で、足元円の中心から ATTACH_PX 以内に候補があるもの。
+# ただしトレイルが見えている候補は、飛んでいる試合のボールなので残す（その人が触れたところ）
+ATTACH_PX = 70.0
+ATTACH_WIN = 450  # 15 秒。サーブの前にボールを持ってつく時間（長いと 13 秒ほど）より十分長く
+ATTACH_FILL = 0.75  # サーブの直前（ボールを持っていた後）でも 0.6 ほどなので、トスは外れない
 # 接触
 VEL_WIN = 5
 CONTACT_ANGLE = 35.0  # 向きの変化（度）
@@ -82,11 +88,50 @@ def static_balls(balls: np.ndarray, n: int, fps: float = BASE_FPS) -> np.ndarray
     return out
 
 
-def track_ball(balls: np.ndarray, n: int, fps: float = BASE_FPS) -> np.ndarray:
+def attached_balls(balls: np.ndarray, players: np.ndarray | None, fps: float = BASE_FPS) -> np.ndarray:
+    """検出の各行が、人にくっついたまま動く候補（アバターの緑の服・髪・飾りなど）かどうか。
+
+    ボールの色に似た緑のアバターがいると、見下ろしにはその人といっしょに動く候補が試合中ずっと写る。
+    緑の候補は赤と白だけの候補より先に採るので、これを追いはじめると試合のボールへ戻れず、
+    ラリーのプレーがすべてその人の「触球」になる。
+    前後 ATTACH_WIN コマ（その人が写っていたフレーム）のうち ATTACH_FILL 以上で、その人の足元円の中心から
+    ATTACH_PX 以内に候補があれば、そのあいだのその人の近くの候補を外す。サーブの前にボールを持ってつくのは
+    長くても十数秒なので外れない。トレイルの見える候補（飛んでいる試合のボール）は残す。
+    """
+    out = np.zeros(len(balls), bool)
+    if len(balls) == 0 or players is None or len(players) == 0:
+        return out
+    n, slots = players.shape[0], players.shape[1]
+    fr = balls[:, 0].astype(np.int64)
+    ok = (fr >= 0) & (fr < n)
+    f = np.clip(fr, 0, n - 1)
+    d = np.hypot(players[f, :, 0] - balls[:, 1, None], players[f, :, 1] - balls[:, 2, None])
+    near = np.where(np.isnan(d), np.inf, d) <= ATTACH_PX  # (行, 人)
+    near &= ok[:, None]
+    has = np.zeros((n, slots), bool)
+    for s in range(slots):
+        has[f[near[:, s]], s] = True
+    seen = ~np.isnan(players[:, :, 0])
+    win = frames(ATTACH_WIN, fps)
+    c_has = np.vstack([np.zeros((1, slots), np.int64), np.cumsum(has, axis=0)])
+    c_seen = np.vstack([np.zeros((1, slots), np.int64), np.cumsum(seen, axis=0)])
+    # 映像の端では窓を内側へずらす（縮めると、試合のはじめにボールを持って立つ数秒でも割合が大きくなる）
+    lo = np.clip(np.arange(n) - win, 0, max(0, n - (2 * win + 1)))
+    hi = np.minimum(n, lo + 2 * win + 1)
+    n_has = c_has[hi] - c_has[lo]
+    n_seen = c_seen[hi] - c_seen[lo]
+    carry = (n_seen >= win) & (n_has >= ATTACH_FILL * n_seen)  # (フレーム, 人)
+    out = (near & carry[f]).any(axis=1)
+    if balls.shape[1] >= 6:
+        out &= ~((balls[:, 4] >= TRAIL_MIN) | (balls[:, 5] >= TRAIL_MIN))
+    return out
+
+
+def track_ball(balls: np.ndarray, n: int, fps: float = BASE_FPS, players: np.ndarray | None = None) -> np.ndarray:
     out = np.full((n, 2), np.nan, np.float32)
     if len(balls) == 0:
         return out
-    balls = balls[~static_balls(balls, n, fps)]
+    balls = balls[~static_balls(balls, n, fps) & ~attached_balls(balls, players, fps)]
     if len(balls) == 0:
         return out
     order = np.argsort(balls[:, 0], kind="stable")
@@ -579,6 +624,21 @@ def is_serve_miss(plays: list[dict], scorer: str | None) -> bool:
     return scorer != serving and all(p["team"] == serving for p in plays)
 
 
+def from_serving_team(contacts: list[tuple], serving: str) -> list[tuple]:
+    """サーブが見つからなかったラリーの接触の列を、サーブ側のチームのサーブから始まるように切る。
+
+    最初の接触をサーブにすると、前のラリーのあとでボールを渡し合った動き（レシーブ側の人のことも多い）や、
+    サーブの前にボールをつく動きがサーブになる。サーブ側の最初の接触より前は捨て、そこから続くサーブ側の
+    接触のうち最後（相手へ渡る直前）をサーブにする。サーブ側の接触が無ければそのまま返す。
+    """
+    i = next((k for k, c in enumerate(contacts) if _team(c[1]) == serving), None)
+    if i is None:
+        return contacts
+    while i + 1 < len(contacts) and _team(contacts[i + 1][1]) == serving:
+        i += 1
+    return contacts[i:]
+
+
 def classify_rally(
     players: np.ndarray,
     ball: np.ndarray,
@@ -589,10 +649,12 @@ def classify_rally(
     server: int | None = None,
     fps: float = BASE_FPS,
     trail: np.ndarray | None = None,
+    serving: str | None = None,
 ) -> tuple[list[dict], str, str | None]:
     """プレーの列と、結末（種類・選手）を返す。serve より前の動きはプレーにしない。
 
     serve と server があれば、serve のフレームの接触をサーバーのサーブにする。
+    serve が無く serving（サーブ側のチーム）が分かっていれば、サーブ側の接触から始める（from_serving_team）。
     trail（フレームごとのトレイルの色）があれば、色が相手チームの色に変わったところも、
     そのチームの一番近い人の接触にする。
     """
@@ -640,7 +702,10 @@ def classify_rally(
     contacts = separate_repeats(players, ball, [contacts[i] for i in order], [hints[i] for i in order], fps)
     contacts = [(*c, _foot_u(players, c[0], c[1]) if c[1] is not None else None) for c in contacts]
 
-    plays = label_plays([c for c in contacts if c[1] is not None], fps)
+    known = [c for c in contacts if c[1] is not None]
+    if serve is None and serving is not None:
+        known = from_serving_team(known, serving)
+    plays = label_plays(known, fps)
 
     if is_serve_miss(plays, scorer):
         # ネットを越えずに失点したサーブ。そのあと味方が触っても、ラリーはサーブミスで終わり
@@ -716,7 +781,9 @@ def build_rallies(
         else:
             start = prev + no_serve - before_serve
         start = min(max(start, prev + after_point), end - 1)
-        plays, outcome, who = classify_rally(players, ball, start, end, p.team, serve, server, fps, trail)
+        if form is not None:
+            serving = "blue" if form.serving == 0 else "red"
+        plays, outcome, who = classify_rally(players, ball, start, end, p.team, serve, server, fps, trail, serving)
         rallies.append({
             "id": uuid.uuid4().hex[:10], "set": p.set_index, "start": int(start), "end": int(end),
             "scorer": p.team, "outcome": outcome, "outcome_player": who,
@@ -735,7 +802,7 @@ def analyze(detections_path, tracks_out, n_frames: int | None = None, fps: float
     points, sets = extract_points(scores, fps)
     spans = rally_spans(points, sets)
     players, _ = track_players(d["circles"], d["feats"], n, [s.start for s in sets], spans, fps)
-    ball = track_ball(d["balls"], n, fps)
+    ball = track_ball(d["balls"], n, fps, players)
     np.savez_compressed(tracks_out, players=players, ball=ball)
     formations = {sp.end: f for sp in spans if (f := find_formation(players, sp, fps)) is not None}
     trail = ball_trail(d["balls"], ball)

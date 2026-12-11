@@ -262,3 +262,51 @@ def test_late_obs_status_right_after_start_or_stop_does_not_flip_the_lock(qapp, 
     page._finished("poll", capture.Status(True, True, True, 40_000), None)
     assert q.paused and flips == ["pause", "resume", "pause"]
     page.shutdown()
+
+
+def test_redo_while_analyzing_waits_for_the_run_then_starts_again(match, monkeypatch):
+    """解析中に「最初から解析し直す」を押したら、走っている解析を止め、片付けてから先頭で解析し直す。
+
+    片付け（前の結果を消す）は走っている解析が終わってから行い、やり直しが断られて黙って消えない。
+    """
+    from aegis.ui import worker
+
+    runs, events = [], []
+    second_done = threading.Event()
+
+    def fake_detection(*a, should_stop, **kw):
+        runs.append("run")
+        if len(runs) == 1:
+            while not should_stop():
+                time.sleep(0.01)
+            events.append("first stopped")
+            raise InterruptedError
+        return "det"
+
+    monkeypatch.setattr(worker, "run_detection", fake_detection)
+    monkeypatch.setattr(worker, "analyze", lambda *a: {"rallies": []})
+    monkeypatch.setattr(Match, "load_tracks", lambda self: None)
+    monkeypatch.setattr(Match, "save_rallies", lambda self, r: second_done.set())
+
+    q = worker.AnalysisQueue()
+    q.enqueue(match)
+    _wait(lambda: runs)
+    q.redo(match, lambda: events.append("prepare"))
+    assert second_done.wait(5)
+    _wait(lambda: Match.load(match.folder).analysis.status == "done")
+    assert runs == ["run", "run"]
+    assert events == ["first stopped", "prepare"]
+
+
+def test_redo_of_a_waiting_match_prepares_and_runs_it(match, monkeypatch):
+    from aegis.ui import worker
+
+    events = []
+    monkeypatch.setattr(worker, "run_detection", lambda *a, **kw: events.append("run") or "det")
+    monkeypatch.setattr(worker, "analyze", lambda *a: {"rallies": []})
+    monkeypatch.setattr(Match, "load_tracks", lambda self: None)
+    monkeypatch.setattr(Match, "save_rallies", lambda self, r: None)
+    q = worker.AnalysisQueue()
+    q.redo(match, lambda: events.append("prepare"))
+    _wait(lambda: Match.load(match.folder).analysis.status == "done")
+    assert events == ["prepare", "run"]
