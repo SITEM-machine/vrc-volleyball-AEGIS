@@ -18,7 +18,7 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import (
-    QEasingCurve, QElapsedTimer, QEvent, QObject, QPointF, QRectF, Qt, QTimer, QVariantAnimation,
+    QCoreApplication, QEasingCurve, QElapsedTimer, QEvent, QObject, QPointF, QRectF, Qt, QTimer, QVariantAnimation,
 )
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QStackedWidget, QWidget
@@ -318,22 +318,33 @@ def sweep_phase(period_ms: int = 1600) -> float:
 
 # ---------------------------------------------------------------- 処理中の印
 
-class _Ticker(QObject):
-    """処理中の印を描き直す共有の時計。見えている印があり、演出を止めていないときだけ動く。"""
+class _Ticker:
+    """処理中の印を描き直す共有の時計。見えている印があり、演出を止めていないときだけ動く。
+
+    時計（QTimer）はアプリ（QApplication）の子にして、アプリと一緒に Qt が片付ける。モジュールの
+    変数に QObject を持たせると、終了時にアプリより後で消えて落ちることがある（Windows）。"""
 
     INTERVAL_MS = 33
 
     def __init__(self):
-        super().__init__()
         self._widgets: set[QWidget] = set()
         self._timer: QTimer | None = None
 
-    def _ensure_timer(self) -> QTimer:
-        if self._timer is None:
-            self._timer = QTimer(self)
-            self._timer.setInterval(self.INTERVAL_MS)
-            self._timer.timeout.connect(self._tick)
-        return self._timer
+    def _ensure_timer(self) -> QTimer | None:
+        if self._timer is not None:
+            try:
+                self._timer.isActive()
+                return self._timer
+            except RuntimeError:  # アプリと一緒に消えた
+                self._timer = None
+        app = QCoreApplication.instance()
+        if app is None:
+            return None
+        t = QTimer(app)
+        t.setInterval(self.INTERVAL_MS)
+        t.timeout.connect(self._tick)
+        self._timer = t
+        return t
 
     def add(self, w: QWidget) -> None:
         self._widgets.add(w)
@@ -344,17 +355,26 @@ class _Ticker(QObject):
         self.sync()
 
     def running(self) -> bool:
-        return self._timer is not None and self._timer.isActive()
+        try:
+            return self._timer is not None and self._timer.isActive()
+        except RuntimeError:
+            self._timer = None
+            return False
 
     def sync(self) -> None:
         want = bool(self._widgets) and enabled()
         if want and not self.running():
-            self._ensure_timer().start()
+            t = self._ensure_timer()
+            if t is not None:
+                t.start()
         elif not want and self.running():
             self._timer.stop()
         if not enabled():  # 止めた形で 1 度だけ描き直す
             for w in list(self._widgets):
-                w.update()
+                try:
+                    w.update()
+                except RuntimeError:
+                    self._widgets.discard(w)
 
     def _tick(self) -> None:
         for w in list(self._widgets):
@@ -362,6 +382,8 @@ class _Ticker(QObject):
                 w.update()
             except RuntimeError:  # もう消えている
                 self._widgets.discard(w)
+        if not self._widgets and self.running():
+            self._timer.stop()
 
 
 _ticker = _Ticker()
