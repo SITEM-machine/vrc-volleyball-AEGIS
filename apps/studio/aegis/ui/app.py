@@ -833,6 +833,7 @@ class _UpdateCheckThread(QThread):
 class _UpdateDownloadThread(QThread):
     progressed = Signal(int)
     failed = Signal(str)
+    noted = Signal(str)  # 回線が止まってつなぎ直している、など
 
     def __init__(self, release):
         super().__init__()
@@ -845,11 +846,14 @@ class _UpdateDownloadThread(QThread):
             self.progressed.emit(int(x * 1000))
             return not self.cancelled
         try:
-            self.path = update.download(self.release, progress)
+            self.path = update.download(self.release, progress, status=self.noted.emit)
         except InterruptedError:
             pass
         except update.UpdateError as e:
             self.failed.emit(str(e))
+        except Exception as e:  # noqa: BLE001 思わぬ失敗でも、進み具合の窓を出したまま止めない
+            logging.getLogger(__name__).exception("更新の受け取りで思わぬ失敗")
+            self.failed.emit(f"更新を落とせませんでした（{e}）")
 
 
 # ====================================================================== 本体
@@ -1112,6 +1116,7 @@ class MainWindow(QMainWindow):
             if r.size:
                 dlg.setLabelText(f"版 {r.version} を落としています…　{r.size * v / 1000 / 1e6:.0f} / {r.size / 1e6:.0f} MB")
         th.progressed.connect(progressed)
+        th.noted.connect(dlg.setLabelText)
         th.failed.connect(lambda msg: QMessageBox.warning(
             self, "最新版にする", f"{msg}\n\n右下の「v{r.version} に更新」から、もう一度やり直せます。"))
         th.finished.connect(lambda: self._install_update(th, dlg))
