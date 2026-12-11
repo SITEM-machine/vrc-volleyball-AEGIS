@@ -249,27 +249,39 @@ class Shooter:
         c._remote_lines = lines
         c.prep_log.begin("録画サーバーに撮影の準備を頼みます")
         c._show_log(True)
+        c.prep_log._t0 -= 12  # 頼んでから少したったところ（経過時間が 00:00 ばかりにならないように）
         c.prep_log.set_lines(lines)
         c._render()
+        self.wait(2500)  # 1 行ずつ打ち出し終えるまで
         self.shot("capture_remote_wait.png", capture_wait=c.prep_log)
         # 準備完了
         lines += [(capture.OK, "VRChat を起動して、招待されたインスタンスへ入っています"),
                   (capture.OK, "OBS を開いて、カメラの Spout とドリーを動かし、テスト撮影をしています"),
                   (capture.OK, "録画の準備ができました")]
         c._busy = None
+        c.prep_log._t0 -= 70
         c.prep_log.end(syslog.READY, "準備完了。② で録画を始められます", lines)
         c._set_status(capture.Status(True, True, False))
         c._render()
+        self.wait(2500)
         self.shot("capture_remote_ready.png", capture_ready=c.prep_log, capture_rec=c.rec)
         c._set_status(capture.Status(True, True, True, 83000))
         c._render()
+        from PySide6.QtWidgets import QScrollArea
+
+        bar = c.findChild(QScrollArea).verticalScrollBar()
+        self.wait(200)
+        bar.setValue(bar.maximum())  # ② と ③ が見えるところまで巻く（準備のログが残っているため）
         self.shot("capture_remote_recording.png", capture_rec=c.rec)
         # 止めた録画が届いているところ
         c.remote.saved = [self.rec]
         c.remote.receiving = lambda: session.Receiving(1, self.rec.name, 312 * 1024 ** 2, 486 * 1024 ** 2)
         c._set_status(capture.Status(True, True, False))
         c._render()
+        self.wait(200)
+        bar.setValue(bar.maximum())
         self.shot("capture_remote_saved.png", capture_receive=win.status, capture_end=c.end)
+        bar.setValue(0)
         c.remote.saved = []
         c._set_status(capture.Status(False, False, False))
         c._show_log(False)
@@ -286,6 +298,7 @@ class Shooter:
         c._choose_mode("local")
         c._set_status(capture.Status(False, False, False))
         c._render()
+        self.wait(500)  # 選び直したときに聞いた空き具合の返事を待ってから、使用中の見え方にする
         c._server_status(relay.ServerStatus(relay.BUSY, None), None)  # 録画サーバーが使用中で、この PC で撮るとき
         # 準備がまだのときに出る案内。撮ったあとは、準備が済んだ人の見え方にする
         c.refresh_setup()
