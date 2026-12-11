@@ -4,7 +4,9 @@
 - 同じ表示が MIN_STABLE フレーム続いたものだけを「見えた表示」として採用する。
 - 片方が 1 増えたら得点。2 増えたら、見落とした 1 点を仮に補う。
 - 両方 0 に戻ったら新しいセット。
-- それ以外（減る・大きく飛ぶ・両方増える）は起点だけ進めて得点にはしない。
+- 両方増えたときは起点だけ進めて得点にはしない。
+- 減った・大きく飛んだ表示は無視する。ただし RESYNC フレーム以上続いたら本当の表示とみなし、
+  起点だけそこへ進める（読み違いで起点が止まり、そのセットの残りの得点を全部落とさないため）。
 """
 from __future__ import annotations
 
@@ -17,6 +19,7 @@ from .timebase import BASE_FPS, frames
 # コマ数は 30fps での値。使うところで timebase で映像の fps に直す
 MIN_STABLE = 12  # 0.4 秒
 MAX_UNREAD = 45  # 1.5 秒。これより長く読めなければ区間を切る
+RESYNC = 180  # 6 秒。減った・大きく飛んだ表示がこれだけ続いたら、起点をそこへ合わせ直す
 
 
 @dataclass
@@ -75,6 +78,7 @@ def stable_reads(scores: np.ndarray, fps: float = BASE_FPS) -> list[tuple[int, i
 
 def extract_points(scores: np.ndarray, fps: float = BASE_FPS) -> tuple[list[Point], list[SetSpan]]:
     reads = stable_reads(scores, fps)
+    resync = frames(RESYNC, fps)
     points: list[Point] = []
     sets: list[SetSpan] = []
     if not reads:
@@ -82,7 +86,7 @@ def extract_points(scores: np.ndarray, fps: float = BASE_FPS) -> tuple[list[Poin
     set_index = 0
     set_start = 0
     base = (reads[0][2], reads[0][3])
-    for start, _end, b, r in reads[1:]:
+    for start, end, b, r in reads[1:]:
         if (b, r) == (0, 0) and base != (0, 0):
             sets.append(SetSpan(set_index, set_start, start - 1))
             set_index += 1
@@ -91,6 +95,8 @@ def extract_points(scores: np.ndarray, fps: float = BASE_FPS) -> tuple[list[Poin
             continue
         db, dr = b - base[0], r - base[1]
         if db < 0 or dr < 0 or db > 2 or dr > 2:
+            if end - start + 1 >= resync:
+                base = (b, r)  # 長く続いたので本当の表示。得点にはせず起点だけ合わせ直す
             continue  # 減った・大きく飛んだ表示は無視
         if db > 0 and dr > 0:
             base = (b, r)  # 両方増えたら得点にせず起点だけ進める

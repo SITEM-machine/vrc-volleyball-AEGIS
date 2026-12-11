@@ -44,6 +44,13 @@ def test_big_jumps_and_decreases_are_ignored():
     assert [(p.team, p.score) for p in pts] == [("red", (3, 4))]
 
 
+def test_long_lasting_jump_resyncs_base():
+    # 読めない間に何点も進み、そのあと読めた表示が続いたら、そこから数え直す
+    s = _timeline(((0, 1), 300), ((3, 4), 300), ((4, 4), 300), ((4, 5), 300))
+    pts, _ = extract_points(s)
+    assert [(p.team, p.score) for p in pts] == [("blue", (4, 4)), ("red", (4, 5))]
+
+
 def test_scores_recompute_per_set():
     rallies = [{"set": 0, "scorer": "blue"}, {"set": 0, "scorer": "red"}, {"set": 1, "scorer": "red"}]
     assert score_after(rallies) == [(1, 0), (1, 1), (0, 1)]
