@@ -151,7 +151,7 @@ class InquiryPage(QWidget):
         if strip is None:
             return
         from .status import Item
-        strip.set("inquiry", Item(text, icon="message-circle") if text else None)
+        strip.set("inquiry", Item(text, icon="message-circle", spin=True) if text else None)
 
     def _sent(self, s) -> None:
         box = QMessageBox(self)

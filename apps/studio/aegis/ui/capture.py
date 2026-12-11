@@ -632,7 +632,7 @@ class CapturePage(QWidget):
                        "押してください（最後に数秒のテスト撮影で映りを確かめます）",
             "start": "VRChat のドリーを再生してから、録画を始めています…",
             "stop": "録画を止めています…", "finish": "撮影を終えています…"}
-        self._show_status("capture", Item(doing[busy], icon="video") if busy in doing else None)
+        self._show_status("capture", Item(doing[busy], icon="video", spin=True) if busy in doing else None)
         self._set("prep", busy is None and not st.recording and not (remote and st.connected), self.b_prep.setEnabled)
         cancellable = remote and busy == "prepare" and not self._cancelling  # 招待を待つあいだなど、準備の途中でやめられる
         self._set("end", cancellable or (busy is None and (st.obs_running or (bool(saved) and not remote))),
@@ -688,7 +688,7 @@ class CapturePage(QWidget):
         rv = self.remote.receiving()
         if rv.name:
             return Item(f"録画を受け取っています　{fmt_size(rv.have)} / {fmt_size(rv.size)}",
-                        rv.have / rv.size if rv.size else None, icon="download")
+                        rv.have / rv.size if rv.size else None, icon="download", spin=True)
         if rv.failed:
             return Item(f"録画を受け取れませんでした。自動でやり直します（{rv.failed}）", icon="download", tone="warn")
         if rv.pending:

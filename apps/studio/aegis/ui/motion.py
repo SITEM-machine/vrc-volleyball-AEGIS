@@ -6,6 +6,9 @@
 - 通知（トースト）: 下の真ん中に小さく出して、数秒で消える。
 - 光らせる: 解析が終わったカードや、確認OKにしたラリーの枠を一瞬光らせる。
 - 数え上げ: 点数を 0 から数え上げて出す。
+- 処理中の印: 裏で処理が動いているあいだ、回る輪（Spinner）や、解析中の試合のサムネイルを上から下へ
+  なぞる光の帯（ScanOverlay）で「動いている」ことを見せる。数字（%）は出さない（進み具合は下端の帯だけ、ADR 0230）。
+  どれも 1 つの共有の時計（約 30 回／秒）で描き直し、見えている印が無いときは時計も止める。
 
 録画のあいだ（「試合を録画する」で録画中・始める／止める途中）は suspend() で止め、どの動きも
 すぐ最後の形にする。VRChat と OBS に力を回すため（ADR 0215 の軽量化を崩さない）。
@@ -15,9 +18,9 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import (
-    QEasingCurve, QElapsedTimer, QEvent, QObject, QPointF, QRectF, Qt, QTimer, QVariantAnimation,
+    QCoreApplication, QEasingCurve, QElapsedTimer, QEvent, QObject, QPointF, QRectF, Qt, QTimer, QVariantAnimation,
 )
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QStackedWidget, QWidget
 
 from . import icons, theme
@@ -31,9 +34,10 @@ _suspended = False
 
 
 def suspend(on: bool) -> None:
-    """録画のあいだは演出を止める（すぐ最後の形にする）。"""
+    """録画のあいだは演出を止める（すぐ最後の形にする）。処理中の印も止まった形で描き直す。"""
     global _suspended
     _suspended = bool(on)
+    _ticker.sync()
 
 
 def enabled() -> bool:
@@ -310,3 +314,183 @@ _clock.start()
 def sweep_phase(period_ms: int = 1600) -> float:
     """解析中のバーを流れる光の位置（0〜1）。作り直されたバーでも途切れないよう、時計で決める。"""
     return (_clock.elapsed() % period_ms) / period_ms
+
+
+# ---------------------------------------------------------------- 処理中の印
+
+class _Ticker:
+    """処理中の印を描き直す共有の時計。見えている印があり、演出を止めていないときだけ動く。
+
+    時計（QTimer）はアプリ（QApplication）の子にして、アプリと一緒に Qt が片付ける。モジュールの
+    変数に QObject を持たせると、終了時にアプリより後で消えて落ちることがある（Windows）。"""
+
+    INTERVAL_MS = 33
+
+    def __init__(self):
+        self._widgets: set[QWidget] = set()
+        self._timer: QTimer | None = None
+
+    def _ensure_timer(self) -> QTimer | None:
+        if self._timer is not None:
+            try:
+                self._timer.isActive()
+                return self._timer
+            except RuntimeError:  # アプリと一緒に消えた
+                self._timer = None
+        app = QCoreApplication.instance()
+        if app is None:
+            return None
+        t = QTimer(app)
+        t.setInterval(self.INTERVAL_MS)
+        t.timeout.connect(self._tick)
+        self._timer = t
+        return t
+
+    def add(self, w: QWidget) -> None:
+        self._widgets.add(w)
+        self.sync()
+
+    def remove(self, w: QWidget) -> None:
+        self._widgets.discard(w)
+        self.sync()
+
+    def running(self) -> bool:
+        try:
+            return self._timer is not None and self._timer.isActive()
+        except RuntimeError:
+            self._timer = None
+            return False
+
+    def sync(self) -> None:
+        want = bool(self._widgets) and enabled()
+        if want and not self.running():
+            t = self._ensure_timer()
+            if t is not None:
+                t.start()
+        elif not want and self.running():
+            self._timer.stop()
+        if not enabled():  # 止めた形で 1 度だけ描き直す
+            for w in list(self._widgets):
+                try:
+                    w.update()
+                except RuntimeError:
+                    self._widgets.discard(w)
+
+    def _tick(self) -> None:
+        for w in list(self._widgets):
+            try:
+                w.update()
+            except RuntimeError:  # もう消えている
+                self._widgets.discard(w)
+        if not self._widgets and self.running():
+            self._timer.stop()
+
+
+_ticker = _Ticker()
+
+
+def ticker_running() -> bool:
+    """処理中の印のための時計が動いているか（試験・録画中に止まっていることの確かめ用）。"""
+    return _ticker.running()
+
+
+class _Ticking(QWidget):
+    """見えているあいだだけ共有の時計に乗る部品。"""
+
+    def showEvent(self, e):
+        _ticker.add(self)
+        super().showEvent(e)
+
+    def hideEvent(self, e):
+        _ticker.remove(self)
+        super().hideEvent(e)
+
+
+def _phase(period_ms: int) -> float:
+    return sweep_phase(period_ms) if enabled() else 0.0
+
+
+class Spinner(_Ticking):
+    """回る輪。裏で処理が動いていることを示す。録画中は止まった形（4 分の 3 の弧）で描く。"""
+
+    PERIOD_MS = 900
+
+    def __init__(self, size: int = 14, color: str = theme.SIGNAL, track: str | None = None,
+                 parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setFixedSize(size, size)
+        self.color = QColor(color)
+        self.track = QColor(track) if track else theme.qcolor(color, 60)
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pw = max(1.6, self.width() / 7)
+        r = QRectF(self.rect()).adjusted(pw / 2 + 0.5, pw / 2 + 0.5, -pw / 2 - 0.5, -pw / 2 - 0.5)
+        p.setPen(QPen(self.track, pw))
+        p.drawEllipse(r)
+        pen = QPen(self.color, pw)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(pen)
+        if not enabled():
+            p.drawArc(r, 90 * 16, -270 * 16)
+            return
+        t = _phase(self.PERIOD_MS)
+        # 弧の長さも少し伸び縮みさせて、ただ回るより「働いている」感じにする
+        span = 70 + 160 * (0.5 - 0.5 * math.cos(2 * math.pi * sweep_phase(self.PERIOD_MS * 2)))
+        start = 90 - 360 * t
+        p.drawArc(r, int(start * 16), int(-span * 16))
+
+
+class ScanOverlay(_Ticking):
+    """解析中の試合のサムネイルに重ねる印。AEGIS の色の光の帯が上から下へなぞり、枠がゆっくり脈打つ。
+    録画中は帯を出さず、枠だけを止まった形で描く。"""
+
+    PERIOD_MS = 2200
+    PULSE_MS = 1600
+
+    def __init__(self, target: QWidget, radius: float = 10, color: str = theme.SIGNAL_BRIGHT):
+        super().__init__(target)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.radius = radius
+        self.color = QColor(color)
+        self.setGeometry(target.rect())
+        target.installEventFilter(self)
+
+    def eventFilter(self, obj, e):
+        if e.type() == QEvent.Type.Resize:
+            self.setGeometry(obj.rect())
+        return False
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect())
+        path = QPainterPath()
+        path.addRoundedRect(rect.adjusted(1, 1, -1, -1), self.radius, self.radius)
+        p.fillPath(path, theme.qcolor(theme.INK, 40))  # 少しだけ暗くして、光の帯を見やすくする
+        if enabled():
+            p.save()
+            p.setClipPath(path)
+            h = rect.height()
+            band = h * 0.45
+            y = -band + (h + band) * QEasingCurve(QEasingCurve.Type.InOutSine).valueForProgress(
+                _phase(self.PERIOD_MS))
+            g = QLinearGradient(0, y, 0, y + band)
+            g.setColorAt(0.0, theme.qcolor(self.color.name(), 0))
+            g.setColorAt(0.85, theme.qcolor(self.color.name(), 70))
+            g.setColorAt(1.0, theme.qcolor(self.color.name(), 0))
+            p.fillRect(QRectF(0, y, rect.width(), band), g)
+            p.setPen(QPen(theme.qcolor(self.color.name(), 230), 2))
+            p.drawLine(QPointF(0, y + band * 0.9), QPointF(rect.width(), y + band * 0.9))
+            p.restore()
+            a = 0.45 + 0.45 * (0.5 - 0.5 * math.cos(2 * math.pi * _phase(self.PULSE_MS)))
+        else:
+            a = 0.7
+        edge = QColor(self.color)
+        edge.setAlphaF(a)
+        p.setPen(QPen(edge, 2.5))
+        p.drawPath(path)
