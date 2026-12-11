@@ -46,7 +46,8 @@ def make(tmp_path, events=()):
     session = FakeSession(log)
     rec = recorder.Recorder(session=session, game=FakeGame(log), camera=camera(log),
                             tail=lambda from_end=True: FakeTail(batches), sleep=lambda s: None,
-                            now=lambda: invite().created_at, watchdog=False, world=LOCATION.split(":")[0])
+                            now=lambda: invite().created_at, watchdog=False, world=LOCATION.split(":")[0],
+                            status=lambda kind: log.append(f"status {kind}") or True)
     client = FakeClient()
     client.current = "s1"
     a = agent.Agent(client, service.RecorderForAgent(rec), agent.RecordingStore(tmp_path / "r.json"), inline=True)
@@ -77,7 +78,7 @@ def test_本物のRecorderで準備から終了まで(tmp_path, monkeypatch):
     step(a, client, "finish")
     assert client.states() == ["ready", "recording", "ready", "finished"]
     assert client.uploaded == [("s1", "r1", "match.mkv")]  # stop で上げた録画を、finish でもう一度は上げない
-    assert rec.state == recorder.IDLE and log[-2:] == ["session.finish", "quit"]
+    assert rec.state == recorder.IDLE and log[-3:] == ["session.finish", "status active", "quit"]
 
 
 def test_録画中に撮影終了すると_そのとき止めた録画を上げる(tmp_path, monkeypatch):

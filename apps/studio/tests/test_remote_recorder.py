@@ -104,11 +104,14 @@ def camera(log):
     return open_camera
 
 
-def make(events=(), running=True, **kw):
+def make(events=(), running=True, status_ok=True, **kw):
     log, clock = [], Clock()
     game = FakeGame(log, running=running)
     batches = [list(b) for b in events]
-    rec = recorder.Recorder(session=FakeSession(log), game=game, camera=camera(log),
+    def status(kind):
+        log.append(f"status {kind}")
+        return status_ok
+    rec = recorder.Recorder(session=FakeSession(log), game=game, camera=camera(log), status=status,
                             tail=lambda from_end=True: FakeTail(batches), clock=clock, now=lambda: NOW,
                             sleep=clock.sleep, watchdog=False, **{"world": LOCATION.split(":")[0], **kw})
     return rec, log, clock, game
@@ -149,7 +152,9 @@ def test_prepare_waits_for_the_inviter_then_relaunches_into_the_instance():
     said = []
     report = rec.prepare("ばれー太郎", progress=said.append)
     assert rec.state == READY
-    assert log == ["quit", ("launch", LOCATION), ("wait_joined", LOCATION), "camera", "session.prepare"]
+    assert log == ["status ask", "quit", ("launch", LOCATION), ("wait_joined", LOCATION), "camera",
+                   "session.prepare"]  # 移る前にオレンジ
+    assert (OK, "VRChat のステータスをオレンジ（きいてみてね）にしました") in report.lines
     assert report.lines[0] == (OK, "ばれー太郎 さんの招待を受けました（VRC Volleyball）")
     assert (OK, "VRC Volleyball に入りました（ほかに 1 人）") in report.lines
     assert report.test_ok is True
@@ -160,7 +165,7 @@ def test_prepare_waits_for_the_inviter_then_relaunches_into_the_instance():
 def test_prepare_launches_vrchat_to_receive_the_invite():
     rec, log, _, _ = make(events=[[invite()]], running=False)
     rec.prepare("ばれー太郎")
-    assert log[:3] == [("launch", None), "quit", ("launch", LOCATION)]
+    assert log[:4] == [("launch", None), "status ask", "quit", ("launch", LOCATION)]
 
 
 def test_prepare_into_given_instance_without_invite():
@@ -208,8 +213,8 @@ def test_record_stop_and_finish():
     rec.start()  # 何度でも撮れる
     report = rec.finish()
     assert rec.state == IDLE
-    assert log[-2:] == ["session.finish", "quit"]
-    assert report.lines == [(OK, "VRChat を終了しました")]
+    assert log[-3:] == ["session.finish", "status active", "quit"]  # 閉じる前に緑へ戻す
+    assert report.lines == [(OK, "VRChat のステータスを緑（オンライン）に戻しました"), (OK, "VRChat を終了しました")]
     assert not game.running()
 
 
@@ -221,6 +226,36 @@ def test_finish_reports_vrchat_that_does_not_quit():
     assert rec.state == IDLE
 
 
+# ------------------------------------------------------------------ ステータスの色
+
+def test_status_failure_does_not_stop_the_shoot():
+    rec, log, _, _ = make(events=[[invite()]], status_ok=False)
+    report = rec.prepare("ばれー太郎")
+    assert rec.state == READY and report.test_ok is True
+    assert ("warn", "VRChat のステータスをオレンジにできませんでした（撮影は続けます）") in report.lines
+    lines = rec.finish().lines  # 変わっていたかもしれないので、終えるときは緑を確かめに行く
+    assert log[-2:] == ["status active", "quit"]
+    assert lines[0][0] == "warn" and "緑に戻せませんでした" in lines[0][1]
+
+
+def test_finish_without_orange_leaves_the_status_alone():
+    rec, log, _, _ = make(events=[], invite_timeout=60)
+    with pytest.raises(recorder.RecorderError):
+        rec.prepare("ばれー太郎")  # 招待が来なかった＝オレンジにしていない
+    rec.finish()
+    assert not any(str(x).startswith("status") for x in log)
+
+
+def test_cleanup_after_a_failed_prepare_turns_green_again():
+    rec, log, _, game = make(events=[[invite()]])
+    game.joined_error = vrc_launch.LaunchError("入れませんでした。")
+    with pytest.raises(recorder.RecorderError):
+        rec.prepare("ばれー太郎")
+    rec.finish()  # 準備に失敗したら、上位（agent）が片付けを呼ぶ
+    assert rec.state == IDLE
+    assert [x for x in log if str(x).startswith("status")] == ["status ask", "status active"]
+
+
 # ------------------------------------------------------------------ 30 分の時間切れ
 
 def test_ready_too_long_finishes_by_itself():
@@ -230,7 +265,7 @@ def test_ready_too_long_finishes_by_itself():
     assert rec.poll() is False and rec.state == READY
     clock.t += 1
     assert rec.poll() is True
-    assert rec.state == IDLE and log[-2:] == ["session.finish", "quit"]
+    assert rec.state == IDLE and log[-3:] == ["session.finish", "status active", "quit"]
 
 
 def test_recording_is_never_timed_out_and_stop_restarts_the_clock():
