@@ -7,10 +7,10 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit, QMainWindow,
-    QMenu, QMessageBox, QProgressDialog, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
+    QLabel, QMenu, QMessageBox, QProgressDialog, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from .. import __version__
@@ -31,7 +31,7 @@ from .inquiry import InquiryPage
 from .review import ReviewPage
 from .capture import CapturePage
 from .setup import SetupPage
-from .status import Item, StatusStrip
+from .status import Item, StatusStrip, SweepBar
 from .tutorial import TutorialPage
 from .video import VideoReader
 from .widgets import VideoView, fmt_time
@@ -81,6 +81,20 @@ def _status_chip(m: Match) -> tuple[str, str, str] | None:
     return "確認済み", "white", theme.GREEN
 
 
+def _busy_chip(text: str, fg: str, bg: str) -> QFrame:
+    """回る輪の付いた札（解析中）。"""
+    f = QFrame()
+    f.setObjectName("busyChip")
+    f.setStyleSheet(f"QFrame#busyChip {{ background: {bg}; border-radius: 10px; }}"
+                    f"QFrame#busyChip QLabel {{ color: {fg}; background: transparent; font-size: 12px; font-weight: 700; }}")
+    lay = QHBoxLayout(f)
+    lay.setContentsMargins(7, 3, 10, 3)
+    lay.setSpacing(5)
+    lay.addWidget(motion.Spinner(11, fg, theme.qcolor(fg, 80).name(QColor.NameFormat.HexArgb)))
+    lay.addWidget(QLabel(text))
+    return f
+
+
 # ====================================================================== ホーム
 
 VIDEO_LABEL = {"copy": "AEGIS に取り込んだ動画", "source": "取り込む前の元の録画"}
@@ -103,12 +117,17 @@ class MatchCard(Card):
         self.thumb.setStyleSheet(f"background: {theme.LINE}; border-radius: 10px; color: {theme.SUB};")
         self.thumb.setPixmap(icons.pixmap("volleyball", theme.SUB, 44))
         lay.addWidget(self.thumb)
+        # 解析中は、サムネイルを光の帯がなぞり、札の輪が回る（動いていることを見せる。% は下端の帯だけ）
+        self.scan = motion.ScanOverlay(self.thumb) if m.analysis.status in ("detecting", "analyzing") else None
         chip = _status_chip(m)
         if chip:
             text, fg, bg = chip
-            self.chip = label(text, "chip")
+            if self.scan is not None:
+                self.chip = _busy_chip(text, fg, bg)
+            else:
+                self.chip = label(text, "chip")
+                self.chip.setStyleSheet(f"color: {fg}; background: {bg};")
             self.chip.setParent(self.thumb)
-            self.chip.setStyleSheet(f"color: {fg}; background: {bg};")
             self.chip.adjustSize()
             self.chip.move(10, 10)
         row = QHBoxLayout()
@@ -768,6 +787,7 @@ class ImportPage(QWidget):
         dlg.setWindowTitle("取り込み")
         dlg.setWindowModality(Qt.WindowModality.WindowModal)
         dlg.setMinimumDuration(0)
+        dlg.setBar(SweepBar(8))  # AEGIS の色で、光の筋が流れるバー（動いていることを見せる）
         dlg.setAutoClose(False)
         dlg.setAutoReset(False)
         dlg.canceled.connect(lambda: setattr(th, "cancelled", True))
@@ -918,9 +938,9 @@ class MainWindow(QMainWindow):
                                              icon="pause", tone="warn"))
         elif cur is not None and cur.analysis.status == "detecting":
             p = cur.analysis.progress
-            self.status.set("analysis", Item(f"「{cur.name}」を解析中　選手とボールを読んでいます {p * 100:.0f}%{more}", p))
+            self.status.set("analysis", Item(f"「{cur.name}」を解析中　選手とボールを読んでいます {p * 100:.0f}%{more}", p, spin=True))
         elif cur is not None:
-            self.status.set("analysis", Item(f"「{cur.name}」を解析中　ラリーをまとめています{more}", 1.0))
+            self.status.set("analysis", Item(f"「{cur.name}」を解析中　ラリーをまとめています{more}", 1.0, spin=True))
         elif waiting:
             self.status.set("analysis", Item(f"{waiting} 試合が解析の順番待ち", icon="pause"))
         else:
@@ -1011,7 +1031,7 @@ class MainWindow(QMainWindow):
         if manual:
             self._update_manual = True
             self.home.set_update_state("checking")
-            self.status.set("update", Item("新しい版を探しています…", icon="rotate-cw"))
+            self.status.set("update", Item("新しい版を探しています…", icon="rotate-cw", spin=True))
         if self._update_thread is not None:
             return
         th = _UpdateCheckThread()
@@ -1079,6 +1099,7 @@ class MainWindow(QMainWindow):
         dlg.setWindowTitle("最新版にする")
         dlg.setWindowModality(Qt.WindowModality.WindowModal)
         dlg.setMinimumDuration(0)
+        dlg.setBar(SweepBar(8))  # AEGIS の色で、光の筋が流れるバー（動いていることを見せる）
         dlg.setAutoClose(False)
         dlg.setAutoReset(False)
         dlg.canceled.connect(lambda: setattr(th, "cancelled", True))

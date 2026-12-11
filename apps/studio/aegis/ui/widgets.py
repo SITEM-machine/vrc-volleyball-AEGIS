@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from .. import court
 from ..project import PLAYER_IDS
+from . import motion, theme
 
 TEAM_COLOR = {"blue": QColor(80, 120, 255), "red": QColor(240, 70, 70)}
 BALL_COLOR = QColor(255, 230, 40)
@@ -31,9 +32,13 @@ class VideoView(QWidget):
         self.show_overlay = True
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMinimumHeight(200)
+        # 映像が届くまでは、真ん中で輪を回す（読み込んでいることを見せる）
+        self._loading = motion.Spinner(26, theme.SIGNAL_BRIGHT, "#3A3F48", self)
 
     def set_image(self, img: QImage) -> None:
         self._img = img
+        if not self._loading.isHidden():
+            self._loading.hide()
         self._fit_height()
         self.update()
 
@@ -48,6 +53,8 @@ class VideoView(QWidget):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self._fit_height()
+        s = self._loading.width()
+        self._loading.move((self.width() - s) // 2, self.height() // 2 - s - 10)
 
     def _target(self) -> QRectF:
         if self._img is None:
@@ -65,7 +72,7 @@ class VideoView(QWidget):
         p.fillRect(self.rect(), QColor(20, 20, 24))
         if self._img is None:
             p.setPen(QColor(160, 160, 160))
-            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "映像を読み込み中…")
+            p.drawText(self.rect().adjusted(0, 24, 0, 24), Qt.AlignmentFlag.AlignCenter, "映像を読み込み中…")
             return
         t = self._target()
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)

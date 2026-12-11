@@ -72,6 +72,7 @@ class Item:
     progress: float | None = None  # 0〜1。None ならバーを出さない
     icon: str = "radio-tower"
     tone: str = "signal"  # signal（進行中）/ warn（やり直し中・休み中など、気にしてほしいもの）
+    spin: bool = False  # いま処理が動いている（印の代わりに回る輪を出す。待ち・休み・失敗では出さない）
 
 
 class _Entry(QWidget):
@@ -84,6 +85,9 @@ class _Entry(QWidget):
         self.ic = QLabel()
         self.ic.setFixedSize(14, 14)
         lay.addWidget(self.ic)
+        self.spinner = motion.Spinner(13)
+        self.spinner.setVisible(False)
+        lay.addWidget(self.spinner)
         self.tx = QLabel()
         self.tx.setStyleSheet(f"color: {theme.TEXT}; font-size: 12px;")
         lay.addWidget(self.tx)
@@ -99,6 +103,9 @@ class _Entry(QWidget):
         color = theme.WARN if it.tone == "warn" else theme.SIGNAL
         if old is None or (old.icon, old.tone) != (it.icon, it.tone):
             self.ic.setPixmap(icons.pixmap(it.icon, color, 14))
+        if old is None or old.spin != it.spin:
+            self.ic.setVisible(not it.spin)
+            self.spinner.setVisible(it.spin)
         self.tx.setText(it.text)
         self.setToolTip(it.text)
         self.bar.setVisible(it.progress is not None)
