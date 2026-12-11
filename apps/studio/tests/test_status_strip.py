@@ -77,6 +77,7 @@ def test_録画の受け取りは録画の枠ではなく下のステータス�
 
 def test_準備の途中の文も下のステータスに出す(win):
     p = win.capture_page
+    p._choose_mode("local")
     p._busy = "prepare"
     p._render()
     assert "準備しています" in win.status.text("capture")

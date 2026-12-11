@@ -5,7 +5,7 @@
 場面は自動では進めず、「次へ」で 1 つずつ進む（その人のペースで読めるように。自動で進むスライドは
 読み終える前に変わって慌てさせるため）。動画の場面だけは、その場で繰り返し流れる。
 チュートリアルの中には別の画面へ移るボタンを置かない（移ると戻ってきにくいため）。
-最後まで見終えると、撮影の準備が済んでいなければ「撮影の準備」へ、済んでいればホームへ進む。
+最後まで見終えるとホームへ進む（この PC で録画する人で撮影の準備が済んでいなければ「撮影の準備」へ）。
 とばしたときはボタンの名前どおりホームへ戻る。どちらも、ホームに来たときに「使い方」ボタンを吹き出しで指して、
 もう一度見る場所を知らせる。
 """
@@ -19,9 +19,15 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap, 
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from .. import obs, settings
+from ..remote import session as remote_session
 from .. import tutorial as content
 from . import icons, theme
 from .components import Card, PageHeader, button, label, page_root
+
+
+def needs_local_setup() -> bool:
+    """見終えたあと撮影の準備へ進むか。この PC で録画する人で、準備が済んでいないときだけ（ADR 0233）。"""
+    return not remote_session.use_server() and bool(obs.readiness().remaining)
 
 
 def _ease(x: float) -> float:
@@ -332,7 +338,7 @@ class TutorialPage(QWidget):
 
     @staticmethod
     def _finish_text() -> str:
-        return "撮影の準備へ進む" if obs.readiness().remaining else "ホームへ進む"
+        return "撮影の準備へ進む" if needs_local_setup() else "ホームへ進む"
 
     def _finish(self) -> None:
         """最後まで見終えた。撮影の準備が済んでいなければその画面へ、済んでいればホームへ進む。"""
