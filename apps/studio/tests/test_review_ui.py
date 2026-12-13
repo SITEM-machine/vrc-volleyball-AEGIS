@@ -358,3 +358,48 @@ def _pt(x, y):
     from PySide6.QtCore import QPoint
 
     return QPoint(x, y)
+
+
+def test_plays_flow_marks_playback_position(qapp, flags):
+    """プレーの流れに、いまの再生位置を出す。いちばん最近のプレーの枠をシアンで縁取り、
+    次のプレーへ向かう途中なら、あいだの矢印をシアンの再生の印にする。"""
+    page = _loaded(qapp)
+    page.data["rallies"][0]["plays"] = [
+        {"frame": 10, "kind": "serve", "player": "blue-1", "team": "blue", "x": 0.0, "y": 0.0},
+        {"frame": 40, "kind": "receive", "player": "red-1", "team": "red", "x": 0.0, "y": 0.0},
+        {"frame": 70, "kind": "toss", "player": "red-2", "team": "red", "x": 0.0, "y": 0.0},
+    ]
+    page._select(0, seek=False)
+    qapp.processEvents()
+    chips = page.plays_box.chips()
+
+    def now():
+        page._mark_now()
+        return [c.property("now") == "true" for c in chips], page._flow_now
+
+    page.cur = 5  # 最初のプレーより前
+    assert now() == ([False, False, False], None)
+    page.cur = 10  # サーブのその場面
+    assert now() == ([True, False, False], (0, False))
+    page.cur = 25  # サーブからレシーブへ向かう途中
+    assert now() == ([True, False, False], (0, True))
+    page.cur = 38  # レシーブの直前（3 コマ以内）はレシーブの場面
+    assert now() == ([False, True, False], (1, False))
+    page.cur = 90  # 最後のプレーのあと。矢印はないので途中ではない
+    assert now() == ([False, False, True], (2, False))
+    page.cur = 110  # ラリーの外
+    assert now() == ([False, False, False], None)
+
+
+def test_plays_flow_mark_follows_render(qapp, flags):
+    """再生で映像が進むと（_render）、プレーの流れの印も動く。"""
+    page = _loaded(qapp)
+    page.data["rallies"][0]["plays"] = [
+        {"frame": 10, "kind": "serve", "player": "blue-1", "team": "blue", "x": 0.0, "y": 0.0},
+        {"frame": 40, "kind": "receive", "player": "red-1", "team": "red", "x": 0.0, "y": 0.0},
+    ]
+    page._select(0, seek=False)
+    page.cur = 50
+    page._render()
+    assert page._flow_now == (1, False)
+    assert page.plays_box.chips()[1].property("now") == "true"
