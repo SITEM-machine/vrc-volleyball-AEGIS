@@ -16,7 +16,8 @@ from PySide6.QtWidgets import (
 
 from .. import ball_height, block, camera_layout, court, dig, grade, initial, settings, spike_height, under_net
 from ..analyze import ball_path, play_segment, score_after
-from ..project import OUTCOME_LABEL, PLAY_KINDS, PLAY_LABEL, PLAYER_IDS, Match, move_play
+from ..project import (OUTCOME_LABEL, PLAY_KINDS, PLAY_LABEL, PLAYER_IDS, Match, move_play, outcome_from_plays,
+                       outcome_to_plays)
 from . import motion, theme
 from .components import (
     Card, Choice, DragChip, GapCard, HelpMark, Thumbnailer, Timeline, bgr_to_pixmap, button, gap_tone, icon_label, label,
@@ -1344,13 +1345,13 @@ class ReviewPage(QWidget):
         r = self._rally()
         if r is None:
             return
-        r[key] = value
-        if key == "outcome" and r.get("outcome_player"):
-            # 決まり手を変えたら、選手が合わない側なら外す
-            scorer = r.get("scorer")
-            want = scorer if value != "miss" else ("red" if scorer == "blue" else "blue")
-            if team_of(r["outcome_player"]) != want:
-                r["outcome_player"] = None
+        if key in ("outcome", "outcome_player"):
+            # 決まり手を直したら、流れの該当するプレー（点を取った側の最後・ミスなら失点側の最後）も同じに直す
+            outcome_to_plays(r, key, value)
+        else:
+            r[key] = value
+            if key == "scorer":
+                outcome_from_plays(r)  # 点を取った側が変われば、決まり手が指すプレーも変わる
         self._save()
 
     def _play_menu(self, k: int):
@@ -1383,6 +1384,7 @@ class ReviewPage(QWidget):
             r["plays"][k].pop("under_net", None)
         if key == "player":
             r["plays"][k]["team"] = team_of(value)
+        outcome_from_plays(r)  # 決まり手は流れに合わせる
         self._save()
 
     def _move_play(self, src: int, dst: int):
@@ -1391,11 +1393,13 @@ class ReviewPage(QWidget):
         if r is None or not r.get("plays"):
             return
         r["plays"] = move_play(r["plays"], src, dst)
+        outcome_from_plays(r)
         self._save()
 
     def _delete_play(self, k: int):
         r = self._rally()
         del r["plays"][k]
+        outcome_from_plays(r)
         self._save()
 
     def _add_play(self):
@@ -1415,6 +1419,7 @@ class ReviewPage(QWidget):
         r["plays"].append({"frame": f, "kind": "touch", "player": pid, "team": team_of(pid), "x": x, "y": y,
                            "by_hand": True})
         r["plays"].sort(key=lambda p: p["frame"])
+        outcome_from_plays(r)
         self._save()
 
     def _toggle_done(self):

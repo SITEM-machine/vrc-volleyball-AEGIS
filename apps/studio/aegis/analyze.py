@@ -16,7 +16,7 @@ import numpy as np
 
 from . import court
 from .points import Point, SetSpan, extract_points
-from .project import PLAYER_IDS
+from .project import PLAYER_IDS, outcome_kind
 from .timebase import BASE_FPS, frames, per_frame, to_base
 from .tracking import Formation, find_formation, rally_spans, track_players
 
@@ -727,7 +727,7 @@ def classify_rally(
         if landed_in_loser and scorer_plays:
             sp = scorer_plays[-1]
             # レシーブで返したボールで点が入ったら、相手のミスでも決まり手はレシーブ
-            outcome = sp["kind"] if sp["kind"] in ("serve", "attack", "block", "receive") else "attack"
+            outcome = outcome_kind(sp["kind"])
             who = sp["player"]
         elif loser_plays:
             outcome, who = "miss", loser_plays[-1]["player"]
