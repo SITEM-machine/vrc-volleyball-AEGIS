@@ -53,7 +53,7 @@ def main() -> None:
     sys.path.insert(0, str(STUDIO))
     if a.home:
         shutil.copytree(a.home.resolve() / "matches", work / "home" / "matches")
-    else:
+    elif not only or {"home", "review"} & set(only):  # 解析済みの試合が要る絵だけ、解析してから撮る
         analyze_into_home(video)
     rec_dir = work / "Videos"
     rec_dir.mkdir()
@@ -213,27 +213,102 @@ class Shooter:
                   setup_folder=s.s_folder, setup_back=s.b_back)
 
     def capture(self) -> None:
+        """撮影の画面。録画サーバーに頼む撮り方（初めの選択、ADR 0233）と、この PC で録画する撮り方。"""
+        self.capture_remote()
+        self.capture_local()
+
+    def capture_remote(self) -> None:
         from aegis import capture
+        from aegis.remote import relay, session
+        from aegis.ui import syslog
+
+        win = self.win
+        c = win.capture_page
+        c._poll = lambda: None   # 中継・OBS には話しかけない
+
+        class FakeRelay:  # 中継の代わり（いつも空いていると答える）
+            def __init__(self, *a, **k):
+                pass
+
+            def status(self):
+                return relay.ServerStatus(relay.IDLE, None)
+
+        relay.UserClient = FakeRelay
+        session.save_account("shot-code-0000", "Volley_Taro")
+        win.show_capture()
+        c._choose_mode("remote")
+        c._set_status(capture.Status(False, False, False))
+        c._render()
+        c._server_status(relay.ServerStatus(relay.IDLE, None), None)
+        self.shot("capture_remote.png", capture_where=c.where, capture_account=c.b_account,
+                  capture_invite=c.invite, capture_friend=c.b_friend, capture_remote_prep=c.b_prep)
+        # 準備の途中: 録画アカウントがログインして、招待を待っている
+        lines = [(capture.OK, "録画アカウントの VRChat を起動しています（ログインが済むまで、招待は少し待ってください）"),
+                 (capture.OK, f"録画アカウントがログインしました。Volley_Taro さんからの{relay.INVITE_WAITING}")]
+        c._busy = "prepare"
+        c._remote_lines = lines
+        c.prep_log.begin("録画サーバーに撮影の準備を頼みます")
+        c._show_log(True)
+        c.prep_log._t0 -= 12  # 頼んでから少したったところ（経過時間が 00:00 ばかりにならないように）
+        c.prep_log.set_lines(lines)
+        c._render()
+        self.wait(2500)  # 1 行ずつ打ち出し終えるまで
+        self.shot("capture_remote_wait.png", capture_wait=c.prep_log)
+        # 準備完了
+        lines += [(capture.OK, "VRChat を起動して、招待されたインスタンスへ入っています"),
+                  (capture.OK, "OBS を開いて、カメラの Spout とドリーを動かし、テスト撮影をしています"),
+                  (capture.OK, "録画の準備ができました")]
+        c._busy = None
+        c.prep_log._t0 -= 70
+        c.prep_log.end(syslog.READY, "準備完了。② で録画を始められます", lines)
+        c._set_status(capture.Status(True, True, False))
+        c._render()
+        self.wait(2500)
+        self.shot("capture_remote_ready.png", capture_ready=c.prep_log, capture_rec=c.rec)
+        c._set_status(capture.Status(True, True, True, 83000))
+        c._render()
+        from PySide6.QtWidgets import QScrollArea
+
+        bar = c.findChild(QScrollArea).verticalScrollBar()
+        self.wait(200)
+        bar.setValue(bar.maximum())  # ② と ③ が見えるところまで巻く（準備のログが残っているため）
+        self.shot("capture_remote_recording.png", capture_rec=c.rec)
+        # 止めた録画が届いているところ
+        c.remote.saved = [self.rec]
+        c.remote.receiving = lambda: session.Receiving(1, self.rec.name, 312 * 1024 ** 2, 486 * 1024 ** 2)
+        c._set_status(capture.Status(True, True, False))
+        c._render()
+        self.wait(200)
+        bar.setValue(bar.maximum())
+        self.shot("capture_remote_saved.png", capture_receive=win.status, capture_end=c.end)
+        bar.setValue(0)
+        c.remote.saved = []
+        c._set_status(capture.Status(False, False, False))
+        c._show_log(False)
+
+    def capture_local(self) -> None:
+        from aegis import capture
+        from aegis.remote import relay
         from aegis.ui.capture import report_html
 
         win = self.win
         c = win.capture_page
         c._poll = lambda: None   # OBS には話しかけない
         win.show_capture()
+        c._choose_mode("local")
         c._set_status(capture.Status(False, False, False))
         c._render()
+        self.wait(500)  # 選び直したときに聞いた空き具合の返事を待ってから、使用中の見え方にする
+        c._server_status(relay.ServerStatus(relay.BUSY, None), None)  # 録画サーバーが使用中で、この PC で撮るとき
         # 準備がまだのときに出る案内。撮ったあとは、準備が済んだ人の見え方にする
         c.refresh_setup()
-        self.shot("capture_need_setup.png", capture_setup=c.need_setup, capture_setup_button=c.b_setup)
+        self.shot("capture_need_setup.png", capture_where=c.where, capture_setup=c.need_setup,
+                  capture_setup_button=c.b_setup)
         not_ready = self.ready
         self.ready = dataclasses.replace(self.ready, spout=True, installed=True, record_dir=self.rec.parent,
                                          encoder="obs_x264")
         c.refresh_setup()
-        from PySide6.QtWidgets import QLabel
-
-        before = next(w for w in c.findChildren(type(c.prep))
-                      if any(lb.text().startswith("撮影のたびに VRChat") for lb in w.findChildren(QLabel)))
-        self.shot("capture_idle.png", capture_before=before, capture_prep=c.b_prep)
+        self.shot("capture_idle.png", capture_before=c.before, capture_prep=c.b_prep)
         rep = capture.Report()
         rep.add(capture.OK, "OBS を AEGIS の設定で開きました")
         rep.add(capture.OK, "VRChat のカメラをストリームにし、Spout を ON にして、2 視点のパスで再生しました")

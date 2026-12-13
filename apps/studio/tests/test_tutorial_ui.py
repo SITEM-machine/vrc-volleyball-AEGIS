@@ -58,12 +58,19 @@ def test_finish_goes_to_setup_and_skip_goes_home(qapp, monkeypatch):
     assert win.calls == ["finish", "home", "hint"]
 
 
-@pytest.mark.parametrize("remaining, expected", [(3, ("setup", "home")), (0, "home")])
-def test_after_tutorial_setup_first_if_not_ready(monkeypatch, remaining, expected):
-    """見終えたら、撮影の準備が済んでいなければ撮影の準備へ（戻るとホーム）、済んでいればホームへ。"""
-    from aegis import obs
+@pytest.mark.parametrize("use_server, remaining, expected", [
+    (True, 3, "home"), (False, 3, ("setup", "home")), (False, 0, "home")])
+def test_after_tutorial_setup_first_only_when_recording_here(tmp_path, monkeypatch, use_server, remaining, expected):
+    """見終えたら、ふつう（録画サーバーに頼む）はホームへ。この PC で録画すると選んでいて準備が済んでいなければ、
+    撮影の準備へ（戻るとホーム）。ADR 0233。"""
+    from aegis import obs, settings
+    from aegis.remote import session
     from aegis.ui.app import MainWindow
 
+    monkeypatch.setenv("AEGIS_HOME", str(tmp_path))
+    monkeypatch.setenv("AEGIS_RECORDER_RELAY_URL", "https://relay.example")
+    if not use_server:
+        settings.set_flag(session.KEY_USE, False)
     monkeypatch.setattr(obs, "readiness", lambda cfg=None: SimpleNamespace(remaining=remaining))
     win = _fake_win()
     win._tutorial_hint_pending = False

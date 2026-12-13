@@ -55,26 +55,80 @@ def test_中継が決まっていなければ_録画する場所は出さない(
     assert p.where.isHidden() and p.mode == "local" and p.session is p.local
 
 
-def test_録画サーバーに切り替えると_操作の相手と文が替わる(page):
+def test_録画サーバーに頼むのが初めの選択(page):
     session.save_account("code-1234", "はっきん")
     p = page()
-    assert not p.where.isHidden() and p.mode == "local"
-    p._choose_mode("remote")
+    assert not p.where.isHidden() and p.mode == "remote"
     assert p.session is p.remote and isinstance(p.remote, session.RemoteSession)
     assert p.b_prep.text() == "録画サーバーに頼む"
     assert "aegis-staff" in p.invite_text.text() and "はっきん" in p.invite_text.text()
     assert p.before.isHidden() and not p.invite.isHidden() and p.need_setup.isHidden()
-    assert settings.flag(session.KEY_USE)
     p._server_status(relay.ServerStatus(relay.BUSY, None), None)
-    assert "使用中" in p.where_text.text()
+    assert "使用中" in p.where_text.text() and "この PC で録画する" in p.where_text.text()
     p._server_status(relay.ServerStatus(relay.IDLE, None), None)
     assert "空いています" in p.where_text.text() and "いま頼めます" in p.where_text.text()
+    assert "この PC で録画する" not in p.where_text.text()
     p._server_status(relay.ServerStatus(relay.OFFLINE, None), None)
     assert "止まっています" in p.where_text.text()
-    # 次に開いたときも録画サーバーのまま
-    assert page().mode == "remote"
+
+
+def test_この_PC_を選んだ人は_次もこの_PC(page):
+    session.save_account("code-1234", "はっきん")
+    p = page()
     p._choose_mode("local")
     assert p.session is p.local and p.b_prep.text() == "録画できる状態にする" and not settings.flag(session.KEY_USE)
+    assert page().mode == "local"
+    p._choose_mode("remote")
+    assert p.session is p.remote and settings.flag(session.KEY_USE)
+    assert page().mode == "remote"
+
+
+def test_利用コードがまだでも録画サーバーを選び_頼むときに聞く(page, monkeypatch):
+    from aegis.ui import capture as capture_ui
+    p = page()
+    assert p.mode == "remote" and p.remote is None and p.session is p.local
+    p._ask_server()
+    assert "利用コードがまだ" in p.where_text.text()
+    # この PC の OBS の様子を録画サーバーのものとして出さない
+    p.local.status = lambda: pytest.fail("この PC の OBS に聞いた")
+    p._poll()
+    asked = []
+
+    class Dialog:
+        def __init__(self, *_):
+            asked.append(True)
+
+        def exec(self):
+            session.save_account("code-1234", "はっきん")
+            return QtWidgets.QDialog.DialogCode.Accepted
+    monkeypatch.setattr(capture_ui, "AccountDialog", Dialog)
+    monkeypatch.setattr(p, "_run", lambda name, fn, *a: asked.append(fn))
+    p._prepare(False)
+    assert asked[0] is True and p.remote is not None and asked[1] == p.remote.prepare
+
+
+def test_利用コードを聞かれてやめたら_頼まない(page, monkeypatch):
+    from aegis.ui import capture as capture_ui
+
+    class Dialog:
+        def __init__(self, *_):
+            pass
+
+        def exec(self):
+            return QtWidgets.QDialog.DialogCode.Rejected
+    p = page()
+    monkeypatch.setattr(capture_ui, "AccountDialog", Dialog)
+    monkeypatch.setattr(p, "_run", lambda *a: pytest.fail("頼んだ"))
+    p._prepare(False)
+    assert p.remote is None and p.mode == "remote"
+
+
+def test_録画サーバーの設定の表示名に括弧の説明を付けない(page):
+    from aegis.ui.capture import AccountDialog
+    d = AccountDialog()
+    texts = [w.text() for w in d.findChildren(QtWidgets.QLabel)]
+    assert "VRChat の表示名" in texts
+    assert not any("（" in t for t in texts if "表示名" in t)
 
 
 def test_撮影の途中は_録画する場所を切り替えられない(page):
@@ -132,7 +186,7 @@ def test_準備の途中は_やめるボタンになる(page):
 def test_この_PC_で録画する人にも_録画サーバーの空きを見せる(page):
     session.save_account("code-1234", "はっきん")
     p = page()
-    assert p.mode == "local"
+    p._choose_mode("local")
     p._server_status(relay.ServerStatus(relay.IDLE, None), None)
     assert "空いています" in p.where_text.text()
     p._render()
