@@ -10,7 +10,7 @@ import numpy as np
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QDialog, QGridLayout, QHBoxLayout, QLineEdit, QMenu, QMessageBox, QProgressBar, QPushButton,
+    QDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QProgressBar, QPushButton,
     QScrollArea, QVBoxLayout, QWidget,
 )
 
@@ -18,7 +18,7 @@ from .. import ball_height, block, camera_layout, court, dig, grade, initial, se
 from ..analyze import ball_path, play_segment, score_after
 from ..project import (OUTCOME_LABEL, PLAY_KINDS, PLAY_LABEL, PLAYER_IDS, Match, move_play, outcome_from_plays,
                        outcome_to_plays)
-from . import motion, theme
+from . import icons, motion, theme
 from .components import (
     Card, Choice, DragChip, GapCard, HelpMark, Thumbnailer, Timeline, bgr_to_pixmap, button, gap_tone, icon_label, label,
     ReorderBox, player_crops, restyle, set_icon, set_playing,
@@ -337,6 +337,8 @@ class ReviewPage(QWidget):
         self._initial_cache: dict = {}  # ラリーの id → (プレーの中身, 理想初期位置)
         self.data: dict | None = None
         self.cur = 0
+        self._flow: list[tuple[int, DragChip, QLabel | None]] = []
+        self._flow_now: tuple[int, bool] | None = None
         self.sel: int | None = None
         self.speed_i = 0
         self.only_todo = False
@@ -1075,6 +1077,7 @@ class ReviewPage(QWidget):
                             self.view.overlay["initial"] = {"team": it["defend"], "spots": it["spots"]}
                     break
         self.board.caption = caption
+        self._mark_now()
         self.board.update()
         self.view.update()
         self.timeline.pos = f
@@ -1188,6 +1191,8 @@ class ReviewPage(QWidget):
         for w in (self.c_scorer, self.c_outcome, self.c_who, self.done_btn, self.d_more):
             w.setEnabled(r is not None)
         self.plays_flow.clear()
+        self._flow: list[tuple[int, DragChip, QLabel | None]] = []  # プレーの流れの (場面, 枠, 後ろの矢印)
+        self._flow_now: tuple[int, bool] | None = None
         for lay, head in ((self.blocks_list, self.block_title), (self.digs_list, self.dig_title),
                           (self.initials_list, self.initial_title)):
             self._clear(lay)
@@ -1224,6 +1229,7 @@ class ReviewPage(QWidget):
                 f"QPushButton {{ background: {theme.TEAM_SOFT.get(team, theme.BG)}; color: {theme.TEXT};"
                 f" border: 1px solid {theme.TEAM.get(team, theme.LINE)}; border-radius: {theme.RADIUS_CTRL}px; padding: 6px 12px; min-height: 0; font-size: 13px; }}"
                 f"QPushButton:hover {{ border-width: 2px; }}"
+                f"QPushButton[now=\"true\"] {{ border: 2px solid {theme.SIGNAL}; padding: 5px 11px; }}"
                 f"QPushButton[dragging=\"true\"] {{ background: {theme.BG}; color: {theme.SUB}; border-style: dashed; }}"
             )
             tip = f"{fmt_time(p['frame'], m.fps)}　{court.mas_label(p.get('x'), p.get('y'))}"
@@ -1234,13 +1240,16 @@ class ReviewPage(QWidget):
             chip.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             chip.customContextMenuRequested.connect(lambda _pt, k=k: self._play_menu(k))
             self.plays_flow.addWidget(chip)
+            arrow = None
             if k < len(r["plays"]) - 1:
                 arrow = icon_label("chevron-right", theme.SUB, 16)
                 self.plays_flow.addWidget(arrow)
+            self._flow.append((p["frame"], chip, arrow))
         if not r.get("inferred") or r.get("start") is not None:
             add = button("この場面にプレーを足す", "ghost", self._add_play, "いま映っている場面にプレーを足す", icon="plus")
             self.plays_flow.addWidget(add)
         self.plays_box.updateGeometry()
+        self._mark_now()
         self._fill_gaps(r)
         if r.get("provisional"):
             self.done_btn.setText("確認OK、次のラリーへ（Enter）")
@@ -1252,6 +1261,44 @@ class ReviewPage(QWidget):
             self.done_btn.setIcon(QIcon())
         self.done_btn.style().unpolish(self.done_btn)
         self.done_btn.style().polish(self.done_btn)
+
+    def _flow_position(self, f: int) -> tuple[int, bool] | None:
+        """再生位置 f が、選んでいるラリーのプレーの流れのどこか。
+
+        (いちばん最近のプレーの番号, 次のプレーへ向かう途中か) を返す。プレーのちょうどその場面
+        （前後 3 コマ）なら途中ではない。ラリーの外・最初のプレーより前・映像の場面がないラリーは None。"""
+        r = self._rally()
+        if r is None or r.get("start") is None or not (r["start"] <= f <= r["end"]) or not self._flow:
+            return None
+        k = None
+        for i, (frame, _chip, _arrow) in enumerate(self._flow):
+            if frame <= f + 3 and (k is None or frame >= self._flow[k][0]):
+                k = i
+        if k is None:
+            return None
+        between = f > self._flow[k][0] + 3 and self._flow[k][2] is not None
+        return k, between
+
+    def _mark_now(self) -> None:
+        """プレーの流れに、いまの再生位置を AEGIS シアンで出す。
+
+        いちばん最近のプレーの枠を縁取り、次のプレーへ向かう途中なら、あいだの矢印をシアンの再生の印にする。
+        再生中は毎コマ呼ばれるので、位置が変わったときだけ描き直す。"""
+        now = self._flow_position(self.cur)
+        if now == self._flow_now:
+            return
+        old, self._flow_now = self._flow_now, now
+        for state, on in ((old, False), (now, True)):
+            if state is None:
+                continue
+            k, between = state
+            _frame, chip, arrow = self._flow[k]
+            chip.setProperty("now", "true" if on else "false")
+            restyle(chip)
+            if arrow is not None:
+                # 途中なら、矢印を再生の印（▶）に替えて「いまここ」を示す
+                arrow.setPixmap(icons.pixmap("play", theme.SIGNAL, 16) if on and between
+                                else icons.pixmap("chevron-right", theme.SUB, 16))
 
     def _fill_gaps(self, r: dict) -> None:
         """理想ブロック・理想ディグ・理想初期位置の枠。左に攻撃側、右に理想位置とのギャップ（事実の言い方）。"""
