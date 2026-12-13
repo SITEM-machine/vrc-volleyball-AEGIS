@@ -119,29 +119,103 @@ def download_dir() -> Path:
     return Path(tempfile.gettempdir()) / "AEGIS-update"
 
 
-def download(r: Release, progress: Callable[[float], bool] | None = None, dest: Path | None = None) -> Path:
-    """インストーラーを落とし、SHA-256 が合えばその場所を返す。progress が False を返したら取りやめる。"""
+# 回線が途中で細くなったり止まったりしたら、届いた所からつなぎ直す（ADR 0235）
+STALL_SECONDS = 20.0  # この秒数のあいだに STALL_BYTES も届かなければ「止まった」とみなす
+STALL_BYTES = 1024 * 1024
+RETRIES = 5  # つなぎ直す回数の上限
+
+
+class _Stalled(Exception):
+    pass
+
+
+def _remove_quietly(path: Path, tries: int = 10) -> None:
+    """消せなくても例外にしない。Windows ではウイルス対策が閉じた直後のファイルを少しのあいだ掴むので、待って数回試す。"""
+    import time
+
+    for i in range(tries):
+        try:
+            path.unlink(missing_ok=True)
+            return
+        except OSError as e:
+            if i == tries - 1:
+                log.info("更新の途中のファイルを消せませんでした（次回に消します）: %s（%s）", path, e)
+                return
+            time.sleep(0.3)
+
+
+def _open_from(url: str, offset: int):
+    """offset バイト目から落とし始める。相手が続きに応じなければ最初から（返り値の 2 つ目が False）。"""
+    if not _allowed(url):
+        raise UpdateError(f"更新の取得先が安全ではありません: {url}")
+    headers = {"User-Agent": f"AEGIS/{__version__}", "Cache-Control": "no-cache", "Pragma": "no-cache"}
+    if offset:
+        headers["Range"] = f"bytes={offset}-"
+    res = urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=TIMEOUT)
+    return res, bool(offset) and getattr(res, "status", 200) == 206
+
+
+def download(r: Release, progress: Callable[[float], bool] | None = None, dest: Path | None = None,
+             status: Callable[[str], None] | None = None) -> Path:
+    """インストーラーを落とし、SHA-256 が合えばその場所を返す。progress が False を返したら取りやめる。
+
+    途中で止まったり細くなったりしたら、届いた所から自動でつなぎ直す（status にそのことを知らせる）。
+    """
+    import time
+
     dest = dest or download_dir()
     dest.mkdir(parents=True, exist_ok=True)
-    for old in dest.glob("AEGIS-Setup-*"):  # 前回の残り
+    for old in dest.glob("AEGIS-Setup-*"):  # 前回の残り（掴まれていて消せなければそのまま）
         try:
             old.unlink()
         except OSError:
             pass
     out = dest / f"AEGIS-Setup-{r.version}.exe"
-    part = out.with_name(out.name + ".part")
+    # 前回の残りが掴まれたままでも書けるよう、途中のファイルは毎回別の名前にする
+    part = out.with_name(f"{out.name}.{os.getpid()}-{int(time.time())}.part")
     h = hashlib.sha256()
     done = 0
+    attempt = 0
     try:
-        with _open(r.url) as res, open(part, "wb") as f:
-            while chunk := res.read(CHUNK):
-                f.write(chunk)
-                h.update(chunk)
-                done += len(chunk)
-                if done > r.size:
-                    raise UpdateError("更新のファイルが大きすぎます")
-                if progress is not None and progress(done / r.size if r.size else 1.0) is False:
-                    raise InterruptedError()
+        with open(part, "wb") as f:
+            while True:
+                try:
+                    res, resumed = _open_from(r.url, done)
+                    with res:
+                        if done and not resumed:  # 続きに応じてくれなかった: 最初から
+                            f.seek(0)
+                            f.truncate()
+                            h = hashlib.sha256()
+                            done = 0
+                        window_at, window_bytes = time.monotonic(), 0
+                        while chunk := res.read1(CHUNK):  # 届いた分だけ受け取る（細い回線でも取りやめにすぐ応じる）
+                            f.write(chunk)
+                            h.update(chunk)
+                            done += len(chunk)
+                            window_bytes += len(chunk)
+                            if done > r.size:
+                                raise UpdateError("更新のファイルが大きすぎます")
+                            if progress is not None and progress(done / r.size if r.size else 1.0) is False:
+                                raise InterruptedError()
+                            now = time.monotonic()
+                            if now - window_at >= STALL_SECONDS:
+                                if window_bytes < STALL_BYTES:
+                                    raise _Stalled(f"{STALL_SECONDS:.0f} 秒で {window_bytes // 1024} KB しか届かない")
+                                window_at, window_bytes = now, 0
+                    if done >= r.size:
+                        break
+                    raise _Stalled(f"途中で切れた（{done} / {r.size} バイト）")
+                except (UpdateError, InterruptedError):
+                    raise
+                except Exception as e:  # noqa: BLE001 止まった・切れた・時間切れ など
+                    attempt += 1
+                    log.warning("更新の受け取りが止まったので、つなぎ直します（%d 回目, %d / %d バイト）: %s",
+                                attempt, done, r.size, e)
+                    if attempt > RETRIES:
+                        raise UpdateError(f"更新を落とせませんでした。回線が途中で何度も止まりました（{e}）") from e
+                    if status is not None:
+                        status(f"回線が止まったので、つなぎ直しています（{attempt} 回目）…")
+                    time.sleep(min(2.0 * attempt, 6.0))
         if h.hexdigest() != r.sha256:
             raise UpdateError("落とした更新のファイルが壊れているか、別のものです（SHA-256 が合いません）")
         part.replace(out)
@@ -150,7 +224,7 @@ def download(r: Release, progress: Callable[[float], bool] | None = None, dest: 
     except Exception as e:  # noqa: BLE001
         raise UpdateError(f"更新を落とせませんでした（{e}）") from e
     finally:
-        part.unlink(missing_ok=True)
+        _remove_quietly(part)  # 取りやめ・失敗のあとで消せなくても、止まったり落ちたりしない
     log.info("更新を落としました: %s", out)
     return out
 
