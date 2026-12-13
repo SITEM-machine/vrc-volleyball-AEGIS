@@ -4,7 +4,8 @@ import json
 import pytest
 
 from aegis import project
-from aegis.project import VIDEO_NAME, CopyCancelled, Match, list_matches
+from aegis.project import (VIDEO_NAME, CopyCancelled, Match, list_matches, move_play, outcome_from_plays,
+                           outcome_to_plays)
 
 
 @pytest.fixture
@@ -109,3 +110,69 @@ def test_video_files_of_old_match_without_original(home):
     m.json_path.write_text(json.dumps(d), encoding="utf-8")
     files = Match.load(m.folder).video_files()
     assert [(f.kind, f.path) for f in files] == [("copy", m.folder / VIDEO_NAME)]
+
+
+def _rally(outcome="attack", who="blue-3", scorer="blue"):
+    """青のスパイクを赤がディグして返せなかったラリー。"""
+    return {"scorer": scorer, "outcome": outcome, "outcome_player": who, "plays": [
+        {"frame": 10, "kind": "serve", "player": "red-1", "team": "red"},
+        {"frame": 20, "kind": "receive", "player": "blue-1", "team": "blue"},
+        {"frame": 30, "kind": "toss", "player": "blue-2", "team": "blue"},
+        {"frame": 40, "kind": "attack", "player": "blue-3", "team": "blue"},
+        {"frame": 50, "kind": "dig", "player": "red-2", "team": "red"},
+    ]}
+
+
+def test_outcome_follows_edited_play():
+    r = _rally()
+    r["plays"][3]["kind"] = "block"
+    r["plays"][3]["player"] = "blue-4"
+    outcome_from_plays(r)
+    assert (r["outcome"], r["outcome_player"]) == ("block", "blue-4")
+
+
+def test_outcome_follows_deleted_and_reordered_plays():
+    r = _rally()
+    del r["plays"][3]  # スパイクを消すと、点を取った側の最後はトス → スパイク扱い・トスの人
+    outcome_from_plays(r)
+    assert (r["outcome"], r["outcome_player"]) == ("attack", "blue-2")
+    r = _rally()
+    r["plays"] = move_play(r["plays"], 1, 3)  # レシーブを最後へ
+    outcome_from_plays(r)
+    assert (r["outcome"], r["outcome_player"]) == ("receive", "blue-1")
+
+
+def test_outcome_miss_and_unknown_keep_kind():
+    r = _rally(outcome="miss", who="red-1", scorer="blue")
+    outcome_from_plays(r)
+    assert (r["outcome"], r["outcome_player"]) == ("miss", "red-2")  # 失点側の最後の人
+    r = _rally(outcome="unknown", who=None)
+    outcome_from_plays(r)
+    assert (r["outcome"], r["outcome_player"]) == ("unknown", None)
+
+
+def test_outcome_follows_scorer():
+    r = _rally()
+    r["scorer"] = "red"
+    outcome_from_plays(r)
+    assert (r["outcome"], r["outcome_player"]) == ("attack", "red-2")  # 赤の最後はディグ → スパイク扱い
+
+
+def test_editing_outcome_rewrites_play():
+    r = _rally()
+    outcome_to_plays(r, "outcome", "block")
+    assert r["plays"][3]["kind"] == "block" and r["plays"][3]["by_hand"]
+    assert r["outcome_player"] == "blue-3"
+    outcome_to_plays(r, "outcome_player", "blue-4")
+    assert r["plays"][3]["player"] == "blue-4" and r["plays"][3]["team"] == "blue"
+    outcome_to_plays(r, "outcome", "miss")
+    assert r["outcome_player"] == "red-2" and r["plays"][4]["kind"] == "dig"  # ミスは流れの種類を変えない
+    outcome_to_plays(r, "outcome", "unknown")
+    assert r["outcome_player"] is None
+
+
+def test_editing_outcome_without_plays():
+    r = {"scorer": "blue", "outcome": "unknown", "outcome_player": None, "plays": []}
+    outcome_to_plays(r, "outcome", "serve")
+    outcome_to_plays(r, "outcome_player", "blue-1")
+    assert (r["outcome"], r["outcome_player"]) == ("serve", "blue-1")

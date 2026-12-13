@@ -360,6 +360,30 @@ def _pt(x, y):
     return QPoint(x, y)
 
 
+def test_outcome_and_plays_stay_in_sync(qapp, flags):
+    """プレーの流れを直すと決まり手が付いてきて、決まり手を直すと流れの該当するプレーも変わる。"""
+    page = _loaded(qapp)
+    page.m.save_rallies = lambda d: None
+    r = page.data["rallies"][0]
+    r.update({"scorer": "blue", "outcome": "attack", "outcome_player": "blue-3", "plays": [
+        {"frame": 10, "kind": "serve", "player": "red-1", "team": "red", "x": 0.0, "y": 0.0},
+        {"frame": 40, "kind": "attack", "player": "blue-3", "team": "blue", "x": 0.0, "y": 0.0},
+        {"frame": 70, "kind": "dig", "player": "red-2", "team": "red", "x": 0.0, "y": 0.0},
+    ]})
+    page._select(0, seek=False)
+    page._edit_play(1, "kind", "block")
+    page._edit_play(1, "player", "blue-4")
+    assert (r["outcome"], r["outcome_player"]) == ("block", "blue-4")
+
+    page._set_field("outcome", "attack")
+    assert r["plays"][1]["kind"] == "attack"
+    page._set_field("outcome_player", "blue-2")
+    assert r["plays"][1]["player"] == "blue-2"
+
+    page._set_field("scorer", "red")  # 赤の最後はディグ → スパイク扱い・赤2
+    assert (r["outcome"], r["outcome_player"]) == ("attack", "red-2")
+
+
 def test_plays_flow_marks_playback_position(qapp, flags):
     """プレーの流れに、いまの再生位置を出す。いちばん最近のプレーの枠をシアンで縁取り、
     次のプレーへ向かう途中なら、あいだの矢印をシアンの再生の印にする。"""
