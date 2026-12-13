@@ -340,6 +340,72 @@ def move_play(plays: list[dict], src: int, dst: int) -> list[dict]:
     return out
 
 
+OUTCOME_FROM_PLAY = ("serve", "attack", "block", "receive")  # そのまま決まり手になるプレーの種類
+
+
+def outcome_kind(play_kind: str | None) -> str:
+    """点を取った側の最後のプレーの種類から決まり手を決める。トスやディグがそのまま入ったときはスパイク扱い。"""
+    return play_kind if play_kind in OUTCOME_FROM_PLAY else "attack"
+
+
+def _team(pid: str | None) -> str | None:
+    return pid.split("-")[0] if pid else None
+
+
+def _other(team: str | None) -> str | None:
+    return {"blue": "red", "red": "blue"}.get(team or "")
+
+
+def outcome_play(r: dict) -> dict | None:
+    """決まり手が指しているプレー。ミスなら失点側の最後のプレー、それ以外は点を取った側の最後のプレー。
+
+    決まり手は「流れの一番最後」ではない（相手が触って返せなかったときは、流れの最後は相手のプレーになる）。
+    """
+    outcome = r.get("outcome") or "unknown"
+    if outcome == "unknown":
+        return None
+    team = _other(r.get("scorer")) if outcome == "miss" else r.get("scorer")
+    own = [p for p in sorted(r.get("plays") or [], key=lambda p: p.get("frame", 0))
+           if (p.get("team") or _team(p.get("player"))) == team]
+    return own[-1] if own else None
+
+
+def outcome_from_plays(r: dict) -> None:
+    """プレーの流れ（または点を取った側）を直したあと、決まり手を流れに合わせる。流れのほうを正とする。
+
+    ミスとわからないは流れから決められないので種類はそのまま。ミスの「だれが」だけ失点側の最後の人に合わせる。
+    """
+    outcome = r.get("outcome") or "unknown"
+    if outcome == "unknown":
+        return
+    p = outcome_play(r)
+    if outcome != "miss" and p is not None:
+        r["outcome"] = outcome_kind(p.get("kind"))
+    r["outcome_player"] = p.get("player") if p is not None else None
+
+
+def outcome_to_plays(r: dict, key: str, value) -> None:
+    """決まり手（種類か、だれが）を直したとき、流れのほうの該当するプレーも同じに直す。
+
+    種類をスパイク・ブロック・サーブ・レシーブにしたら、点を取った側の最後のプレーの種類をそれにする。
+    「だれが」を変えたら、決まり手が指しているプレーの人を変える。該当するプレーが無ければ決まり手だけ直す。
+    """
+    r[key] = value
+    if key == "outcome":
+        p = outcome_play(r)
+        if value in OUTCOME_FROM_PLAY and p is not None and p.get("kind") != value:
+            p["kind"] = value
+            p["by_hand"] = True  # 人が決めた種類は、ネット下の返球の判定でも変えない
+            p.pop("under_net", None)
+        r["outcome_player"] = p.get("player") if p is not None else None
+    elif key == "outcome_player":
+        p = outcome_play(r)
+        if p is not None and value is not None and p.get("player") != value:
+            p["player"] = value
+            p["team"] = _team(value)
+            p["by_hand"] = True
+
+
 def list_matches() -> list[Match]:
     out = []
     for p in sorted(data_root().iterdir()):
