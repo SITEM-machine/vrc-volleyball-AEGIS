@@ -76,6 +76,29 @@ def stable_reads(scores: np.ndarray, fps: float = BASE_FPS) -> list[tuple[int, i
     return out
 
 
+def _earliest_change(scores: np.ndarray, start: int, prev_end: int, side: int, new: tuple[int, int],
+                     fps: float = BASE_FPS) -> int:
+    """得点した側の数字だけが先に読めて、相手の数字が読めないあいだに変わっていたら、その最初のフレーム。
+
+    両方の数字がそろって読めるまで得点フレームを遅らせると、次のラリーのワープまで前のラリーに入ってしまう。
+    得点した側が新しい数字で MIN_STABLE フレーム以上見えていて、そのあいだ相手の数字が読めないか同じなら、
+    そこまで戻す。
+    """
+    other = 1 - side
+    f = start - 1
+    first = start
+    seen = 0
+    while f > prev_end:
+        v, o = int(scores[f, side]), int(scores[f, other])
+        if v == new[side] and o in (-1, new[other]):
+            first = f
+            seen += 1
+        elif v != -1 or o not in (-1, new[other]):
+            break
+        f -= 1
+    return first if seen >= frames(MIN_STABLE, fps) else start
+
+
 def extract_points(scores: np.ndarray, fps: float = BASE_FPS) -> tuple[list[Point], list[SetSpan]]:
     reads = stable_reads(scores, fps)
     resync = frames(RESYNC, fps)
@@ -86,7 +109,7 @@ def extract_points(scores: np.ndarray, fps: float = BASE_FPS) -> tuple[list[Poin
     set_index = 0
     set_start = 0
     base = (reads[0][2], reads[0][3])
-    for start, end, b, r in reads[1:]:
+    for (_s, prev_end, _b, _r), (start, end, b, r) in zip(reads, reads[1:]):
         if (b, r) == (0, 0) and base != (0, 0):
             sets.append(SetSpan(set_index, set_start, start - 1))
             set_index += 1
@@ -105,6 +128,7 @@ def extract_points(scores: np.ndarray, fps: float = BASE_FPS) -> tuple[list[Poin
             continue
         team = "blue" if db > 0 else "red"
         inc = db or dr
+        start = _earliest_change(scores, start, prev_end, 0 if team == "blue" else 1, (b, r), fps)
         if inc == 2:
             mid = (base[0] + (1 if team == "blue" else 0), base[1] + (1 if team == "red" else 0))
             points.append(Point(start, team, mid, set_index, inferred=True))

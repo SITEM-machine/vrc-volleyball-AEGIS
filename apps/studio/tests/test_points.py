@@ -51,6 +51,20 @@ def test_long_lasting_jump_resyncs_base():
     assert [(p.team, p.score) for p in pts] == [("blue", (4, 4)), ("red", (4, 5))]
 
 
+def test_point_frame_starts_when_only_the_scoring_side_is_readable():
+    # 赤が 10→11 に変わってから、青の数字がしばらく読めず、両方そろって読めたのは後。
+    # 得点フレームは赤の新しい数字が見え始めたところ（そろうまで待つと次のラリーのワープを前のラリーに入れてしまう）
+    s = _timeline(((8, 10), 50), ((-1, 10), 30), ((-1, 11), 40), ((8, 11), 50))
+    pts, _ = extract_points(s)
+    assert [(p.frame, p.team, p.score) for p in pts] == [(80, "red", (8, 11))]
+
+
+def test_point_frame_is_not_moved_by_a_short_glimpse():
+    s = _timeline(((8, 10), 50), ((-1, 10), 30), ((-1, 11), 5), ((8, 11), 50))
+    pts, _ = extract_points(s)
+    assert [p.frame for p in pts] == [85]
+
+
 def test_scores_recompute_per_set():
     rallies = [{"set": 0, "scorer": "blue"}, {"set": 0, "scorer": "red"}, {"set": 1, "scorer": "red"}]
     assert score_after(rallies) == [(1, 0), (1, 1), (0, 1)]
