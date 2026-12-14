@@ -1420,6 +1420,8 @@ class ReviewPage(QWidget):
             a.setChecked(pid == p.get("player"))
             a.triggered.connect(lambda _=False, pid=pid: self._edit_play(k, "player", pid))
         menu.addSeparator()
+        if p["frame"] != self.cur:
+            menu.addAction(f"いまの場面（{fmt_time(self.cur, self.m.fps)}）に合わせる", lambda: self._retime_play(k))
         menu.addAction("このプレーを消す", lambda: self._delete_play(k))
         menu.exec(self.cursor().pos())
 
@@ -1441,6 +1443,22 @@ class ReviewPage(QWidget):
             return
         r["plays"] = move_play(r["plays"], src, dst)
         outcome_from_plays(r)
+        self._save()
+
+    def _retime_play(self, k: int):
+        """プレーの時刻を、いまの場面に合わせる。種類とだれがはそのまま。触った位置はいまのボールの位置に直す
+        （ボールが見えていなければ元の位置のまま）。時刻が前後のプレーを越えたら、流れも時刻の順に並べ直す。"""
+        r = self._rally()
+        if r is None or k >= len(r["plays"]):
+            return
+        p = r["plays"][k]
+        p["frame"] = f = self.cur
+        if self.ball is not None:
+            xy = nan_to_none(self.ball[f])
+            if xy:
+                p["x"], p["y"] = xy
+        r["plays"].sort(key=lambda q: q["frame"])
+        outcome_from_plays(r)  # 並びが変われば、決まり手が指すプレーも変わる
         self._save()
 
     def _delete_play(self, k: int):
