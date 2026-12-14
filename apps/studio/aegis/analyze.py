@@ -25,6 +25,14 @@ from .tracking import Formation, find_formation, rally_spans, track_players
 BALL_GATE = 90.0  # 1 フレームあたりの最大移動（FHD px）
 BALL_FILL = 6
 BALL_LOST = 15  # これより長く見えなかったら、つながりを切って探し直す
+# トレイルの先端で見つけた候補（detect の 7 列目が 2）は、このコマ数以内の前後のコマにも、届く範囲に
+# トレイルの先端の候補があるときだけ使う（1 コマだけの見間違いに飛び移らない）
+TRAIL_HEAD_LINK = 3
+# 追っている候補が、このコマ数のあいだトレイルの先端に来ていなければ、離れた所のトレイルの先端へ飛び移る。
+# トスの頂点などでボールがゆっくり動くとトレイルが消えるので、その短いあいだは今の候補を追い続ける
+TRAIL_JUMP_AFTER = 15
+# トレイルの先端がこのコマ数以上つながって続いていれば、飛んでいる試合のボールと決めてすぐそちらへ移る
+TRAIL_CHAIN_SURE = 6
 WEAK_TOL = 20.0  # 赤と白だけの（弱い）候補は、前の動きから予想した位置からこれ（FHD px）以内のときだけ採る
 # 止まったままのボール（コートの外に置いた予備のボールなど）は追わない。前後 STATIC_WIN コマのうち
 # STATIC_FILL の割合以上のフレームで、同じ所（STATIC_CELL px のマスとそのとなり）に候補があるもの
@@ -124,6 +132,49 @@ def attached_balls(balls: np.ndarray, players: np.ndarray | None, fps: float = B
     out = (near & carry[f]).any(axis=1)
     if balls.shape[1] >= 6:
         out &= ~((balls[:, 4] >= TRAIL_MIN) | (balls[:, 5] >= TRAIL_MIN))
+    if balls.shape[1] >= 7:
+        out &= ~(balls[:, 6] > 1.5)
+    return out
+
+
+def trail_heads(balls: np.ndarray, fps: float = BASE_FPS) -> np.ndarray:
+    """検出の各行（フレーム順）が、トレイルの先端のボールの続きの何コマめまでつながっているか（0 = 先端ではない）。
+
+    トレイルの先端の候補を、TRAIL_HEAD_LINK コマ以内の次の先端（届く範囲で一番近いもの）とつなぎ、
+    つながった先端の数を返す。飛んでいるボールは何十コマも続き、アバターの髪や服を見間違えた先端は数コマで切れる。
+    """
+    out = np.zeros(len(balls), np.int64)
+    if len(balls) == 0 or balls.shape[1] < 7:
+        return out
+    idx = np.nonzero(balls[:, 6] > 1.5)[0]
+    if len(idx) == 0:
+        return out
+    fr = balls[idx, 0].astype(np.int64)
+    xy = balls[idx, 1:3]
+    link = frames(TRAIL_HEAD_LINK, fps)
+    gate = per_frame(BALL_GATE, fps)
+    parent = list(range(len(idx)))
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for a in range(len(idx)):
+        for dt in range(1, link + 1):
+            lo = np.searchsorted(fr, fr[a] + dt, side="left")
+            hi = np.searchsorted(fr, fr[a] + dt, side="right")
+            if lo == hi:
+                continue
+            d = np.hypot(xy[lo:hi, 0] - xy[a, 0], xy[lo:hi, 1] - xy[a, 1])
+            k = int(np.argmin(d))
+            if d[k] <= gate * dt:
+                parent[root(a)] = root(lo + k)
+                break
+    roots = np.array([root(i) for i in range(len(idx))])
+    _u, inv, counts = np.unique(roots, return_inverse=True, return_counts=True)
+    out[idx] = counts[inv]
     return out
 
 
@@ -136,23 +187,48 @@ def track_ball(balls: np.ndarray, n: int, fps: float = BASE_FPS, players: np.nda
         return out
     order = np.argsort(balls[:, 0], kind="stable")
     b = balls[order]
-    # 7 列目は緑で見つけたか（detect.BALL_COLS）。無い古い検出は緑でしか見つけていないので、すべて確か
+    # 7 列目は見つけ方（detect.BALL_COLS）。無い古い検出は緑でしか見つけていないので、すべて確か
     strong = b[:, 6] > 0.5 if b.shape[1] >= 7 else np.ones(len(b), bool)
+    # トレイルの先端に見つけた候補は、飛んでいる試合のボール。色の似たアバターより先に採る
+    chain = trail_heads(b, fps)
+    trail = chain >= 2  # 1 コマだけの先端は見間違えとみなす
+    sure_trail = chain >= frames(TRAIL_CHAIN_SURE, fps)
     fr = b[:, 0].astype(int)
     bounds = np.searchsorted(fr, np.arange(n + 1))
     last = None
     last_f = -100
+    last_trail_f = -10**9  # 追っている候補がトレイルの先端だった最後のコマ
     vel = (0.0, 0.0)  # 1 コマあたりの動き（前の 2 つの採った点から）
     lost = frames(BALL_LOST, fps)
+    jump_after = frames(TRAIL_JUMP_AFTER, fps)
     gate = per_frame(BALL_GATE, fps)
     fill = frames(BALL_FILL, fps)
     for f in range(n):
         c = b[bounds[f] : bounds[f + 1]]
         if len(c) == 0:
             continue
-        if last is not None and f - last_f <= lost:
+        tr = trail[bounds[f] : bounds[f + 1]]
+        st = sure_trail[bounds[f] : bounds[f + 1]]
+        tracking = last is not None and f - last_f <= lost
+        if tracking:
             d = np.hypot(c[:, 1] - last[0], c[:, 2] - last[1])
             near = d <= gate * (f - last_f)
+        # トレイルの先端のボールが届く範囲にあれば、それを採る（長く続いている先端を先に）。届かない所にしか
+        # 無くても、長く続いている先端か、追っている候補がしばらくトレイルの先端に来ていない（アバターの体などに
+        # 移っている）か、見失っていれば、そちらへ移る
+        if tracking and (tr & near).any():
+            pool = tr & near & st if (tr & near & st).any() else tr & near
+            k = int(np.argmin(np.where(pool, d, np.inf)))
+            pick, jumped, on_trail = c[k], False, True
+        elif st.any() or (tr.any() and (not tracking or f - last_trail_f > jump_after)):
+            pool = st if st.any() else tr
+            if tracking:
+                k = int(np.argmin(np.where(pool, d, np.inf)))
+            else:
+                k = int(np.argmax(np.where(pool, c[:, 3], -1)))
+            pick, jumped, on_trail = c[k], True, True
+        elif tracking:
+            on_trail = False
             if not near.any():
                 continue
             # 届く範囲に緑で見つけた（確かな）候補があれば、赤と白だけの候補より先に採る
@@ -168,14 +244,20 @@ def track_ball(balls: np.ndarray, n: int, fps: float = BASE_FPS, players: np.nda
                     continue
             k = int(np.argmin(np.where(pool, d, np.inf)))
             pick = c[k]
+            jumped = False
         else:
             # 見失ったあとの探し直しは、緑で見つけた候補からだけ（服や髪の取り違えから始めない）
             s = strong[bounds[f] : bounds[f + 1]]
             if not s.any():
                 continue
             pick = c[int(np.argmax(np.where(s, c[:, 3], -1)))]
+            jumped, on_trail = True, False
         out[f] = pick[1:3]
-        if last is not None and f - last_f <= lost:
+        if on_trail:
+            last_trail_f = f
+        elif jumped:
+            last_trail_f = -10**9
+        if not jumped:
             vel = ((pick[1] - last[0]) / (f - last_f), (pick[2] - last[1]) / (f - last_f))
         else:
             vel = (0.0, 0.0)

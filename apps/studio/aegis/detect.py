@@ -34,7 +34,8 @@ CHUNK_FRAMES = 600  # 仕事の分け方だけなので fps によらない（30
 _LOGO = (1400, 960, 1920, 1080)
 
 TEAMS = ("blue", "red")
-# ボールの検出 1 行: フレーム, x, y, 面積, 青のトレイル画素数, 赤のトレイル画素数, 緑で見つけたか（1 / 0）
+# ボールの検出 1 行: フレーム, x, y, 面積, 青のトレイル画素数, 赤のトレイル画素数,
+# 見つけ方（2 = トレイルの先端にあった / 1 = 緑で見つけた / 0 = 赤と白だけで見つけた）
 BALL_COLS = 7
 # 1 フレームで残すボールの候補の数（大きい順）。コートの外に置いたままの予備のボールや、緑の服・飾りの
 # アバター（1 人で 5〜6 個の候補になる）がいても、試合のボールが押し出されないよう多めに残す
@@ -262,7 +263,8 @@ _K5 = np.ones((5, 5), np.uint8)
 _K7 = np.ones((7, 7), np.uint8)
 
 
-def _ball_candidates(hsv: np.ndarray, small: np.ndarray | None = None) -> list[tuple[float, float, float, float]]:
+def _ball_candidates(hsv: np.ndarray, small: np.ndarray | None = None,
+                     limit: bool = True) -> list[tuple[float, float, float, float]]:
     """ボールの候補 (x, y, 面積, 緑で見つけたか)。緑の無い、赤と白だけの候補は弱い候補として 0 を付ける。
 
     small は半分の大きさの HSV（足元円で使うもの）。赤と白は画面のあちこちにあるので、まず半分の大きさで
@@ -298,7 +300,7 @@ def _ball_candidates(hsv: np.ndarray, small: np.ndarray | None = None) -> list[t
             if all(abs(c[0] - o[0]) > 4 or abs(c[1] - o[1]) > 4 for o in cands):
                 cands.append(c)
     cands.sort(key=lambda c: -c[2])
-    return cands[:BALL_MAX]
+    return cands[:BALL_MAX] if limit else cands
 
 
 def _window_candidates(hsv: np.ndarray, ox: int, oy: int) -> list[tuple[float, float, float, float]]:
@@ -393,6 +395,116 @@ def _trail_counts(hsv: np.ndarray, x: float, y: float, circles: list[tuple[float
 
 # ---------------------------------------------------------------- 1 フレーム
 
+# トレイルの先端（ボール）。トレイルはボールの後ろに伸びる細長い帯で、ボールの側が太く、尾の側ほど細い。
+# 色だけでは、ボールに似た色のアバターの体（緑の服・赤と白の服など）を候補にしてしまい、そちらを追うことがある。
+# 飛んでいるボールにはかならずトレイルが付くので、トレイルの太い端にボールの色があれば、それを確かなボールとする。
+# トレイルの色の範囲は _trail_counts と同じ。半分の大きさで探す（px は半分の大きさ）。
+TRAIL_PIECE_MIN = 15  # ひと続きの画素がこれより少ない切れ端は見ない
+TRAIL_LEN_MIN = 20  # 帯の長さ（全体の 40 px）
+TRAIL_ELONG = 4.0  # 長さ方向の広がりが、幅方向のこの倍以上（足元円やアバターの塊は 1〜2）
+TRAIL_GAP = (120, 8)  # 先端の先、この距離（長さ方向, 横方向）に同じ色の帯が続いていれば、途中で切れただけ
+TRAIL_CIRCLE_CLEAR_HALF = 27  # 足元円（帯と同じ色の輪）とそのぼかしは、中心からこの内側（全体の 54 px）を見ない
+TRAIL_BALL_R = 20  # 先端のまわりで、ボールの色を探す半径（全体の px）
+TRAIL_BALL_STEP = 6  # 先端からボールの中心までの目安（半分の大きさの px）
+TRAIL_BALL_RED = 8  # ボールの赤がこれだけあり、
+TRAIL_BALL_WHITE = (25, 300)  # 白がこの範囲（白線やアバターの白い服が入ると多すぎる）
+TRAIL_MATCH_PX = 20  # 色で見つけた候補がこれ以内にあれば、それをトレイルの先端のボールとする
+
+
+def _trail_masks(hs: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """（半分の大きさの HSV から）青のトレイルらしい画素と、赤のトレイルらしい画素（0 / 255）。"""
+    blue = cv2.inRange(hs, (128, 50, 170), (165, 150, 255)) | cv2.inRange(hs, (100, 90, 235), (120, 155, 255))
+    red = (cv2.inRange(hs, (0, 165, 238), (13, 255, 255)) | cv2.inRange(hs, (172, 165, 238), (179, 255, 255))
+           | cv2.inRange(hs, (105, 12, 190), (145, 60, 232)))
+    return blue, red
+
+
+def _trail_heads(hs: np.ndarray, circles: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """トレイルの太い端の少し先（ボールがあるはずの所）を、全体の px で返す。"""
+    H, W = hs.shape[:2]
+    keep = np.full((H, W), 255, np.uint8)
+    for cx, cy in circles:
+        cv2.circle(keep, (int(round(cx / 2)), int(round(cy / 2))), TRAIL_CIRCLE_CLEAR_HALF, 0, -1)
+    lx0, ly0, lx1, ly1 = (v // 2 for v in _LOGO)
+    keep[ly0:ly1, lx0:lx1] = 0
+    out = []
+    blue, red = _trail_masks(hs)
+    m = cv2.bitwise_or(blue, red, mask=keep)  # 2 色まとめて 1 回で数える（チームの色は使わない）
+    n, lab, st, _cen = cv2.connectedComponentsWithStats(m, connectivity=8)
+    pieces = []
+    for i in range(1, n):
+        if st[i, 4] < TRAIL_PIECE_MIN or max(st[i, 2], st[i, 3]) < TRAIL_LEN_MIN * 0.7:
+            continue
+        x0, y0, w, h = st[i, :4]
+        ys, xs = np.nonzero(lab[y0:y0 + h, x0:x0 + w] == i)
+        p = np.c_[xs + x0, ys + y0].astype(np.float32)
+        mu = p.mean(0)
+        ev, evec = np.linalg.eigh(np.cov((p - mu).T))
+        if ev[1] < TRAIL_ELONG ** 2 * max(float(ev[0]), 0.25):
+            continue
+        d = evec[:, 1]
+        t = (p - mu) @ d
+        lo, hi = float(t.min()), float(t.max())
+        if hi - lo < TRAIL_LEN_MIN:
+            continue
+        q = 0.25 * (hi - lo)
+        if (t >= hi - q).sum() < (t <= lo + q).sum():  # 太い方を先端に
+            d, t, lo, hi = -d, -t, -hi, -lo
+        side = np.array([-d[1], d[0]])
+        head = mu + d * hi + side * float(((p[t >= hi - 0.25 * (hi - lo)] - mu) @ side).mean())
+        pieces.append((head, d, mu))
+    for k, (head, d, _mu) in enumerate(pieces):
+        side = np.array([-d[1], d[0]])
+        cont = any(
+            0 < (mu2 - head) @ d < TRAIL_GAP[0] and abs((mu2 - head) @ side) < TRAIL_GAP[1]
+            for j, (_h2, _d2, mu2) in enumerate(pieces) if j != k
+        )
+        if not cont:
+            b = head + d * TRAIL_BALL_STEP
+            out.append((float(b[0]) * 2, float(b[1]) * 2))
+    return out
+
+
+def _ball_at_head(hsv: np.ndarray, x: float, y: float) -> tuple[float, float, float] | None:
+    """トレイルの先端のまわりにボールの色（赤と白）があれば、その色の重心と画素数。"""
+    r = TRAIL_BALL_R
+    xi, yi = int(round(x)), int(round(y))
+    y0, y1 = max(0, yi - r), min(hsv.shape[0], yi + r + 1)
+    x0, x1 = max(0, xi - r), min(hsv.shape[1], xi + r + 1)
+    p = hsv[y0:y1, x0:x1]
+    if p.size == 0:
+        return None
+    yy, xx = np.mgrid[y0:y1, x0:x1]
+    disk = np.hypot(xx - x, yy - y) <= r
+    red = (cv2.inRange(p, *BALL_RED[0]) | cv2.inRange(p, *BALL_RED[1])) > 0
+    white = cv2.inRange(p, (0, 0, 190), (179, 60, 255)) > 0
+    green = (cv2.inRange(p, *BALL_GREEN) | cv2.inRange(p, *BALL_GREEN_DARK)) > 0
+    nr, nw = int((red & disk).sum()), int((white & disk).sum())
+    if nr < TRAIL_BALL_RED or not (TRAIL_BALL_WHITE[0] <= nw <= TRAIL_BALL_WHITE[1]):
+        return None
+    m = (red | white | green) & disk
+    return float(xx[m].mean()), float(yy[m].mean()), float(m.sum())
+
+
+def _with_trail_heads(cands: list[tuple[float, float, float, float]], hsv: np.ndarray, hs: np.ndarray,
+                      circles: list[tuple[float, float]]) -> list[tuple[float, float, float, float]]:
+    """色で見つけた候補に、トレイルの先端のボールを足す。トレイルの先端の候補は 4 つめを 2 にして先頭に置く。"""
+    heads = []
+    for hx, hy in _trail_heads(hs, circles):
+        b = _ball_at_head(hsv, hx, hy)
+        if b is None:
+            continue
+        bx, by, area = b
+        near = [i for i, c in enumerate(cands) if abs(c[0] - bx) <= TRAIL_MATCH_PX and abs(c[1] - by) <= TRAIL_MATCH_PX]
+        if near:
+            i = min(near, key=lambda i: (cands[i][0] - bx) ** 2 + (cands[i][1] - by) ** 2)
+            c = cands.pop(i)
+            heads.append((c[0], c[1], c[2], 2.0))
+        else:
+            heads.append((bx, by, area, 2.0))
+    return (heads + cands)[:BALL_MAX]
+
+
 def detect_frame(ov: np.ndarray, sb: np.ndarray):
     small = cv2.resize(ov, (OV_W // 2, OV_H // 2), interpolation=cv2.INTER_AREA)
     hs = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
@@ -413,7 +525,8 @@ def detect_frame(ov: np.ndarray, sb: np.ndarray):
         for x, y, s in _ring_peaks(score):
             circles.append((ti, x, y, s, _appearance(ov, x, y)))
     centers = [(x, y) for _ti, x, y, _s, _f in circles]
-    balls = [(x, y, a, *_trail_counts(hsv, x, y, centers), k) for x, y, a, k in _ball_candidates(hsv, hs)]
+    cands = _with_trail_heads(_ball_candidates(hsv, hs, limit=False), hsv, hs, centers)
+    balls = [(x, y, a, *_trail_counts(hsv, x, y, centers), k) for x, y, a, k in cands]
     score = read_score(sb)
     return circles, balls, score
 
