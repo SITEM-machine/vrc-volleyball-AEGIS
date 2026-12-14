@@ -92,9 +92,70 @@ def test_解析の進み具合は下のステータスに出す(win, tmp_path, m
     m = SimpleNamespace(name="練習試合", analysis=SimpleNamespace(status="detecting", progress=0.42))
     monkeypatch.setattr(type(win.queue), "current", property(lambda self: m))
     monkeypatch.setattr(type(win.queue), "waiting", property(lambda self: 2))
+    from aegis import eta
+    monkeypatch.setattr(type(win.queue), "estimate", lambda self: eta.Estimate(eta.DETECT, 0.42, 7.5 * 60))
     win._show_analysis_status()
     t = win.status.text("analysis")
-    assert "練習試合" in t and "42%" in t and "2 試合" in t
+    assert "練習試合" in t and "42%" in t and "残り 約 8 分" in t and "2 試合" in t
     monkeypatch.setattr(type(win.queue), "paused", property(lambda self: True))
     win._show_analysis_status()
     assert "休んで" in win.status.text("analysis") and win.status.item("analysis").progress is None
+
+
+def _analyzing(win, monkeypatch, tmp_path, n=1):
+    """n 試合を作り、いちばん古い試合を解析中にする（ホームではいちばん下に並ぶ）。"""
+    from aegis import eta
+    from aegis.project import Match
+    src = tmp_path / "rec.mp4"
+    src.write_bytes(b"x")
+    ms = [Match.create(f"試合{i}", str(src), 0, 99, 30.0, 3840, 1080) for i in range(n)]
+    for i, m in enumerate(ms):
+        (m.folder / "thumb.jpg").write_bytes(b"")
+        m.created = f"2026-12-{10 + i:02d}T00:00:00"
+        m.save()
+        m.set_analysis("done", 1.0)
+    cur = ms[0]
+    cur.set_analysis("detecting", 0.3)
+    monkeypatch.setattr(type(win.queue), "current", property(lambda self: cur))
+    monkeypatch.setattr(type(win.queue), "waiting", property(lambda self: 0))
+    monkeypatch.setattr(type(win.queue), "estimate", lambda self: eta.Estimate(eta.DETECT, 0.3, 12 * 60))
+    return cur
+
+
+def test_解析中のカードがホームに見えていれば_進み具合はカードに出し帯には出さない(win, tmp_path, monkeypatch):
+    cur = _analyzing(win, monkeypatch, tmp_path)
+    win.resize(1400, 900)
+    win.show()
+    win.show_home()
+    QtWidgets.QApplication.processEvents()
+    win._show_analysis_status()
+    card = win.home.cards[str(cur.folder)]
+    assert card.progress.pct.text() == "30%" and card.progress.left.text() == "残り 約 12 分"
+    assert card.progress.bar.value() == 300
+    assert win.home.progress_visible(str(cur.folder))
+    assert win.status.text("analysis") == ""
+    # ほかの画面へ行くと帯に出す
+    win.show_capture()
+    QtWidgets.QApplication.processEvents()
+    t = win.status.text("analysis")
+    assert "試合0" in t and "30%" in t and "残り 約 12 分" in t
+    win.hide()
+
+
+def test_解析中のカードが一覧の外にあれば_帯に出す(win, tmp_path, monkeypatch):
+    cur = _analyzing(win, monkeypatch, tmp_path, n=9)
+    win.resize(1000, 640)  # 2 列で 5 段。いちばん古い（解析中の）カードは下のほうで見えない
+    win.show()
+    win.show_home()
+    QtWidgets.QApplication.processEvents()
+    win._show_analysis_status()
+    folder = str(cur.folder)
+    assert not win.home.progress_visible(folder)
+    assert "30%" in win.status.text("analysis")
+    # スクロールしてカードが見えたら、帯から外す
+    bar = win.home.scroll.verticalScrollBar()
+    bar.setValue(bar.maximum())
+    QtWidgets.QApplication.processEvents()
+    assert win.home.progress_visible(folder)
+    assert win.status.text("analysis") == ""
+    win.hide()

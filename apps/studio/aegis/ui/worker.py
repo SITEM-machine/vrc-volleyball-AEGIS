@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 
 import numpy as np
 
 from PySide6.QtCore import QObject, Signal
 
-from .. import ball_height, camera_layout, spike_height, under_net
+from .. import ball_height, camera_layout, eta, spike_height, under_net
 from ..analyze import analyze
 from ..detect import run_detection
 from ..messages import explain
@@ -33,6 +34,7 @@ class AnalysisQueue(QObject):
         self._closing = False
         self._paused = False
         self._redo: dict[str, object] = {}  # やり直す試合のフォルダ → 始める直前に呼ぶ片付け（redo）
+        self._eta: eta.AnalysisEta | None = None  # いま解析している試合の残り時間の見積もり（ADR 0239）
 
     @property
     def current(self) -> Match | None:
@@ -76,6 +78,12 @@ class AnalysisQueue(QObject):
                     self.changed.emit(str(q.folder))
             if self._current and self._current.folder == m.folder:
                 self._stop.set()
+
+    def estimate(self) -> eta.Estimate | None:
+        """いま解析している試合の全体の進み具合と残り時間。解析していなければ None。"""
+        with self._lock:
+            e = self._eta if self._current is not None else None
+            return e.estimate(time.monotonic()) if e is not None else None
 
     @property
     def waiting(self) -> int:
@@ -167,6 +175,7 @@ class AnalysisQueue(QObject):
                 m.set_analysis("error", message=explain(e))
                 log.exception("解析に失敗: %s", m.folder)
             with self._lock:
+                self._eta = None
                 again = str(m.folder) in self._redo and not self._closing
                 if again:  # 走っているあいだに「やり直す」が押された。片付けてから先頭で解析し直す
                     m.set_analysis("pending", message=PAUSED_MESSAGE if self._paused else "")
@@ -180,45 +189,67 @@ class AnalysisQueue(QObject):
             self._process_in_layout(m)
 
     def _process_in_layout(self, m: Match) -> None:
+        est = eta.AnalysisEta(eta.load_ratio())
+        with self._lock:
+            self._eta = est
         m.set_analysis("detecting", 0.0, "")
         self.changed.emit(str(m.folder))
 
         last = [0.0]
 
         def on_progress(p: float) -> None:
+            with self._lock:
+                est.detect(p, time.monotonic())
             if p - last[0] >= 0.005 or p >= 1.0:
                 last[0] = p
                 m.set_analysis(progress=p)
                 self.changed.emit(str(m.folder))
+
+        def finishing(p: float) -> None:
+            with self._lock:
+                est.finish(p, time.monotonic())
+            self.changed.emit(str(m.folder))
 
         det = run_detection(
             m.video, m.start_frame, m.end_frame, m.work_dir,
             on_progress=on_progress, should_stop=self._stop.is_set,
         )
         m.set_analysis("analyzing")
-        self.changed.emit(str(m.folder))
+        finishing(0.0)
         result = analyze(det, m.tracks_path, m.frame_count, m.fps)
         m.save_rallies(result)
+        finishing(eta.FINISH_ANALYZED)
         # スパイクの打点の高さ（横カメラ）。見直しでも足りない分を読むので、ここで止まっても困らない
         tr = m.load_tracks()
         if tr is not None:
             heights = spike_height.measure(m.video, m.start_frame, spike_height.attack_frames(result), tr["ball"],
                                            m.fps, should_stop=self._stop.is_set)
             spike_height.save(m.folder, heights)
+            finishing(eta.FINISH_SPIKES)
             # ボールの高さ（作戦ボードで真下へ直す）。ボールの軌跡が変わったので前の分は捨てて読み直す。
             # 途中で止まっても、読み終えたラリーは残し、残りは見直しの画面で読む
             n = len(tr["ball"])
             bh, done = np.full(n, np.nan, np.float32), np.zeros(n, bool)
             ball_height.save(m.folder, bh, done)
+            spans = ball_height.rally_spans(result)
+            total = sum(max(0, b - a + 1) for a, b in spans) or 1
+            measured = [0]
 
             def keep(span, h):
                 bh[span[0]:span[1] + 1] = h
                 done[span[0]:span[1] + 1] = True
                 ball_height.save(m.folder, bh, done)
+                measured[0] += max(0, span[1] - span[0] + 1)  # 長いラリーほど時間がかかるのでフレーム数で数える
+                finishing(eta.FINISH_SPIKES + (1.0 - eta.FINISH_SPIKES) * measured[0] / total)
 
-            ball_height.measure(m.video, m.start_frame, ball_height.rally_spans(result), tr["ball"], m.fps,
+            ball_height.measure(m.video, m.start_frame, spans, tr["ball"], m.fps,
                                 should_stop=self._stop.is_set, on_span=keep)
             # ネットより下で触って上へ返したボールは、スパイクではなくレシーブ（止まった分は見直しで直す）
             if under_net.relabel(result["rallies"], bh, done, m.fps):
                 m.save_rallies(result)
+        if tr is not None and not self._stop.is_set():  # 仕上げを最後まで測れたときだけ合わせる
+            ratio = est.measured_ratio(time.monotonic())
+            if ratio is not None:
+                log.info("解析の仕上げの比: 実測 %.2f（見積もり %.2f）", ratio, est.ratio)
+                eta.learn_ratio(ratio)
         m.set_analysis("done", 1.0, f"{len(result['rallies'])} ラリー")

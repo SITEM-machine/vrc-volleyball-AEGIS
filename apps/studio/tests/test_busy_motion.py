@@ -66,7 +66,9 @@ def test_解析中のカードだけ光の帯と回る輪が付く(qapp, tmp_pat
         assert bool(card.findChildren(motion.Spinner)) is busy
         texts = [lb.text() for lb in card.findChildren(QtWidgets.QLabel)]
         assert ("解析中" if busy else "順番待ち") in texts
-        assert not any("%" in t for t in texts)  # 何 % かは窓の下のステータスにだけ出す
+        # 解析中のカードだけ、全体の % ・残り時間・バーの欄を持つ（ADR 0239）
+        assert (card.progress is not None) is busy
+        assert any(t.endswith("%") for t in texts) is busy
 
 
 def test_ステータスの帯は動いている作業だけ輪を回す(qapp):
