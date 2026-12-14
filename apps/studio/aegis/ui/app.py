@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import shutil
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal
@@ -14,7 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
-from .. import obs, recording_check, reveal, settings, test_recordings, tutorial, update
+from .. import eta, obs, recording_check, reveal, settings, test_recordings, tutorial, update
 from ..analyze import score_after
 from ..applog import install_excepthook, setup_logging
 from ..detect import probe
@@ -38,7 +39,7 @@ from .widgets import VideoView, fmt_time
 
 
 def _status_text(m: Match) -> str:
-    """カードに出す、止まっている・失敗した試合の文。解析の進み具合は窓の下のステータスにだけ出す（ADR 0230）。"""
+    """カードに出す、止まっている・失敗した試合の文。解析中の進み具合はカードの進み具合の欄に出す（ADR 0239）。"""
     a = m.analysis
     if a.status == "stopped":
         return "解析を止めています（メニューから再開できます）"
@@ -64,7 +65,7 @@ def _result(m: Match) -> tuple[list[tuple[int, int]], int, int] | None:
 def _status_chip(m: Match) -> tuple[str, str, str] | None:
     """サムネイルの左上に出す札 (文字, 文字の色, 地の色)。"""
     st = m.analysis.status
-    if st in ("detecting", "analyzing"):  # 何 % かは窓の下のステータスに出す（ここには重ねない）
+    if st in ("detecting", "analyzing"):  # 何 % かは札の下の進み具合の欄に出す（ADR 0239）
         return "解析中", "white", theme.SIGNAL
     if st == "pending":
         return "順番待ち", "white", "#8A90A0"
@@ -97,6 +98,62 @@ def _busy_chip(text: str, fg: str, bg: str) -> QFrame:
 
 # ====================================================================== ホーム
 
+STAGE_TEXT = {"detecting": "選手とボールを読んでいます", "analyzing": "ラリーをまとめています"}
+STAGE_OF = {eta.DETECT: "detecting", eta.FINISH: "analyzing"}
+
+
+@dataclass(frozen=True)
+class AnalysisView:
+    """解析中の試合の、画面に出す進み具合（カードと下端の帯で同じものを出す）。"""
+    stage: str  # detecting | analyzing
+    fraction: float  # 解析全体の進み 0〜1
+    remaining: str  # 「残り 約 8 分」など
+
+
+def analysis_view(status: str, progress: float, est: eta.Estimate | None) -> AnalysisView:
+    """見積もり（無ければ試合に書いた読み取りの割合）から、画面に出す進み具合を作る。"""
+    if est is None:  # 見積もりがまだ無い（解析が始まる直前など）。読み取りの割合を全体の割合に直して出す
+        w = 1.0 / (1.0 + eta.DEFAULT_FINISH_RATIO)
+        frac = w * progress if status == "detecting" else w
+        return AnalysisView(status, frac, eta.remaining_text(None))
+    return AnalysisView(STAGE_OF[est.stage], est.fraction, eta.remaining_text(est.remaining))
+
+
+class AnalysisProgress(QWidget):
+    """解析中の試合カードの進み具合の欄。全体の % と残り時間、光の筋が流れるバー、いま何をしているか。"""
+
+    def __init__(self):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 2, 0, 0)
+        lay.setSpacing(5)
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        self.pct = QLabel()
+        self.pct.setStyleSheet(f"color: {theme.SIGNAL}; font-family: '{theme.NUM_FONT}'; font-size: 20px; font-weight: 700;")
+        top.addWidget(self.pct, 0, Qt.AlignmentFlag.AlignBaseline)
+        self.left = QLabel()
+        self.left.setStyleSheet(f"color: {theme.TEXT}; font-size: 13px; font-weight: 700;")
+        top.addWidget(self.left, 0, Qt.AlignmentFlag.AlignBaseline)
+        top.addStretch()
+        lay.addLayout(top)
+        self.bar = SweepBar(8)
+        lay.addWidget(self.bar)
+        self.stage = QLabel()
+        self.stage.setStyleSheet(f"color: {theme.SUB}; font-size: 12px;")
+        lay.addWidget(self.stage)
+        self.view: AnalysisView | None = None
+
+    def show_view(self, v: AnalysisView) -> None:
+        if v == self.view:
+            return
+        self.view = v
+        f = max(0.0, min(1.0, v.fraction))
+        self.pct.setText(f"{f * 100:.0f}%")
+        self.left.setText(v.remaining)
+        self.bar.setValue(int(f * 1000))
+        self.stage.setText(STAGE_TEXT.get(v.stage, ""))
+
 VIDEO_LABEL = {"copy": "AEGIS に取り込んだ動画", "source": "取り込む前の元の録画"}
 
 
@@ -117,7 +174,7 @@ class MatchCard(Card):
         self.thumb.setStyleSheet(f"background: {theme.LINE}; border-radius: 10px; color: {theme.SUB};")
         self.thumb.setPixmap(icons.pixmap("volleyball", theme.SUB, 44))
         lay.addWidget(self.thumb)
-        # 解析中は、サムネイルを光の帯がなぞり、札の輪が回る（動いていることを見せる。% は下端の帯だけ）
+        # 解析中は、サムネイルを光の帯がなぞり、札の輪が回る（動いていることを見せる。ADR 0232）
         self.scan = motion.ScanOverlay(self.thumb) if m.analysis.status in ("detecting", "analyzing") else None
         chip = _status_chip(m)
         if chip:
@@ -156,7 +213,18 @@ class MatchCard(Card):
         text = _status_text(m)
         if text:
             lay.addWidget(label(text, "sub", wrap=True))
+        # 解析中は、全体の % ・残り時間・バーをカードの中に出す。このカードが画面に見えているあいだは、
+        # 下端の帯には出さない（ADR 0239）
+        self.progress: AnalysisProgress | None = None
+        if self.scan is not None:
+            self.progress = AnalysisProgress()
+            self.progress.show_view(analysis_view(m.analysis.status, m.analysis.progress, None))
+            lay.addWidget(self.progress)
         self.clicked.connect(lambda: win.open_match(self.m))
+
+    def set_progress(self, v: AnalysisView) -> None:
+        if self.progress is not None:
+            self.progress.show_view(v)
 
     def set_thumb(self, path: str) -> None:
         pm = QPixmap(path).scaled(316, 178, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
@@ -270,9 +338,13 @@ class MatchCard(Card):
 
 
 class HomePage(QWidget):
+    # 試合の一覧の見えている範囲が変わった（スクロール・大きさ・並べ直し）。解析中のカードが見えているかを確かめ直す
+    viewChanged = Signal()
+
     def __init__(self, win: "MainWindow"):
         super().__init__()
         self.win = win
+        self._progress: tuple[str, AnalysisView] | None = None  # 解析中の試合のフォルダと、その進み具合
         self.thumbs = Thumbnailer()
         self.thumbs.ready.connect(self._thumb_ready)
         self.cards: dict[str, MatchCard] = {}
@@ -301,6 +373,7 @@ class HomePage(QWidget):
         # 列の数はスクロール域の幅で決める。ページの resizeEvent の時点ではまだ古い幅なので、
         # 見えている幅が変わったときに並べ直す。
         self.scroll.viewport().installEventFilter(self)
+        self.scroll.verticalScrollBar().valueChanged.connect(self.viewChanged)
         root.addWidget(self.scroll, 1)
 
         # 試合がまだ無いとき: 録画 → 解析 → 見直しの 3 手順を並べ、最初の一歩を押せるようにする
@@ -443,6 +516,7 @@ class HomePage(QWidget):
             self._order.append(c)
             key = str(m.folder)
             self.cards[key] = c
+            self._apply_progress(key, c)
             thumb = m.folder / "thumb.jpg"
             if thumb.exists():
                 c.set_thumb(str(thumb))
@@ -454,6 +528,28 @@ class HomePage(QWidget):
         self._relayout()
         self.scroll.setVisible(bool(matches))
         self.empty.setVisible(not matches)
+        QTimer.singleShot(0, self, self.viewChanged.emit)  # 並べ終えてから、解析中のカードが見えるかを確かめ直す
+
+    def set_progress(self, folder: str | None, v: AnalysisView | None) -> None:
+        """解析中の試合の進み具合を、その試合のカードに出す（作り直したカードにも出せるよう覚えておく）。"""
+        self._progress = (folder, v) if folder is not None and v is not None else None
+        if self._progress is not None:
+            c = self.cards.get(folder)
+            if c is not None:
+                c.set_progress(v)
+
+    def _apply_progress(self, folder: str, c: "MatchCard") -> None:
+        if self._progress is not None and self._progress[0] == folder:
+            c.set_progress(self._progress[1])
+
+    def progress_visible(self, folder: str) -> bool:
+        """その試合のカードの進み具合の欄が、一覧のスクロール域の中にまるごと見えているか。"""
+        c = self.cards.get(folder)
+        if c is None or c.progress is None or not self.isVisible() or not self.scroll.isVisible() or c.isHidden():
+            return False
+        vp = self.scroll.viewport()
+        r = c.progress.rect().translated(c.progress.mapTo(vp, c.progress.rect().topLeft()))
+        return vp.rect().contains(r)
 
     def update_match(self, folder: str) -> None:
         """解析の進み具合が変わった試合のカードだけ作り直す（一覧ぜんぶを読み直さない）。
@@ -469,7 +565,13 @@ class HomePage(QWidget):
         if old is None or m is None:
             self.refresh()
             return
+        if old.progress is not None and old.m.analysis.status == m.analysis.status:
+            # 解析中で段も変わらないなら、作り直さず進み具合だけ出し直す（バーの位置が途切れないように）
+            old.m = m
+            self._apply_progress(folder, old)
+            return
         c = MatchCard(self.win, m)
+        self._apply_progress(folder, c)
         pm = old.thumb.pixmap()
         if folder in self._thumbs_set:
             c.thumb.setPixmap(pm)
@@ -480,6 +582,7 @@ class HomePage(QWidget):
         self.grid.replaceWidget(old, c)
         old.hide()
         old.deleteLater()
+        QTimer.singleShot(0, self, self.viewChanged.emit)  # 高さが変わると見えているかも変わる
 
     def _relayout(self) -> None:
         mg = self.grid.contentsMargins()
@@ -498,6 +601,7 @@ class HomePage(QWidget):
             self._place_inquiry()
         if obj is self.scroll.viewport() and e.type() == QEvent.Type.Resize:
             self._relayout()
+            self.viewChanged.emit()
         return super().eventFilter(obj, e)
 
     def _thumb_ready(self, key: str, path: str):
@@ -889,6 +993,9 @@ class MainWindow(QMainWindow):
                   self.tutorial_page, self.inquiry_page):
             self.stack.addWidget(p)
         self.queue.changed.connect(self._on_queue_changed)
+        # 解析中のカードがホームに見えているときだけ、帯から解析の進み具合を外す（ADR 0239）
+        self.home.viewChanged.connect(self._show_analysis_status)
+        self.stack.currentChanged.connect(lambda _i: self._show_analysis_status())
         self._pending: set[str] = set()
         self._seen_status: dict[str, str] = {}  # 試合フォルダ → 最後に見た解析の状態（終わったことを知らせるため）
         # 解析の進み具合は 0.7 秒ごとにまとめて画面へ出す。知らせが来たときだけ時計を動かす（待機中は起こさない）
@@ -935,19 +1042,26 @@ class MainWindow(QMainWindow):
         self._show_analysis_status()
 
     def _show_analysis_status(self) -> None:
-        """解析の進み具合を、窓の下のステータスに出す（試合のカードや見直しの画面には出さない）。"""
+        """解析の進み具合を出す。解析中の試合のカードがホームに見えていればカードの中に、
+        見えていない（ほかの画面にいる・一覧の外にスクロールした）ときは窓の下の帯に出す（ADR 0239）。"""
         q = self.queue
         cur, waiting = q.current, q.waiting
-        more = f"　ほかに {waiting} 試合が順番待ち" if waiting and cur is not None else ""
+        if cur is not None and cur.analysis.status in ("detecting", "analyzing") and not q.paused:
+            folder = str(getattr(cur, "folder", ""))
+            v = analysis_view(cur.analysis.status, cur.analysis.progress, q.estimate())
+            self.home.set_progress(folder, v)
+            on_card = self.stack.currentWidget() is self.home and self.home.progress_visible(folder)
+        else:
+            self.home.set_progress(None, None)
+            v, on_card = None, False
         if q.paused and (cur is not None or waiting):
             n = waiting + (cur is not None)
             self.status.set("analysis", Item(f"録画中は解析を休んでいます（{n} 試合。録画を止めると続きから進みます）",
                                              icon="pause", tone="warn"))
-        elif cur is not None and cur.analysis.status == "detecting":
-            p = cur.analysis.progress
-            self.status.set("analysis", Item(f"「{cur.name}」を解析中　選手とボールを読んでいます {p * 100:.0f}%{more}", p, spin=True))
-        elif cur is not None:
-            self.status.set("analysis", Item(f"「{cur.name}」を解析中　ラリーをまとめています{more}", 1.0, spin=True))
+        elif v is not None and not on_card:
+            more = f"　ほかに {waiting} 試合が順番待ち" if waiting else ""
+            self.status.set("analysis", Item(f"「{cur.name}」を解析中　{STAGE_TEXT[v.stage]}　{v.fraction * 100:.0f}%　"
+                                             f"{v.remaining}{more}", v.fraction, spin=True))
         elif waiting:
             self.status.set("analysis", Item(f"{waiting} 試合が解析の順番待ち", icon="pause"))
         else:
