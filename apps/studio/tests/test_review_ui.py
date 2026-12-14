@@ -427,3 +427,33 @@ def test_plays_flow_mark_follows_render(qapp, flags):
     page._render()
     assert page._flow_now == (1, False)
     assert page.plays_box.chips()[1].property("now") == "true"
+
+
+def test_retime_play_to_current_frame(qapp, flags):
+    """右クリックの「いまの場面に合わせる」で、種類とだれがはそのまま、時刻だけをいまの場面に直す。
+    時刻が前後のプレーを越えたら、流れも時刻の順に並べ直し、決まり手も付いてくる。"""
+    import numpy as np
+
+    page = _loaded(qapp)
+    page.m.save_rallies = lambda d: None
+    r = page.data["rallies"][0]
+    r.update({"scorer": "blue", "outcome": "attack", "outcome_player": "blue-3", "plays": [
+        {"frame": 10, "kind": "serve", "player": "red-1", "team": "red", "x": 0.0, "y": 0.0},
+        {"frame": 40, "kind": "attack", "player": "blue-3", "team": "blue", "x": 0.0, "y": 0.0},
+        {"frame": 70, "kind": "attack", "player": "blue-2", "team": "blue", "x": 0.0, "y": 0.0},
+    ]})
+    page._select(0, seek=False)
+    page.ball = np.full((page.m.frame_count, 2), np.nan)
+    page.ball[55] = (1.5, 2.5)
+    page._measure_heights = page._measure_ball_heights = lambda: None  # 高さは映像から読み直す（ここでは映像なし）
+
+    page.cur = 55
+    page._retime_play(1)
+    assert [(p["frame"], p["player"]) for p in r["plays"]] == [(10, "red-1"), (55, "blue-3"), (70, "blue-2")]
+    assert (r["plays"][1]["x"], r["plays"][1]["y"]) == (1.5, 2.5)
+
+    page.cur = 90  # ボールが見えていない場面: 位置はそのまま。後ろのプレーを越えたので並べ直す
+    page._retime_play(1)
+    assert [(p["frame"], p["player"]) for p in r["plays"]] == [(10, "red-1"), (70, "blue-2"), (90, "blue-3")]
+    assert (r["plays"][2]["x"], r["plays"][2]["y"]) == (1.5, 2.5)
+    assert r["outcome_player"] == "blue-3"  # 青の最後のプレーが入れ替わった
