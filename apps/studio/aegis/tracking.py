@@ -5,10 +5,13 @@
    その時点で空いている ID に割り当てる（ハンガリアン法）。ID ごとの見た目は移動平均で更新する。
 3. ラリーごとのサーブ時配置で、ローテーションの規則に合うよう ID を付け直す（follow_rotation）。
    見た目だけではワープのたびに同じチームの人が入れ替わることがあるため。
+   得点の流れ（だれがサーブし、だれが取ったか）から各ラリーで回ったかを決め、見た目は使わない。
+   見た目を使うのは、得点の読み落としで流れが切れたところの継ぎ方と、サーブ時配置が読めないラリーだけ。
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from itertools import permutations
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
@@ -272,12 +275,25 @@ SERVER_QUADRANT = {"left": QUADRANT_CYCLE.index((1, 0)), "right": QUADRANT_CYCLE
 
 @dataclass
 class RallySpan:
-    """得点から得点までの 1 ラリー分。serving は 0=blue 1=red、分からなければ None。"""
+    """得点から得点までの 1 ラリー分。serving と scorer は 0=blue 1=red、分からなければ None。"""
 
     start: int  # 直前の得点フレームの次
     end: int  # このラリーの得点フレーム
     serving: int | None
-    follows: bool  # 直前のラリーから ID の並びを引き継げるか（同じセットで、補った得点を挟まない）
+    follows: bool  # 直前のラリーから得点の流れが切れずに続いているか（同じセットで、読み落とした得点が無い）
+    scorer: int | None = None  # このラリーで得点した側
+    between: tuple[int, ...] = ()  # 直前のラリーとのあいだに補った得点（映像の無いラリー）の得点側。順に
+    same_set: bool | None = None  # 直前のラリーと同じセットか。None は follows と同じ
+    gap: bool = False  # 読み落とした得点がこの区間にある（映像に何本ものラリーが入っている）
+
+    @property
+    def merged(self) -> bool:
+        """映像の区間に、このラリーのほかにも（補った・読み落とした）ラリーが入っているか。"""
+        return self.gap or bool(self.between)
+
+    @property
+    def in_same_set(self) -> bool:
+        return self.follows if self.same_set is None else self.same_set
 
 
 def _team_formation(xy: np.ndarray, serving: bool) -> tuple[dict[int, int], int | None] | None:
@@ -483,16 +499,145 @@ def find_formation(players: np.ndarray, span: RallySpan, fps: float = BASE_FPS) 
     return Formation(f0 + i0, sv, homes, sv * 4 + server)
 
 
+ROTATE_STEP = 1  # サーブ権を取ったチームが回る向き（QUADRANT_CYCLE で +1 = 見下ろしで時計回り）。VRChat では毎回同じ
+
+
+def side_outs(prev_serving: int | None, scorers: list[int]) -> list[int | None]:
+    """前のラリーのサーブ側と、そこから順に入った得点の得点側から、チームごとに回った回数。
+
+    レシーブ側が得点したらサーブ権が移り、そのチームが一つ回る。サーブ側が得点したら、どちらも回らない。
+    最初のサーブ側が分からないと、最初の得点側が回ったかが分からないので、そのチームは None。
+    """
+    out: list[int | None] = [0, 0]
+    cur = prev_serving
+    for w in scorers:
+        if cur is None:
+            out[w] = None
+        elif w != cur and out[w] is not None:
+            out[w] += 1
+        cur = w
+    return out
+
+
+def _rotate(ref: dict[int, int], steps: int) -> dict[int, int]:
+    return {j: (q + steps * ROTATE_STEP) % 4 for j, q in ref.items()}
+
+
+def _rotations_before(spans: list[RallySpan], servings: list[int | None], i: int, team: int) -> int | None:
+    """ラリー i-1 からラリー i までに、そのチームが回った回数。分からなければ None。"""
+    span = spans[i]
+    if not span.follows:
+        return None
+    won = spans[i - 1].scorer
+    if won is None and not span.between:
+        won = span.serving  # 前のラリーの得点側が次のサーブ側
+    return None if won is None else side_outs(servings[i - 1], [won, *span.between])[team]
+
+
+def _chain(
+    spans: list[RallySpan],
+    formations: list["Formation | None"],
+    servings: list[int | None],
+    team: int,
+    feats: list[dict[int, np.ndarray | None]],
+    protos: list[np.ndarray | None] | None,
+) -> tuple[list[dict[int, int] | None], list[dict[int, int] | None]]:
+    """ラリーごとの、見た目の ID → 正しい ID（サーブ時配置が読めないラリーは None）と、
+    規則から予想した正しい ID → 区画（分からなければ None）。
+
+    正しい ID は、得点の流れからローテーションの規則で決めた「サーブ時に受け持つ区画」で付ける。
+    前のラリーの区画から、サーブ権を取ったチームだけ一つ回し、ワープ完了時の区画と突き合わせる。
+    得点の読み落としで流れが切れたら、回った回数が分からないので 4 通りの回り方から、
+    セットが替わったら（並びが変わり得るので）24 通りの並びから、見た目がいちばん近いものを選ぶ。
+    protos が無い 1 回目は、最初のラリーの見た目の ID を起点にし、それまでの見た目で選ぶ。
+    """
+    running: list[np.ndarray | None] = [None] * 4 if protos is None else list(protos)
+    out: list[dict[int, int] | None] = []
+    preds: list[dict[int, int] | None] = []
+    ref: dict[int, int] | None = None  # 正しい ID → 区画（いまのラリーで予想される並び）
+    unknown: str | None = "any"  # ref との関係が分からない度合い。None / "cyclic"（回った数だけ不明） / "any"
+    for i, span in enumerate(spans):
+        if i > 0:
+            if not span.follows:
+                unknown = "cyclic" if span.in_same_set and ref is not None and unknown != "any" else "any"
+            else:
+                rot = _rotations_before(spans, servings, i, team)
+                if rot is None:
+                    if unknown is None:
+                        unknown = "cyclic"
+                elif ref is not None:
+                    ref = _rotate(ref, rot)
+        found = formations[i]
+        homes = None if found is None else found.homes[team]
+        if homes is None or span.merged:
+            # 補った得点や読み落とした得点のラリーも映像に含むと、読めた配置がどのラリーのものか分からない
+            out.append(None)
+            preds.append(dict(ref) if ref is not None and unknown is None and not span.merged else None)
+            continue
+        if ref is None or unknown == "any":
+            if protos is None and not any(p is not None for p in running):
+                cands = [{k: q for k, q in homes.items()}]  # 見た目の ID を起点にする
+            else:
+                cands = [{perm[k]: q for k, q in homes.items()} for perm in permutations(range(4))]
+        elif unknown == "cyclic":
+            cands = [_rotate(ref, c) for c in range(4)]
+        else:
+            cands = [ref]
+        best = None
+        for target in cands:
+            by_home = {q: j for j, q in target.items()}
+            m = {k: by_home[q] for k, q in homes.items()}
+            cost = sum(_hellinger(feats[i][k], running[j]) for k, j in m.items())
+            if best is None or cost < best[0] - 1e-9:
+                best = (cost, m, target)
+        _, mapping, target = best
+        out.append(mapping)
+        preds.append(dict(target))
+        ref, unknown = dict(target), None
+        if protos is None:
+            for k, j in mapping.items():
+                f = feats[i][k]
+                if f is not None:
+                    running[j] = f if running[j] is None else 0.7 * running[j] + 0.3 * f
+    # 流れの最初のほうで配置が読めなかったラリーは、後ろのラリーから規則を逆にたどって予想する
+    for i in range(len(spans) - 2, -1, -1):
+        if preds[i] is None and preds[i + 1] is not None and not spans[i].merged:
+            rot = _rotations_before(spans, servings, i + 1, team)
+            if rot is not None:
+                preds[i] = _rotate(preds[i + 1], -rot)
+    return out, preds
+
+
+def _protos(maps: list[dict[int, int] | None], feats: list[dict[int, np.ndarray | None]],
+            weights: list[dict[int, int]]) -> list[np.ndarray | None]:
+    """正しい ID ごとの見た目を、配置で ID を決めたラリー全体の重み付き平均で作る。"""
+    acc: list[list[tuple[np.ndarray, int]]] = [[] for _ in range(4)]
+    for m, fs, ws in zip(maps, feats, weights):
+        if m is None:
+            continue
+        for k, j in m.items():
+            if fs[k] is not None:
+                acc[j].append((fs[k], ws[k]))
+    out: list[np.ndarray | None] = []
+    for rows in acc:
+        if not rows:
+            out.append(None)
+            continue
+        w = np.array([n for _, n in rows], np.float32)
+        out.append((np.stack([f for f, _ in rows]) * w[:, None]).sum(0) / w.sum())
+    return out
+
+
 def follow_rotation(
     by_team: list[list[Tracklet]], spans: list[RallySpan], n_frames: int, fps: float = BASE_FPS
 ) -> None:
     """ローテーションの規則に合うよう、ラリーごとに ID を並べ替える（by_team をその場で書き換える）。
 
-    チームはサーブ権を取ったラリーでだけ時計回りか反時計回りに一つ回り、それ以外は前のラリーと同じ区画に
-    同じ人が戻る（得点したサーブ側も、失点したレシーブ側も回らない）。ワープ完了時の区画から、
-    前のラリーで同じ区画（回ったチームは一つ先の区画）にいた人の ID を付ける。回る向きは見た目で選ぶ。
-    配置が見つからないラリーは見た目の ID のまま、得点から分かるサーブ側と、それまでに選んだ回る向きで
-    次のラリーへ並びを引き継ぐ。引き継げないラリー（セットの最初・補った得点の直後）は見た目の ID を起点にする。
+    チームはサーブ権を取ったときだけ一つ回り（向きは毎回同じ）、それ以外は前のラリーと同じ区画に同じ人が戻る
+    （得点したサーブ側も、失点したレシーブ側も回らない）。回ったかは得点の流れ（スコアの読み）だけで決め、
+    ワープ完了時の区画から、予想した区画にいる人の ID を付ける（_chain）。見た目（色）では決めない。
+    補った得点（映像の無いラリー）も得点側が分かっているので、その分も回す。
+    サーブ時配置が読めないラリーは、配置で ID を決めたラリー全体から作った見た目に近い ID を付ける。
     """
     for team, tracklets in enumerate(by_team):
         for span in spans:
@@ -503,48 +648,89 @@ def follow_rotation(
         tracklets.sort(key=lambda t: t.start)
     players = player_positions(by_team, n_frames, fps)
     formations = [find_formation(players, span, fps) for span in spans]
+    servings = [f.serving if f is not None else span.serving for span, f in zip(spans, formations)]
 
     for team, tracklets in enumerate(by_team):
-        ref: dict[int, int] | None = None  # 正しい ID → 区画（直前のラリー）
-        ref_serving: int | None = None
-        direction: int | None = None  # 回る向き（QUADRANT_CYCLE で +1 か -1）
-        protos: list[np.ndarray | None] = [None] * 4
-        for span, found in zip(spans, formations):
-            members = [t for t in tracklets if span.start <= t.start <= span.end and t.pid is not None]
-            if found is None or found.homes[team] is None:
-                rotated = span.serving == team and ref_serving != team
-                if ref is None or not span.follows or span.serving is None or (rotated and direction is None):
-                    ref = None
-                elif rotated:
-                    ref = {j: (q + direction) % 4 for j, q in ref.items()}
-                ref_serving = found.serving if found is not None else span.serving
+        members = [[t for t in tracklets if span.start <= t.start <= span.end and t.pid is not None] for span in spans]
+        feats = [{k: _mean_feat([t for t in mem if t.pid == k]) for k in range(4)} for mem in members]
+        weights = [{k: sum(len(t.frames) for t in mem if t.pid == k) for k in range(4)} for mem in members]
+        maps, preds = _chain(spans, formations, servings, team, feats, None)
+        protos = _protos(maps, feats, weights)
+        if any(p is not None for p in protos):
+            maps, preds = _chain(spans, formations, servings, team, feats, protos)
+            protos = _protos(maps, feats, weights)
+        # ID の番号そのものは、配置で決めた最初のラリーの見た目の番号に合わせる（これまでの解析と同じ起点）
+        first = next((m for m in maps if m is not None), None)
+        relabel = {j: k for k, j in first.items()} if first is not None else {k: k for k in range(4)}
+        for i, mapping in enumerate(maps):
+            if mapping is None and preds[i] is not None:
+                mapping = _map_by_position(players, spans[i], formations[i], servings[i], team, preds[i], fps)
+            if mapping is None and any(p is not None for p in protos):
+                cost = np.array([[_hellinger(feats[i][k], protos[j]) for j in range(4)] for k in range(4)])
+                ri, ci = linear_sum_assignment(cost)
+                mapping = {int(k): int(j) for k, j in zip(ri, ci)}
+            if mapping is None:
                 continue
-            serving = found.serving
-            homes = found.homes[team]  # 今の ID → 区画
-            feats = {k: _mean_feat([t for t in members if t.pid == k]) for k in range(4)}
-            if ref is None or not span.follows:
-                mapping = {k: k for k in range(4)}
-                shifted = dict(homes)
-            else:
-                rotated = serving == team and ref_serving != team
-                best = None
-                for d in ((1, -1) if rotated else (0,)):
-                    target = {j: (q + d) % 4 for j, q in ref.items()}
-                    by_home = {q: j for j, q in target.items()}
-                    m = {k: by_home[q] for k, q in homes.items()}
-                    cost = sum(_hellinger(feats[k], protos[j]) for k, j in m.items())
-                    if best is None or cost < best[0]:
-                        best = (cost, m, target, d)
-                _, mapping, shifted, d = best
-                if d:
-                    direction = d
-            for t in members:
-                t.pid = mapping[t.pid]
-            for k, j in mapping.items():
-                f = feats[k]
-                if f is not None:
-                    protos[j] = f if protos[j] is None else 0.7 * protos[j] + 0.3 * f
-            ref, ref_serving = shifted, serving
+            for t in members[i]:
+                t.pid = relabel[mapping[t.pid]]
+
+
+WARP_MAX_DELAY = 180  # 得点からワープまで（実録画ではいつも 3.5 秒ほど）。これより遅いワープは次のラリーのもの
+POSITION_WINDOW = 30  # 区画と突き合わせる位置を平均するフレーム数
+POSITION_MARGIN_MAS = 3.0  # 位置で決めるときの、次に良い並びとの差（1 人あたりのマス）
+
+
+def _zone_center(team_left: bool, q: int) -> tuple[float, float]:
+    row, col = QUADRANT_CYCLE[q]
+    v = 4.5 if row == 0 else 13.5
+    u = (13.5 if col == 0 else 4.5) if team_left else (4.5 if col == 0 else 13.5)
+    return (-u if team_left else u), v
+
+
+def _map_by_position(
+    players: np.ndarray, span: RallySpan, found: "Formation | None", serving: int | None, team: int,
+    pred: dict[int, int], fps: float = BASE_FPS,
+) -> dict[int, int] | None:
+    """サーブ時配置が読めないラリーで、予想した区画（pred: 正しい ID → 区画）にいちばん近い人を当てる。
+
+    相手チームの配置が読めたフレーム（無ければワープ直後）から少しのあいだの位置を平均し、
+    区画の中心（サーバーはサーブ位置）との距離が合計でいちばん小さい並びを選ぶ。
+    次に良い並びと大差がなければ、位置では決めない（None）。
+    """
+    if found is not None:
+        f0 = found.frame
+    else:
+        warp = find_warp(players, span, fps)
+        if warp is None or warp - span.start > frames(WARP_MAX_DELAY, fps):
+            return None  # 得点から遅すぎるワープは、次のラリーのもの（得点フレームの読み遅れ）
+        f0 = warp + frames(LANDING_WINDOW, fps) // 2
+    f1 = min(f0 + frames(POSITION_WINDOW, fps), span.end)
+    if f1 <= f0:
+        return None
+    xy = players[f0:f1, team * 4 : team * 4 + 4]
+    pos: dict[int, tuple[float, float]] = {}
+    for k in range(4):
+        seen = xy[:, k][~np.isnan(xy[:, k, 0])]
+        if len(seen):
+            pos[k] = court.to_court(float(seen[:, 0].mean()), float(seen[:, 1].mean()))
+    if len(pos) < 3:
+        return None
+    left = float(np.median([u for u, _ in pos.values()])) < 0
+    side = "left" if left else "right"
+    centers = {}
+    for j, q in pred.items():
+        if serving == team and q == SERVER_QUADRANT[side]:
+            centers[j] = SERVER_LANDING[side]
+        else:
+            centers[j] = _zone_center(left, q)
+    ranked = []
+    for perm in permutations(range(4)):
+        cost = sum(np.hypot(pos[k][0] - centers[perm[k]][0], pos[k][1] - centers[perm[k]][1]) for k in pos)
+        ranked.append((cost, perm))
+    ranked.sort()
+    if ranked[1][0] - ranked[0][0] < POSITION_MARGIN_MAS * 2:
+        return None
+    return {k: j for k, j in enumerate(ranked[0][1])}
 
 
 def _mean_feat(tracklets: list[Tracklet]) -> np.ndarray | None:
@@ -555,19 +741,33 @@ def _mean_feat(tracklets: list[Tracklet]) -> np.ndarray | None:
 
 
 def rally_spans(points: list, sets: list) -> list[RallySpan]:
-    """points（points.Point の列）からラリーの区間とサーブ側を作る。補った得点のラリーは映像が無いので含めない。"""
+    """points（points.Point の列）からラリーの区間とサーブ側を作る。補った得点のラリーは映像が無いので含めず、
+    次のラリーの between に得点側だけ残す。
+
+    得点直後のスコアが、直前の得点（補ったものも）から得点側に 1 足したものでなければ、そのあいだに
+    読み落とした得点があるので、得点の流れは切れている（follows=False、サーブ側も分からない）。
+    """
     spans = []
-    prev = None
+    prev = None  # 直前の得点（補ったものも）
+    last_set = None  # 直前のラリー（映像のあるもの）のセット
+    between: list[int] = []
+    gap = False
     for p in points:
+        team = 0 if p.team == "blue" else 1
         same_set = prev is not None and prev.set_index == p.set_index
+        base = tuple(prev.score) if same_set else (0, 0)
+        if tuple(p.score) != (base[0] + (team == 0), base[1] + (team == 1)):
+            gap = True
         if p.inferred:
+            between.append(team)
             prev = p
             continue
         start = (prev.frame + 1) if same_set else sets[p.set_index].start
-        serving = (0 if prev.team == "blue" else 1) if same_set else None
-        follows = same_set and not prev.inferred
-        spans.append(RallySpan(start, p.frame, serving, follows))
-        prev = p
+        serving = (0 if prev.team == "blue" else 1) if same_set and not gap else None
+        after = last_set == p.set_index
+        spans.append(RallySpan(start, p.frame, serving, after and not gap, team, tuple(between), after, gap))
+        prev, last_set = p, p.set_index
+        between, gap = [], False
     return spans
 
 
