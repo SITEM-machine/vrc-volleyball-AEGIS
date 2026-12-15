@@ -61,6 +61,7 @@ class RecorderClient:
         self._commands: queue.Queue[tuple[str, dict]] = queue.Queue()
         self._seen_keys: set[str] = set()
         self._seq = 0
+        self._line_ms, self._line_n = 0, 0
         self._started = False
         self._beat_at: float | None = None
         self._session: str | None = None  # 中継で、いまこの録画係が受けている撮影
@@ -205,7 +206,7 @@ class RecorderClient:
         for lv, t in list(lines)[:20]:
             text = " ".join(str(t).split())[:300]
             if text:
-                updates[f"{base}/lines/{firebase.ordered_key('l')}"] = {
+                updates[f"{base}/lines/{self._line_key()}"] = {
                     "level": lv if lv in ("ok", "warn", "ng", "info") else "info", "text": text}
         if state is not None:
             if state not in relay.ACTIVE_STATES and state not in relay.ENDED_STATES:
@@ -220,6 +221,13 @@ class RecorderClient:
         self._do(self.db.patch, "", updates, silent=True)
         if state in relay.ENDED_STATES and self._session == session_id:
             self._session = None
+
+    def _line_key(self) -> str:
+        """進み具合の行の鍵。同じミリ秒に何行書いても、書いた順に並ぶ（行を書くのはこの録画係だけ）。"""
+        ms = max(int(time.time() * 1000), self._line_ms)
+        self._line_n = self._line_n + 1 if ms == self._line_ms else 0
+        self._line_ms = ms
+        return f"l{ms:013d}{self._line_n:06d}"
 
     def upload_start(self, session_id: str, path: Path) -> str:
         """これから上げる録画を中継に知らせる（利用者に「あと 1 本ある」と見せる）。"""
