@@ -1,4 +1,4 @@
-"""手の届かない高さにあるボールへの接触は、プレーの流れから外す。"""
+"""届かない高さ（高すぎる・床）のボールへの接触は、プレーの流れから移すか外す。"""
 import numpy as np
 import pytest
 
@@ -116,4 +116,34 @@ def test_high_contact_after_a_low_touch_moves_to_the_low_point():
 def test_previous_contact_is_not_taken_as_the_low_point():
     # レシーブで上げた頂点の誤った接触。低い所は前のレシーブそのものなので、移さずに外す
     h = _track([(0, 6.5), (60, 1.5), (150, 14.3), (300, 2.0)])
-    assert out_of_reach.touched_low(h, None, 140, 60) is None
+    assert out_of_reach.touch_point(h, None, 140, 60, None) is None
+
+
+def test_ball_on_the_floor_is_not_a_touch():
+    # 床で跳ねたボールのそばにいた人のディグ。ボールは床の高さ（0.2 マス）にある
+    h = _track([(0, 4.0), (30, 0.2), (40, 0.2), (60, 1.0), (80, 0.2), (120, 0.2)])
+    assert out_of_reach.reach(h, None, 35) == "floor"
+    r = _rally([_play(5, "serve", "blue-3", -15.0), _play(35, "dig", "red-2", 5.0)])
+    assert out_of_reach.drop([r], h, np.ones(len(h), bool)) is True
+    assert [p["kind"] for p in r["plays"]] == ["serve"]
+
+
+def test_late_read_on_falling_ball_moves_to_the_touch():
+    # 落ちてくる途中（10 マス）で接触と読んだ。そのあと 1.5 マスで触って上げているので、そこへ移す
+    h = _track([(0, 6.5), (20, 1.5), (60, 14.0), (100, 1.5), (130, 7.0), (160, 1.0)])
+    ball = np.full((400, 2), np.nan)
+    players = np.full((400, 8, 2), np.nan)
+    ball[100] = _xy(3.0)
+    players[:, 5] = _xy(3.0)  # red-2
+    r = _rally([_play(5, "serve", "blue-3", -15.0), _play(20, "receive", "red-4", 6.0),
+                _play(70, "toss", "red-1", 6.0)])
+    assert out_of_reach.reach(h, None, 70) == "high"
+    assert out_of_reach.drop([r], h, np.ones(len(h), bool), players=players, ball=ball) is True
+    p = r["plays"][2]
+    assert (p["frame"], p["player"]) == (100, "red-2")
+
+
+def test_serve_out_of_reach_stays():
+    h = _track([(0, 0.2), (60, 0.2)])
+    r = _rally([_play(30, "serve", "blue-3", -15.0)])
+    assert out_of_reach.drop([r], h, np.ones(len(h), bool)) is False
