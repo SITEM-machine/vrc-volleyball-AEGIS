@@ -1,4 +1,5 @@
-"""録画係を Windows のログイン時に自動で動かす（ADR 0241）。`python -m aegis.remote autostart <install|remove|status|run>`。
+"""録画係を Windows のログイン時に自動で動かす（ADR 0241）。`AEGIS-Recorder.exe autostart <install|remove|status|run>`
+（リポジトリからは `python -m aegis.recorder autostart …`）。設定画面（app.py）の「ログイン時に自動で動かす」もこれを使う。
 
 - install: タスク スケジューラに「AEGIS 録画係」を登録する。ログインすると 30 秒後に `autostart run` が裏で動く
   （窓は出ない）。管理者の権限は要らない。VRChat と OBS を画面に出すので、ログインしている人として動かす。
@@ -41,8 +42,22 @@ class AutostartError(Exception):
 
 
 def studio_dir() -> Path:
-    """apps/studio（`-m aegis.remote` を動かす場所）。"""
+    """apps/studio（`-m aegis.recorder` を動かす場所）。"""
     return Path(__file__).resolve().parents[2]
+
+
+def frozen() -> bool:
+    """配布版（AEGIS-Recorder.exe）として動いているか。"""
+    return bool(getattr(sys, "frozen", False))
+
+
+def launcher(is_frozen: bool | None = None, exe: str | None = None) -> tuple[Path, list[str], Path]:
+    """録画係を動かすもの・頭に付ける引数・作業フォルダ。配布版は exe そのもの、リポジトリからは pythonw -m aegis.recorder。"""
+    is_frozen = frozen() if is_frozen is None else is_frozen
+    if is_frozen:
+        p = Path(exe or sys.executable)
+        return p, [], p.parent
+    return windowless_python(exe), ["-m", "aegis.recorder"], studio_dir()
 
 
 def windowless_python(exe: str | None = None) -> Path:
@@ -61,7 +76,7 @@ def current_user(env=None) -> str:
     return f"{domain}\\{user}" if domain and user else user
 
 
-def task_xml(python: Path, workdir: Path, user: str) -> str:
+def task_xml(command: Path, arguments: str, workdir: Path, user: str) -> str:
     """タスク スケジューラに渡す定義。時間の上限なし・電池でも止めない・2 つ目は起こさない。"""
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -107,8 +122,8 @@ def task_xml(python: Path, workdir: Path, user: str) -> str:
   </Settings>
   <Actions Context="Author">
     <Exec>
-      <Command>{escape(str(python))}</Command>
-      <Arguments>-m aegis.remote autostart run</Arguments>
+      <Command>{escape(str(command))}</Command>
+      <Arguments>{escape(arguments)}</Arguments>
       <WorkingDirectory>{escape(str(workdir))}</WorkingDirectory>
     </Exec>
   </Actions>
@@ -123,13 +138,14 @@ def _schtasks(args: list[str], run=subprocess.run) -> subprocess.CompletedProces
         raise AutostartError("タスク スケジューラ（schtasks）が見つかりません。Windows で動かしてください。") from e
 
 
-def install(run=subprocess.run, python: Path | None = None, workdir: Path | None = None,
-            user: str | None = None, save_to: Path | None = None) -> Path:
-    """登録する（もうあれば置き換える）。定義を書いたファイルを返す。"""
+def install(run=subprocess.run, user: str | None = None, save_to: Path | None = None,
+            how: tuple[Path, list[str], Path] | None = None) -> Path:
+    """登録する（もうあれば置き換える）。定義を書いたファイルを返す。how は launcher() と同じ形（試験用）。"""
+    command, prefix, workdir = how or launcher()
+    arguments = subprocess.list2cmdline([*prefix, "autostart", "run"])
     path = save_to or app_home() / "recorder" / "autostart.xml"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(task_xml(python or windowless_python(), workdir or studio_dir(), user or current_user()),
-                    encoding="utf-16")
+    path.write_text(task_xml(command, arguments, workdir, user or current_user()), encoding="utf-16")
     r = _schtasks(["/Create", "/TN", TASK_NAME, "/XML", str(path), "/F"], run)
     if r.returncode != 0:
         raise AutostartError(f"登録できませんでした: {(r.stderr or r.stdout).strip()}")
@@ -192,8 +208,10 @@ def single_instance(path: Path | None = None) -> Iterator[bool]:
 
 # ------------------------------------------------------------------ 見張り役
 
-def serve_command(python: Path | None = None) -> list[str]:
-    return [str(python or windowless_python()), "-u", "-m", "aegis.remote", "-v", "serve"]
+def serve_command(how: tuple[Path, list[str], Path] | None = None) -> list[str]:
+    command, prefix, _ = how or launcher()
+    unbuffered = [] if not prefix else ["-u"]  # 配布版の exe には -u が無い（出力はファイルへ行を区切って書く）
+    return [str(command), *unbuffered, *prefix, "-v", "serve"]
 
 
 def _spawn(cmd: list[str], cwd: Path, logs: Path) -> int:
@@ -247,9 +265,10 @@ def setup_logging() -> Path:
 
 def run_supervisor() -> int:
     setup_logging()
-    log.info("見張り役を始めました（%s）", studio_dir())
-    cmd = serve_command()
-    supervise(lambda: _spawn(cmd, studio_dir(), app_home() / "logs"))
+    how = launcher()
+    log.info("見張り役を始めました（%s）", how[0])
+    cmd = serve_command(how)
+    supervise(lambda: _spawn(cmd, how[2], app_home() / "logs"))
     return 0
 
 
@@ -264,7 +283,7 @@ def main(action: str) -> int:
             print("いまも動かしました。数十秒で撮影画面が「録画サーバー: 空いています」になります。")
         elif action == "remove":
             remove()
-            print(f"「{TASK_NAME}」を解除しました。まだ動いている録画係（pythonw）は、タスク マネージャーで止めてください。")
+            print(f"「{TASK_NAME}」を解除しました。まだ動いている録画係は、タスク マネージャーで止めてください。")
         elif action == "status":
             text = query()
             print(text if text else f"「{TASK_NAME}」は登録されていません。")

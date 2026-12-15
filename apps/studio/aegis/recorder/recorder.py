@@ -33,7 +33,8 @@ from pathlib import Path
 from .. import capture
 from ..capture import OK, WARN, Report
 from ..paths import bundle_dir
-from . import camera_open, relay, vrc_launch, vrc_log, vrc_status
+from ..remote import relay
+from . import camera_open, vrc_launch, vrc_log, vrc_status
 
 log = logging.getLogger(__name__)
 

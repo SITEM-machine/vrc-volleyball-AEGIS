@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 
 from aegis.capture import OK, Report
-from aegis.remote import recorder, vrc_launch, vrc_log
-from aegis.remote.recorder import IDLE, PREPARING, READY, RECORDING
+from aegis.recorder import recorder, vrc_launch, vrc_log
+from aegis.recorder.recorder import IDLE, PREPARING, READY, RECORDING
 
 ME = "usr_11111111-1111-4111-8111-111111111111"
 HOST = "usr_22222222-2222-4222-8222-222222222222"

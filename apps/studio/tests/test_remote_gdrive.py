@@ -7,7 +7,9 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
-from aegis.remote import gdrive, relay
+from aegis.recorder import drive as gdrive
+from aegis.remote import gdrive as receive
+from aegis.remote import relay
 
 CRED = {"client_id": "cid", "client_secret": "csecret", "refresh_token": "rtoken"}
 SESSION = "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=u1"
@@ -130,7 +132,7 @@ def test_いっぱいのときとサインイン切れは_文面で分かる(tmp
     with pytest.raises(gdrive.DriveError, match="いっぱい"):
         d.upload(f)
     google.token_error = http_error(400, {"error": "invalid_grant", "error_description": "expired"})
-    with pytest.raises(gdrive.DriveError, match="google-login"):
+    with pytest.raises(gdrive.DriveError, match="Google でサインイン"):
         drive(google).upload(f)
 
 
@@ -169,7 +171,7 @@ def test_サインインの準備(tmp_path):
         gdrive.read_client(tmp_path / "none.json")
     q = parse_qs(urlparse(gdrive.auth_url("cid", "http://127.0.0.1:5000", "st", "ver")).query)
     assert q["scope"] == [gdrive.SCOPE] and q["access_type"] == ["offline"] and q["code_challenge_method"] == ["S256"]
-    with pytest.raises(gdrive.DriveError, match="google-login"):
+    with pytest.raises(gdrive.DriveError, match="Google でサインイン"):
         gdrive.Drive.load(tmp_path / "google.json")
     (tmp_path / "google.json").write_text(json.dumps(CRED), encoding="utf-8")
     assert gdrive.Drive.load(tmp_path / "google.json").cred == CRED
@@ -213,7 +215,7 @@ def test_中継から聞いた大きさが実際と違っても_1度で受け取
                 head["Content-Range"] = f"bytes {start}-{len(body) - 1}/{len(body)}"
             return Res(body[start:], status=206 if start else 200, headers=head)
 
-        dest = gdrive.download("file-1", told, tmp_path / f"{told}.mp4", opener=opener, sleep=lambda s: None)
+        dest = receive.download("file-1", told, tmp_path / f"{told}.mp4", opener=opener, sleep=lambda s: None)
         assert dest.read_bytes() == body and calls == [None]
 
     # 前の残りの書きかけが実際より長いときは、頭から受け取り直す
@@ -228,14 +230,14 @@ def test_中継から聞いた大きさが実際と違っても_1度で受け取
 
     # 1 度目の 416 では大きさが分からないので手元の分を全部とみなさないよう、先に頭から聞いて大きさを知る場合を確かめる
     (tmp_path / "x.mp4.part").unlink()
-    dest = gdrive.download("file-1", 10, tmp_path / "x.mp4", opener=opener2, sleep=lambda s: None)
+    dest = receive.download("file-1", 10, tmp_path / "x.mp4", opener=opener2, sleep=lambda s: None)
     assert dest.read_bytes() == body and seen == [None]
 
 
 def test_受け取れないときは_手で保存する行き先を伝える(tmp_path):
     page = lambda req, timeout=None: Res(b"<html>", headers={"Content-Type": "text/html; charset=utf-8"})  # noqa: E731
     with pytest.raises(gdrive.DriveError, match="drive.google.com/file/d/file-1/view"):
-        gdrive.download("file-1", 6, tmp_path / "a.mp4", opener=page)
+        receive.download("file-1", 6, tmp_path / "a.mp4", opener=page)
     assert not (tmp_path / "a.mp4").exists()
 
     def gone(req, timeout=None):
@@ -246,7 +248,7 @@ def test_受け取れないときは_手で保存する行き先を伝える(tmp
         c.download("s_1", relay.Recording("r_1", "a.mp4", 6, True, 6, "file-1"), tmp_path / "a.mp4")
     assert e.value.status == 404
     with pytest.raises(gdrive.DriveError, match="まだ届いていません"):
-        gdrive.download("", 6, tmp_path / "a.mp4")
+        receive.download("", 6, tmp_path / "a.mp4")
 
 
 def test_サインインの流れ_ブラウザから戻ってきた合図でトークンを保存する(tmp_path):

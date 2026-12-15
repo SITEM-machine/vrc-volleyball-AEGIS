@@ -42,11 +42,11 @@ class InputError(Exception):
 def assets_dir() -> Path:
     b = bundle_dir()
     base = (b / "aegis" / "assets") if b is not None else Path(__file__).resolve().parents[1] / "assets"
-    return base / "remote"
+    return base / "recorder"
 
 
 def load_sample(name: str) -> bytes:
-    """aegis/assets/remote/<name>.bgra（見比べの見本。BGRA の画素をそのまま並べたもの）。"""
+    """aegis/assets/recorder/<name>.bgra（見比べの見本。BGRA の画素をそのまま並べたもの）。"""
     return (assets_dir() / f"{name}.bgra").read_bytes()
 
 

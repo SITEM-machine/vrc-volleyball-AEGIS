@@ -1,17 +1,18 @@
-"""録画係の自動起動（remote.autostart）: タスクの定義、登録の呼び方、見張り役の動かし直し、serve を 1 つだけに。"""
+"""録画係の自動起動（recorder.autostart）: タスクの定義、登録の呼び方、見張り役の動かし直し、serve を 1 つだけに。"""
 import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
 
-from aegis.remote import autostart, service
+from aegis.recorder import autostart, service
 
 NS = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
 
 
 def test_タスクはログイン時に窓なしで動き_時間切れで止めない():
-    xml = autostart.task_xml(Path(r"C:\Py\pythonw.exe"), Path(r"C:\aegis-recorder\repo\apps\studio"), r"PC\sanad & co")
+    xml = autostart.task_xml(Path(r"C:\Py\pythonw.exe"), "-m aegis.recorder autostart run",
+                             Path(r"C:\aegis-recorder\repo\apps\studio"), r"PC\sanad & co")
     root = ET.fromstring(xml.split("\n", 1)[1])  # 先頭の UTF-16 の宣言は、文字列のままでは読めないので外す
     assert root.find("t:Triggers/t:LogonTrigger/t:UserId", NS).text == r"PC\sanad & co"
     assert root.find("t:Principals/t:Principal/t:LogonType", NS).text == "InteractiveToken"  # VRChat を画面に出す
@@ -21,7 +22,7 @@ def test_タスクはログイン時に窓なしで動き_時間切れで止め�
     assert s.find("t:StopIfGoingOnBatteries", NS).text == "false"
     ex = root.find("t:Actions/t:Exec", NS)
     assert ex.find("t:Command", NS).text == r"C:\Py\pythonw.exe"
-    assert ex.find("t:Arguments", NS).text == "-m aegis.remote autostart run"
+    assert ex.find("t:Arguments", NS).text == "-m aegis.recorder autostart run"
     assert ex.find("t:WorkingDirectory", NS).text == r"C:\aegis-recorder\repo\apps\studio"
 
 
@@ -32,8 +33,8 @@ def test_登録は定義をUTF16で書いて_schtasksに渡す(tmp_path):
         calls.append(args)
         return subprocess.CompletedProcess(args, 0, "", "")
 
-    path = autostart.install(run, python=Path("pythonw.exe"), workdir=tmp_path, user="me",
-                             save_to=tmp_path / "a.xml")
+    path = autostart.install(run, user="me", save_to=tmp_path / "a.xml",
+                             how=(Path("pythonw.exe"), ["-m", "aegis.recorder"], tmp_path))
     assert path.read_bytes()[:2] in (b"\xff\xfe", b"\xfe\xff")
     assert "autostart run" in path.read_text(encoding="utf-16")
     assert calls == [["schtasks", "/Create", "/TN", autostart.TASK_NAME, "/XML", str(path), "/F"]]
@@ -44,7 +45,7 @@ def test_登録に失敗したら理由を見せる(tmp_path):
         return subprocess.CompletedProcess(args, 1, "", "アクセスが拒否されました。")
 
     with pytest.raises(autostart.AutostartError, match="拒否"):
-        autostart.install(run, python=Path("p"), workdir=tmp_path, user="me", save_to=tmp_path / "a.xml")
+        autostart.install(run, user="me", save_to=tmp_path / "a.xml", how=(Path("p"), [], tmp_path))
 
 
 def test_窓なしのPythonがあれば使う(tmp_path):
@@ -52,6 +53,30 @@ def test_窓なしのPythonがあれば使う(tmp_path):
     assert autostart.windowless_python(str(tmp_path / "python.exe")) == tmp_path / "python.exe"
     (tmp_path / "pythonw.exe").write_bytes(b"")
     assert autostart.windowless_python(str(tmp_path / "python.exe")) == tmp_path / "pythonw.exe"
+
+
+def test_配布版は_exeそのものを登録し_serveもexeで動かす(tmp_path):
+    exe = Path(r"C:\Users\me\AppData\Local\Programs\AEGIS Recorder\AEGIS-Recorder.exe")
+    how = autostart.launcher(is_frozen=True, exe=str(exe))
+    assert how == (exe, [], exe.parent)
+    assert autostart.serve_command(how) == [str(exe), "-v", "serve"]
+
+    def run(args, **kw):
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    path = autostart.install(run, user="me", save_to=tmp_path / "a.xml", how=how)
+    root = ET.fromstring(path.read_text(encoding="utf-16").split("\n", 1)[1])
+    ex = root.find("t:Actions/t:Exec", NS)
+    assert ex.find("t:Command", NS).text == str(exe)
+    assert ex.find("t:Arguments", NS).text == "autostart run"
+
+
+def test_リポジトリからは_pythonwでaegis_recorderを動かす(tmp_path):
+    (tmp_path / "python.exe").write_bytes(b"")
+    (tmp_path / "pythonw.exe").write_bytes(b"")
+    how = autostart.launcher(is_frozen=False, exe=str(tmp_path / "python.exe"))
+    assert how == (tmp_path / "pythonw.exe", ["-m", "aegis.recorder"], autostart.studio_dir())
+    assert autostart.serve_command(how) == [str(tmp_path / "pythonw.exe"), "-u", "-m", "aegis.recorder", "-v", "serve"]
 
 
 def _clock(times):
@@ -89,7 +114,7 @@ def test_serveは同時に1つだけ(tmp_path):
         assert first
         # 別のプロセスからは取れない
         code = subprocess.run(
-            ["python", "-c", "import sys; from pathlib import Path; from aegis.remote import autostart as a\n"
+            ["python", "-c", "import sys; from pathlib import Path; from aegis.recorder import autostart as a\n"
              "with a.single_instance(Path(sys.argv[1])) as ok: sys.exit(0 if ok else 3)", str(lock)],
             cwd=Path(__file__).resolve().parents[1]).returncode
         assert code == 3
@@ -100,7 +125,7 @@ def test_serveは同時に1つだけ(tmp_path):
 def test_serveは_ほかが動いていれば始めずに知らせる(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("AEGIS_HOME", str(tmp_path))
     monkeypatch.setattr(autostart, "single_instance", _held)
-    assert service.serve() == autostart.ALREADY_RUNNING
+    assert service.serve(sleep=lambda s: None) == autostart.ALREADY_RUNNING
     assert "もう動いています" in capsys.readouterr().out
 
 
