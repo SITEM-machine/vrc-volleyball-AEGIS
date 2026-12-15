@@ -32,7 +32,9 @@ TEAMS = ("blue", "red")
 TEAM_LABEL = {"blue": "青", "red": "赤"}
 PLAYER_IDS = [f"{t}-{i}" for t in TEAMS for i in range(1, 5)]
 
-PLAY_KINDS = ["serve", "receive", "dig", "toss", "attack", "block", "touch"]
+# whiff（空振り）はボールに触れていないプレー。解析では見つからないので手で足す。
+# 失点側の最後に置けば、決まり手がミスのとき「だれがミスした？」がその人になる
+PLAY_KINDS = ["serve", "receive", "dig", "toss", "attack", "block", "touch", "whiff"]
 PLAY_LABEL = {
     "serve": "サーブ",
     "receive": "レシーブ",
@@ -41,6 +43,7 @@ PLAY_LABEL = {
     "attack": "スパイク",
     "block": "ブロック",
     "touch": "タッチ",
+    "whiff": "空振り",
 }
 OUTCOME_KINDS = ["attack", "block", "serve", "receive", "miss", "unknown"]
 OUTCOME_LABEL = {
@@ -378,6 +381,11 @@ def outcome_from_plays(r: dict) -> None:
     outcome = r.get("outcome") or "unknown"
     if outcome == "unknown":
         return
+    if outcome == "miss" and r.get("miss_untouched"):
+        # 空振りなど、流れに出ていない人のミスは人が選んだまま。失点側が変わったら選び直し
+        if _team(r.get("outcome_player")) == _other(r.get("scorer")):
+            return
+        r.pop("miss_untouched", None)
     p = outcome_play(r)
     if outcome != "miss" and p is not None:
         r["outcome"] = outcome_kind(p.get("kind"))
@@ -389,15 +397,24 @@ def outcome_to_plays(r: dict, key: str, value) -> None:
 
     種類をスパイク・ブロック・サーブ・レシーブにしたら、点を取った側の最後のプレーの種類をそれにする。
     「だれが」を変えたら、決まり手が指しているプレーの人を変える。該当するプレーが無ければ決まり手だけ直す。
+    ただしミスの「だれが」は流れを変えない（空振りした人など、ボールに触っていない人のミスがあるため）。
     """
     r[key] = value
     if key == "outcome":
+        r.pop("miss_untouched", None)
         p = outcome_play(r)
         if value in OUTCOME_FROM_PLAY and p is not None and p.get("kind") != value:
             p["kind"] = value
             p["by_hand"] = True  # 人が決めた種類は、ネット下の返球の判定でも変えない
             p.pop("under_net", None)
         r["outcome_player"] = p.get("player") if p is not None else None
+    elif key == "outcome_player" and r.get("outcome") == "miss":
+        # 失点側の最後に触った人と違う人を選んだら、触っていない人のミス（空振りなど）として残す
+        p = outcome_play(r)
+        if value is not None and (p is None or p.get("player") != value):
+            r["miss_untouched"] = True
+        else:
+            r.pop("miss_untouched", None)
     elif key == "outcome_player":
         p = outcome_play(r)
         if p is not None and value is not None and p.get("player") != value:

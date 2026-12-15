@@ -176,3 +176,47 @@ def test_editing_outcome_without_plays():
     outcome_to_plays(r, "outcome", "serve")
     outcome_to_plays(r, "outcome_player", "blue-1")
     assert (r["outcome"], r["outcome_player"]) == ("serve", "blue-1")
+
+
+def test_miss_by_untouched_player_keeps_plays():
+    """味方のトスを空振りして落とした: 流れはトスで終わり、ミスは空振りした人。"""
+    r = {"scorer": "red", "outcome": "miss", "outcome_player": "blue-2", "plays": [
+        {"frame": 10, "kind": "serve", "player": "red-1", "team": "red"},
+        {"frame": 20, "kind": "receive", "player": "blue-1", "team": "blue"},
+        {"frame": 30, "kind": "toss", "player": "blue-2", "team": "blue"},
+    ]}
+    outcome_to_plays(r, "outcome_player", "blue-3")
+    assert r["outcome_player"] == "blue-3" and r["miss_untouched"]
+    assert r["plays"][2]["player"] == "blue-2" and not r["plays"][2].get("by_hand")  # トスの人はそのまま
+    outcome_from_plays(r)  # 流れを直しても、選んだミスの人は残る
+    assert r["outcome_player"] == "blue-3"
+    outcome_to_plays(r, "outcome_player", "blue-2")  # 最後に触った人に戻すと、ふつうのミス
+    assert "miss_untouched" not in r
+    outcome_to_plays(r, "outcome_player", "blue-3")
+    r["scorer"] = "blue"  # 点を取った側が変われば選び直し
+    outcome_from_plays(r)
+    assert r["outcome_player"] == "red-1" and "miss_untouched" not in r
+    outcome_to_plays(r, "outcome_player", "red-4")
+    outcome_to_plays(r, "outcome", "attack")  # ミスでなくなれば印も消える
+    assert "miss_untouched" not in r
+
+
+def test_whiff_is_the_missed_player():
+    """味方のトスを空振りして落とした: 流れの最後に空振りを置けば、ミスの人はその人になる。"""
+    r = {"scorer": "red", "outcome": "miss", "outcome_player": "blue-2", "plays": [
+        {"frame": 10, "kind": "serve", "player": "red-1", "team": "red"},
+        {"frame": 20, "kind": "receive", "player": "blue-1", "team": "blue"},
+        {"frame": 30, "kind": "toss", "player": "blue-2", "team": "blue"},
+        {"frame": 40, "kind": "whiff", "player": "blue-3", "team": "blue", "by_hand": True},
+    ]}
+    outcome_from_plays(r)
+    assert (r["outcome"], r["outcome_player"]) == ("miss", "blue-3")
+    assert r["plays"][2]["player"] == "blue-2"  # トスの人はそのまま
+
+
+def test_whiff_of_opponent_attack_keeps_attack():
+    """相手のスパイクを空振り: 空振りを流れに足しても、決まり手は相手のスパイクのまま。"""
+    r = _rally()
+    r["plays"][4] = {"frame": 50, "kind": "whiff", "player": "red-2", "team": "red", "by_hand": True}
+    outcome_from_plays(r)
+    assert (r["outcome"], r["outcome_player"]) == ("attack", "blue-3")
