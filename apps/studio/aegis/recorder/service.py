@@ -1,9 +1,9 @@
-"""録画サーバーで録画係を動かし続ける入口（ADR 0228）。`python -m aegis.remote serve`。
+"""録画サーバーで録画係を動かし続ける入口（ADR 0228）。`python -m aegis.recorder serve`（配布版は `AEGIS-Recorder.exe serve`）。
 
 中継に聞きに行く役（agent.Agent）と、この PC で VRChat・OBS を動かす役（recorder.Recorder）をつなぐ。
 - 中継の合言葉（RECORDER_TOKEN）は、環境変数 AEGIS_RECORDER_TOKEN か、%LOCALAPPDATA%/AEGIS/recorder/token.txt から読む。
   リポジトリにも記録（ログ）にも書かない。
-- 録画を上げる先は Google Drive（gdrive.py）。最初に 1 度 `python -m aegis.remote google-login` でサインインしておく。
+- 録画を上げる先は Google Drive（drive.py）。最初に 1 度、設定画面（app.py）か `google-login` でサインインしておく。
 - 30 分の時間切れは agent が数える（利用者へ理由を返せるため）。Recorder の見張りは止めておく。
 - 記録は %LOCALAPPDATA%/AEGIS/logs/recorder.log。
 """
@@ -18,7 +18,10 @@ from typing import Callable
 
 from .. import capture
 from ..paths import app_home
-from . import agent, gdrive, relay
+from ..remote import relay
+from . import agent
+from . import drive as gdrive
+from .relay_client import RecorderClient
 
 log = logging.getLogger(__name__)
 
@@ -44,7 +47,7 @@ def read_token(env=None, path: Path | None = None) -> str:
     except OSError:
         token = ""
     if not token:
-        raise ServiceError(f"中継の合言葉がありません。{path} に 1 行で書くか、環境変数 {TOKEN_ENV} に入れてください。")
+        raise ServiceError(f"中継の合言葉がありません。録画係の設定画面で入れてください（{path} に 1 行で書くか、環境変数 {TOKEN_ENV} でもよい）。")
     return token
 
 
@@ -87,10 +90,11 @@ def setup_logging(verbose: bool = False) -> Path:
     return path
 
 
-def build(token: str, url: str | None = None, rec=None, drive=None) -> agent.Agent:
-    url = relay.relay_url() if url is None else url
-    if not url:
-        raise ServiceError("中継の URL が決まっていません。環境変数 AEGIS_RECORDER_RELAY_URL に入れてください。")
+def build(token: str, config=None, rec=None, drive=None) -> agent.Agent:
+    from ..remote import firebase
+    config = config or firebase.Config.load()
+    if not config.ready:
+        raise ServiceError("中継（Firebase）の設定がまだありません。この版の録画係は使えません。")
     if drive is None:
         try:
             drive = gdrive.Drive.load()
@@ -101,14 +105,24 @@ def build(token: str, url: str | None = None, rec=None, drive=None) -> agent.Age
         from . import recorder  # VRChat・OBS を触る部品は、動かすときに読み込む
         recorder.ensure_ffmpeg()
         rec = recorder.Recorder(watchdog=False)
-    return agent.Agent(relay.RecorderClient(token, url, drive=drive), RecorderForAgent(rec), agent.RecordingStore(),
-                       housekeeping=drive.purge)
-
-
-def google_login(client_json: str) -> int:
-    """録画用の Google アカウントに、ブラウザでサインインしてもらう（最初に 1 度）。"""
     try:
-        path = gdrive.login(Path(client_json))
+        client = RecorderClient(token, config, drive=drive)
+    except relay.RelayError as e:
+        raise ServiceError(str(e)) from e
+
+    def housekeeping() -> None:
+        try:
+            client.purge()  # 3 日より前の撮影の記録を中継から消す
+        except relay.RelayError as e:
+            logging.getLogger(__name__).warning("中継の古い撮影を消せませんでした: %s", e)
+        drive.purge()
+    return agent.Agent(client, RecorderForAgent(rec), agent.RecordingStore(), housekeeping=housekeeping)
+
+
+def google_login(client_json: str | None = None) -> int:
+    """録画用の Google アカウントに、ブラウザでサインインしてもらう（最初に 1 度）。JSON が無ければ同梱のクライアントを使う。"""
+    try:
+        path = gdrive.login(Path(client_json) if client_json else None)
         email, usage, limit = gdrive.Drive.load(path).whoami()
     except gdrive.DriveError as e:
         print(f"サインインできませんでした: {e}")
@@ -118,13 +132,20 @@ def google_login(client_json: str) -> int:
     return 0
 
 
-def serve(verbose: bool = False) -> int:
+def serve(verbose: bool = False, tries: int = 3, sleep=None) -> int:
+    import time
+
     from .autostart import ALREADY_RUNNING, single_instance
-    with single_instance() as only:
-        if not only:
-            print("録画係はこの PC でもう動いています（自動起動か、別の窓）。2 つ目は始めません。")
-            return ALREADY_RUNNING
-        return _serve(verbose)
+    sleep = sleep or time.sleep
+    for i in range(tries):
+        # 設定画面が「動いているか」を確かめるとき、鍵を一瞬だけ取る。そこに重なっても始められるよう、少し待って取り直す
+        with single_instance() as only:
+            if only:
+                return _serve(verbose)
+        if i + 1 < tries:
+            sleep(1.0)
+    print("録画係はこの PC でもう動いています（自動起動か、別の窓）。2 つ目は始めません。")
+    return ALREADY_RUNNING
 
 
 def _serve(verbose: bool) -> int:
@@ -135,7 +156,7 @@ def _serve(verbose: bool) -> int:
         log.error("録画係を始められません: %s", e)
         print(f"録画係を始められません: {e}")
         return 1
-    print(f"録画係を始めました（中継: {relay.relay_url()}、記録: {path}）。止めるときは Ctrl+C。")
+    print(f"録画係を始めました（記録: {path}）。止めるときは Ctrl+C。")
     try:
         a.run_forever()
     except KeyboardInterrupt:

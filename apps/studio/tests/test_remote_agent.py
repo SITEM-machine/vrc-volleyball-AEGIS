@@ -1,15 +1,13 @@
-"""録画係（remote.agent）と、中継とのやり取り（remote.relay）。実機も中継も使わない。"""
+"""録画係（recorder.agent）。実機も中継も使わない。中継とのやり取りは test_relay_firebase.py。"""
 from __future__ import annotations
 
-import io
-import json
-import urllib.error
 from pathlib import Path
 
 import pytest
 
 from aegis import capture
-from aegis.remote import agent, relay
+from aegis.recorder import agent, relay_client
+from aegis.remote import relay
 
 
 class FakeClient:
@@ -25,7 +23,7 @@ class FakeClient:
     def poll(self):
         if self.fail_poll:
             raise relay.RelayError("届かない")
-        return self.polls.pop(0) if self.polls else relay.Poll(self.current, 0)
+        return self.polls.pop(0) if self.polls else relay_client.Poll(self.current, 0)
 
     current: str | None = None
 
@@ -88,7 +86,7 @@ class Clock:
 
 
 def cmd(name, sid="s1", **args):
-    return relay.Command(seq=1, session_id=sid, command=name, args=args)
+    return relay_client.Command(seq=1, session_id=sid, command=name, args=args)
 
 
 @pytest.fixture
@@ -102,14 +100,14 @@ def rig(tmp_path):
 def test_通しで準備から終了まで進み録画を上げる(rig):
     a, client, rec, _, _ = rig
     client.current = "s1"
-    client.polls = [relay.Poll("s1", 0, (cmd("prepare", inviter="はっきん"),))]
+    client.polls = [relay_client.Poll("s1", 0, (cmd("prepare", inviter="はっきん"),))]
     assert a.step() == agent.POLL_ACTIVE
     assert rec.calls == ["prepare:はっきん"]
     assert client.events[0]["lines"] == [(capture.OK, "招待を受け取りました")]
     assert a.state == relay.READY
 
     for name in ("start", "stop", "start", "stop", "finish"):
-        client.polls = [relay.Poll("s1", 0, (cmd(name),))]
+        client.polls = [relay_client.Poll("s1", 0, (cmd(name),))]
         a.step()
     assert rec.calls == ["prepare:はっきん", "start", "stop", "start", "stop", "finish"]
     assert client.states() == ["ready", "recording", "ready", "recording", "ready", "finished"]
@@ -129,7 +127,7 @@ def test_準備できなければ片付けて空きに戻る(rig, broken):
     else:
         rec.prepare_report = capture.Report(lines=[(capture.NG, "横の映像が映っていません")], camera_ok=True, test_ok=False)
     client.current = "s1"
-    client.polls = [relay.Poll("s1", 0, (cmd("prepare", inviter="x"),))]
+    client.polls = [relay_client.Poll("s1", 0, (cmd("prepare", inviter="x"),))]
     a.step()
     assert rec.calls == ["prepare:x", "finish"]
     assert client.states() == ["failed"]
@@ -140,7 +138,7 @@ def test_準備できなければ片付けて空きに戻る(rig, broken):
 def test_準備完了のまま30分録画が始まらなければ自分で終える(rig):
     a, client, rec, clock, _ = rig
     client.current = "s1"
-    client.polls = [relay.Poll("s1", 0, (cmd("prepare", inviter="x"),))]
+    client.polls = [relay_client.Poll("s1", 0, (cmd("prepare", inviter="x"),))]
     a.step()
     clock.t += agent.READY_IDLE_LIMIT - 1
     a.step()
@@ -155,12 +153,12 @@ def test_準備完了のまま30分録画が始まらなければ自分で終え
 def test_録画中は30分の時間切れにしない_止めたら数え直す(rig):
     a, client, rec, clock, _ = rig
     client.current = "s1"
-    client.polls = [relay.Poll("s1", 0, (cmd("prepare", inviter="x"), cmd("start")))]
+    client.polls = [relay_client.Poll("s1", 0, (cmd("prepare", inviter="x"), cmd("start")))]
     a.step()
     clock.t += agent.READY_IDLE_LIMIT * 3
     a.step()
     assert a.state == relay.RECORDING
-    client.polls = [relay.Poll("s1", 0, (cmd("stop"),))]
+    client.polls = [relay_client.Poll("s1", 0, (cmd("stop"),))]
     a.step()
     clock.t += agent.READY_IDLE_LIMIT - 1
     a.step()
@@ -170,12 +168,12 @@ def test_録画中は30分の時間切れにしない_止めたら数え直す(r
 def test_利用者が見に来なくなったら終える_録画中は長く待つ(rig):
     a, client, rec, _, _ = rig
     client.current = "s1"
-    client.polls = [relay.Poll("s1", 0, (cmd("prepare", inviter="x"), cmd("start"))),
-                    relay.Poll("s1", agent.CLIENT_GONE_READY_MS + 1)]
+    client.polls = [relay_client.Poll("s1", 0, (cmd("prepare", inviter="x"), cmd("start"))),
+                    relay_client.Poll("s1", agent.CLIENT_GONE_READY_MS + 1)]
     a.step()
     a.step()
     assert a.state == relay.RECORDING
-    client.polls = [relay.Poll("s1", agent.CLIENT_GONE_RECORDING_MS + 1)]
+    client.polls = [relay_client.Poll("s1", agent.CLIENT_GONE_RECORDING_MS + 1)]
     a.step()
     assert rec.calls[-1] == "finish" and a.session_id is None
 
@@ -183,7 +181,7 @@ def test_利用者が見に来なくなったら終える_録画中は長く待�
 def test_中継で撮影が閉じられていたら黙って片付ける(rig):
     a, client, rec, _, _ = rig
     client.current = "s1"
-    client.polls = [relay.Poll("s1", 0, (cmd("prepare", inviter="x"),)), relay.Poll(None, 0)]
+    client.polls = [relay_client.Poll("s1", 0, (cmd("prepare", inviter="x"),)), relay_client.Poll(None, 0)]
     a.step()
     n = len(client.events)
     a.step()
@@ -195,8 +193,8 @@ def test_中継で撮影が閉じられていたら黙って片付ける(rig):
 def test_撮影中の別の準備と_別の撮影への指示は受けない(rig):
     a, client, rec, _, _ = rig
     client.current = "s1"
-    client.polls = [relay.Poll("s1", 0, (cmd("prepare", inviter="x"),)),
-                    relay.Poll("s1", 0, (cmd("prepare", sid="s2", inviter="y"), cmd("start", sid="s2")))]
+    client.polls = [relay_client.Poll("s1", 0, (cmd("prepare", inviter="x"),)),
+                    relay_client.Poll("s1", 0, (cmd("prepare", sid="s2", inviter="y"), cmd("start", sid="s2")))]
     a.step()
     a.step()
     assert rec.calls == ["prepare:x"]
@@ -205,7 +203,7 @@ def test_撮影中の別の準備と_別の撮影への指示は受けない(rig
 def test_中継に届かないまま時間が過ぎたら終える(rig):
     a, client, rec, clock, _ = rig
     client.current = "s1"
-    client.polls = [relay.Poll("s1", 0, (cmd("prepare", inviter="x"),))]
+    client.polls = [relay_client.Poll("s1", 0, (cmd("prepare", inviter="x"),))]
     a.step()
     client.fail_poll = True
     a.step()
@@ -230,107 +228,6 @@ def test_3日過ぎた録画だけを消す(tmp_path):
     assert not old.exists() and replaced.exists() and other.exists()
 
 
-# ---------------------------------------------------------------- relay（HTTP の形）
-
-class FakeHttp:
-    """urlopen の代わり。道ごとの返事を決め、来た要求を覚える。"""
-
-    def __init__(self):
-        self.requests: list = []
-        self.routes: dict = {}
-
-    def __call__(self, req, timeout=None):
-        self.requests.append(req)
-        key = (req.get_method(), req.full_url.replace("https://relay.example", ""))
-        out = self.routes[key]
-        if callable(out):
-            out = out(req)
-        if isinstance(out, Exception):
-            raise out
-        status, body = out
-        res = io.BytesIO(body if isinstance(body, bytes) else json.dumps(body).encode())
-        res.status = status
-        res.__enter__ = lambda *a: res
-        res.__exit__ = lambda *a: None
-        return res
-
-
-def http_error(code, data):
-    return urllib.error.HTTPError("https://relay.example", code, "x", {}, io.BytesIO(json.dumps(data).encode()))
-
-
-VIEW = {"id": "s_1", "state": "ready", "rev": 3, "lines": [{"level": "ok", "text": "準備ができました"}],
-        "recordings": [{"id": "r_1", "name": "a.mp4", "size": 6, "ready": True, "uploaded": 6}]}
-
-
-def test_利用者の頼みと断られ方():
-    http = FakeHttp()
-    c = relay.UserClient("code-1234", "https://relay.example", http)
-    http.routes[("GET", "/status")] = (200, {"recorder": "idle", "session": None})
-    assert c.status() == relay.ServerStatus(relay.IDLE, None)
-    assert http.requests[0].get_header("Authorization") == "Bearer code-1234"
-    assert http.requests[0].get_header("User-agent").startswith("AEGIS/")
-
-    http.routes[("POST", "/sessions")] = (201, VIEW)
-    v = c.request_session("はっきん")
-    assert json.loads(http.requests[-1].data) == {"vrchat_name": "はっきん"}
-    assert v.state == relay.READY and v.lines == (("ok", "準備ができました"),) and v.recordings[0].ready
-
-    http.routes[("POST", "/sessions")] = http_error(409, {"error": "録画サーバーはいま使用中です", "session_id": "s_1"})
-    with pytest.raises(relay.RelayError) as e:
-        c.request_session("はっきん")
-    assert e.value.status == 409 and e.value.data["session_id"] == "s_1" and "使用中" in str(e.value)
-
-    http.routes[("GET", "/status")] = http_error(401, {"error": "利用コードが違います"})
-    with pytest.raises(relay.RelayError, match="利用コード"):
-        c.status()
-    with pytest.raises(relay.RelayError, match="安全ではありません"):
-        relay.UserClient("code-1234", "http://relay.example")
-
-
-def test_録画係は録画をDriveへ上げて_場所を中継に知らせる(tmp_path):
-    http = FakeHttp()
-
-    class FakeDrive:
-        def upload(self, path, progress=None):
-            progress(4, 10)
-            progress(10, 10)
-            return "drive-file-id-0001"
-
-    t = [0.0]
-
-    def clock():
-        t[0] += relay.PROGRESS_EVERY  # 呼ぶたびに間隔ぶん進む
-        return t[0]
-
-    c = relay.RecorderClient("token", "https://relay.example", http, drive=FakeDrive())
-    f = tmp_path / "rec.mp4"
-    f.write_bytes(b"0123456789")
-    http.routes[("POST", "/recorder/recordings")] = (201, {"recording_id": "r_9"})
-    rid = c.upload_start("s_1", f)
-    assert json.loads(http.requests[-1].data) == {"session_id": "s_1", "name": "rec.mp4", "size": 10}
-
-    http.routes[("POST", "/recorder/recordings/s_1/r_9")] = (200, {"ok": True})
-    assert c.upload("s_1", rid, f, clock=clock) == "drive-file-id-0001"
-    assert [json.loads(r.data) for r in http.requests[1:]] == [{"uploaded": 4}, {"file_id": "drive-file-id-0001"}]
-
-    with pytest.raises(relay.RelayError, match="Google Drive"):
-        relay.RecorderClient("token", "https://relay.example", http).upload("s_1", rid, f)
-
-
-def test_録画係の聞きに行く返事():
-    http = FakeHttp()
-    c = relay.RecorderClient("token", "https://relay.example", http)
-    http.routes[("POST", "/recorder/poll")] = (200, {"session": "s_1", "client_idle_ms": 1200, "commands": [
-        {"seq": 4, "session_id": "s_1", "command": "prepare", "args": {"inviter": "はっきん"}}]})
-    p = c.poll()
-    assert p == relay.Poll("s_1", 1200, (relay.Command(4, "s_1", "prepare", {"inviter": "はっきん"}),))
-    http.routes[("POST", "/recorder/events")] = (200, {"ok": True})
-    c.event("s_1", state=relay.READY, lines=[("ok", "準備ができました")])
-    assert json.loads(http.requests[-1].data) == {"session_id": "s_1", "state": "ready",
-                                                   "lines": [{"level": "ok", "text": "準備ができました"}]}
-
-
 def test_準備の途中で撮影終了が来たら_待ちを止めて終了として返す(tmp_path):
     """別スレッドで準備が進んでいるあいだに finish が来る。招待待ちを止め、失敗ではなく終了で返す。"""
     import threading
@@ -351,12 +248,12 @@ def test_準備の途中で撮影終了が来たら_待ちを止めて終了と�
     rec.prepare, rec.cancel = prepare, cancel
     a = agent.Agent(client, rec)
     client.current = "s1"
-    client.polls = [relay.Poll("s1", 0, (cmd("prepare", inviter="x"),))]
+    client.polls = [relay_client.Poll("s1", 0, (cmd("prepare", inviter="x"),))]
     a.step()
     worker = threading.Thread(target=lambda: a._do(a._jobs.get(timeout=5)))
     worker.start()
     assert waiting.wait(5) and a.state == relay.PREPARING
-    client.polls = [relay.Poll("s1", 0, (cmd("finish"),))]
+    client.polls = [relay_client.Poll("s1", 0, (cmd("finish"),))]
     a.step()
     worker.join(5)
     assert rec.calls == ["prepare:x", "cancel", "finish"]

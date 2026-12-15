@@ -3,8 +3,8 @@ import pytest
 
 from aegis import osc
 from aegis.capture import OK
-from aegis.remote import camera_open, vrc_input
-from aegis.remote.camera_open import LAYOUT, MULTIPLE, NONE
+from aegis.recorder import camera_open, vrc_input
+from aegis.recorder.camera_open import LAYOUT, MULTIPLE, NONE
 
 SAMPLES = {MULTIPLE: vrc_input.load_sample(MULTIPLE), NONE: vrc_input.load_sample(NONE)}
 

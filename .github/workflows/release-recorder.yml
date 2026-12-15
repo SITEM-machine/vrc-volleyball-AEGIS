@@ -1,0 +1,167 @@
+# 録画サーバーに入れる「AEGIS 録画係」を作って GitHub Releases に出す（ADR 0242）。
+# 利用者の AEGIS（release.yml）とは別の配布物で、版も別に数える（apps/studio/aegis/recorder/__init__.py の __version__）。
+#
+# - main で録画係の __version__ が上がったとき: タグ recorder-v<版> が無ければ、ビルドしてタグとリリースを作る。
+#   版上げは手で行う（auto-release は録画係の版を上げない）。更新の案内は版上げコミットの本文の 1 行目。
+# - 録画係の配布物に関わる PR: ビルドだけして確かめる。
+# - 手で実行（workflow_dispatch）: 既定はビルドだけして成果物を Actions に残す。「release」で今の版を出す。
+#
+# 出し方の約束:
+# - 録画係のリリースは「latest」にしない。利用者の AEGIS は releases/latest の latest.json で更新を確かめるため。
+# - 録画係の設定画面は、決まった名前のリリース recorder-latest に置いた recorder-latest.json で更新を確かめる。
+#   リリースのたびに、そこの recorder-latest.json を置き直す。
+# - Google の OAuth クライアント（デスクトップ アプリ）の JSON をシークレット AEGIS_RECORDER_GOOGLE_CLIENT_JSON に置く。
+#   無いまま出すと、新しい PC で Google Cloud の手順が要る版になるので、出すときは止める（ビルドだけなら通す）。
+name: release-recorder
+
+on:
+  push:
+    branches: [main]
+    paths: ["apps/studio/aegis/recorder/__init__.py"]
+  # 録画係の配布物の作り方が変わった PR では、ビルドだけして確かめる（出さない）
+  pull_request:
+    paths:
+      - "apps/studio/packaging/recorder.spec"
+      - "apps/studio/packaging/installer-recorder.iss"
+      - "apps/studio/packaging/build.ps1"
+      - "apps/studio/run_recorder.py"
+      - "apps/studio/aegis/recorder/**"
+      - ".github/workflows/release-recorder.yml"
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "タグとリリースを作る（オフならビルドだけ）"
+        type: boolean
+        default: false
+      notes:
+        description: "更新の案内（設定画面の更新に出る 1 行）"
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-recorder-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2  # 版上げコミットで __version__ が変わったかを見る
+
+      - name: Python 3.10 の取り置きを戻す
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.tool_cache }}/Python/3.10.*
+          key: python-3.10-${{ runner.os }}-${{ runner.arch }}-v1
+
+      - uses: actions/setup-python@v7
+        id: python
+        with:
+          python-version: "3.10"
+
+      - name: 仮想環境と ffmpeg の取り置きを戻す
+        uses: actions/cache@v5
+        with:
+          path: |
+            apps/studio/.venv-build
+            apps/studio/packaging/ffmpeg
+          key: build-${{ runner.os }}-py${{ steps.python.outputs.python-version }}-${{ hashFiles('apps/studio/packaging/requirements-lock.txt', 'apps/studio/packaging/fetch_ffmpeg.ps1') }}
+
+      - name: Inno Setup を用意する
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: 版とタグを照らし合わせ、出すかどうかと案内文を決める
+        id: meta
+        env:
+          INPUT_RELEASE: ${{ inputs.release }}
+          INPUT_NOTES: ${{ inputs.notes }}
+          HAS_CLIENT: ${{ secrets.AEGIS_RECORDER_GOOGLE_CLIENT_JSON != '' }}
+        run: |
+          $file = "apps/studio/aegis/recorder/__init__.py"
+          function Get-Version([string]$text) { [regex]::Match($text, '__version__ = "([^"]+)"').Groups[1].Value }
+          $v = Get-Version (Get-Content $file -Raw)
+          if (-not $v) { throw "録画係の __version__ が読めません" }
+          $exists = [bool](git ls-remote --tags origin "refs/tags/recorder-v$v")
+          $release = "false"; $notes = ""
+          if ($env:INPUT_RELEASE -eq "true") {
+            if ($exists) { throw "recorder-v$v はもうあります。__version__ を上げてから実行してください" }
+            $release = "true"; $notes = $env:INPUT_NOTES
+          } elseif ($env:GITHUB_EVENT_NAME -eq "push") {
+            $prev = Get-Version ((git show "HEAD~1:$file" 2>$null) -join "`n")
+            if ($prev -eq $v) { Write-Host "録画係の __version__ は $v のまま。リリースしません" }
+            elseif ($exists) { Write-Host "recorder-v$v はもうあります。リリースしません" }
+            else {
+              $release = "true"
+              $notes = ((git log -1 --format=%b) -split "`n" | Where-Object { $_.Trim() -and $_ -notmatch '^[A-Za-z-]+: ' } | Select-Object -First 1)
+            }
+          }
+          if ($release -eq "true" -and $env:HAS_CLIENT -ne "true") {
+            throw "シークレット AEGIS_RECORDER_GOOGLE_CLIENT_JSON（Google の OAuth クライアントの JSON）を置いてから出してください"
+          }
+          if ($release -eq "true" -and -not "$notes".Trim()) { $notes = "AEGIS 録画係 $v" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "release=$release" >> $env:GITHUB_OUTPUT
+          [IO.File]::WriteAllText("$env:RUNNER_TEMP\notes.txt", "$notes".Trim(), [Text.UTF8Encoding]::new($false))
+
+      - name: ビルド（テスト・PyInstaller・インストーラー・recorder-latest.json）
+        working-directory: apps/studio
+        env:
+          AEGIS_RECORDER_GOOGLE_CLIENT_JSON: ${{ secrets.AEGIS_RECORDER_GOOGLE_CLIENT_JSON }}
+        run: |
+          $notes = Get-Content "$env:RUNNER_TEMP\notes.txt" -Raw -Encoding UTF8
+          ./packaging/build.ps1 -Target recorder -Notes "$notes"
+
+      - name: 成果物を残す
+        uses: actions/upload-artifact@v7
+        with:
+          name: AEGIS-Recorder-${{ steps.meta.outputs.version }}
+          path: |
+            apps/studio/dist/AEGIS-Recorder-Setup-*.exe
+            apps/studio/dist/recorder-latest.json
+          retention-days: 14
+          compression-level: 0
+
+      - name: タグとリリースを作り、recorder-latest を置き直す
+        if: steps.meta.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        working-directory: apps/studio
+        run: |
+          $tag = "recorder-v$env:VERSION"
+          $sha = (Get-Content dist/recorder-latest.json -Raw | ConvertFrom-Json).sha256
+          $notes = Get-Content "$env:RUNNER_TEMP\notes.txt" -Raw -Encoding UTF8
+          $body = @"
+          $notes
+
+          録画サーバー（録画を引き受ける PC）に入れる「AEGIS 録画係」です。試合をする人が使う AEGIS とは別のアプリです。
+
+          ## 入れ方
+          1. ``AEGIS-Recorder-Setup-$env:VERSION.exe`` をダウンロードして開きます。
+          2. 「Windows によって PC が保護されました」と出たら、「詳細情報」→「実行」を押します（コード署名をしていないため）。
+          3. 開いた設定画面で、上から順に済ませます。入れたあとは、設定画面の「最新版を確かめる」で更新できます。
+
+          SHA-256（AEGIS-Recorder-Setup-$env:VERSION.exe）: ``$sha``
+          "@
+          [IO.File]::WriteAllText("$env:RUNNER_TEMP\body.md", $body, [Text.UTF8Encoding]::new($false))
+          gh release create $tag "dist/AEGIS-Recorder-Setup-$env:VERSION.exe" dist/recorder-latest.json `
+            --target "$env:GITHUB_SHA" --latest=false --title "AEGIS 録画係 $env:VERSION" --notes-file "$env:RUNNER_TEMP\body.md"
+          gh release view recorder-latest *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create recorder-latest --target "$env:GITHUB_SHA" --prerelease --latest=false `
+              --title "AEGIS 録画係（更新の確認用）" `
+              --notes "録画係の設定画面が更新を確かめるための置き場です。入れるときは recorder-v で始まるリリースを使ってください。"
+          }
+          gh release upload recorder-latest dist/recorder-latest.json --clobber

@@ -19,8 +19,6 @@ datas += [(str(STUDIO / "aegis" / "assets" / "chevron_down.png"), "aegis/assets"
 datas += [(str(STUDIO / "aegis" / "assets" / "mark_light_96.png"), "aegis/assets")]  # ホームの AEGIS のマーク
 # 画面のアイコン（docs/icons/build_icons.py で Lucide の SVG から作る。絵文字は使わない）
 datas += [(str(p), "aegis/assets/icons") for p in sorted((STUDIO / "aegis" / "assets" / "icons").glob("*.png"))]
-# 録画係が VRChat の画面を見比べる見本（aegis/remote/camera_open.py）
-datas += [(str(p), "aegis/assets/remote") for p in sorted((STUDIO / "aegis" / "assets" / "remote").glob("*.bgra"))]
 # チュートリアルで流す実際の画面の絵と、押す場所の枠（docs/tutorial/build_tutorial_shots.py で撮る）
 TUTORIAL = STUDIO / "aegis" / "assets" / "tutorial"
 datas += [(str(p), str(Path("aegis/assets/tutorial") / p.parent.relative_to(TUTORIAL))) for p in sorted(TUTORIAL.rglob("*"))
@@ -66,6 +64,8 @@ a = Analysis(
         "tkinter", "matplotlib", "IPython", "pytest", "PIL",
         "PySide6.QtNetwork", "PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtPdf",
         "PySide6.QtOpenGL", "PySide6.QtSvg", "PySide6.QtDBus",
+        # 録画係は別の配布物（packaging/recorder.spec、ADR 0242）。利用者の画面からは読み込まないが、念のため外す
+        "aegis.recorder",
     ],
     noarchive=False,
 )

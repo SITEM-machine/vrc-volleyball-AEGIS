@@ -15,3 +15,4 @@ apps/studio/build/
 apps/studio/dist/
 apps/studio/packaging/ffmpeg/
 apps/studio/packaging/licenses/
+apps/studio/aegis/assets/recorder/google_client.json

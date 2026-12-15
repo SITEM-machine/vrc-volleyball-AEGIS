@@ -14,7 +14,10 @@ from pathlib import Path
 
 # 配布版に入る場所（packaging/aegis.spec）。ここが変わった PR だけ版を上げる
 SHIPPED = ("apps/studio/", "obs/", "vrchat/")
-NOT_SHIPPED = ("apps/studio/tests/",)
+# 録画係（ADR 0242）は別の配布物で、版も別（release-recorder）。録画係だけの変更では利用者の AEGIS を出し直さない
+NOT_SHIPPED = ("apps/studio/tests/", "apps/studio/aegis/recorder/", "apps/studio/aegis/assets/recorder/",
+               "apps/studio/run_recorder.py", "apps/studio/packaging/recorder.spec",
+               "apps/studio/packaging/installer-recorder.iss")
 NOT_SHIPPED_SUFFIX = (".md",)
 
 LEVELS = ("major", "minor", "patch")
