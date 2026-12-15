@@ -648,21 +648,46 @@ def label_plays(contacts: list[tuple], fps: float = BASE_FPS) -> list[dict]:
     接触は (フレーム, スロット, ボールの x, ボールの y)。5 つ目に触れた人の足元円の u（ネットからのマス）が
     あれば、ブロックかどうかをボールの位置だけでなくその人の立ち位置でも見る（手はネットの向こうまで届く）。
     """
-    hold = frames(45, fps)
-    block_gap = frames(20, fps)
-    # 同じ人が続けて触ったことにはならない（ボールを持つ・つく動き）。最後の 1 回だけ残す
-    merged: list[tuple] = []
-    for c in contacts:
-        if merged and merged[-1][1] == c[1] and c[0] - merged[-1][0] < hold:
-            merged[-1] = c
-        else:
-            merged.append(c)
+    merged = _merge_holds(contacts, lambda c: c[0], lambda c: c[1], fps)
     if not merged:
         return []
     plays = [{"frame": int(c[0]), "kind": "touch", "player": PLAYER_IDS[c[1]], "team": _team(c[1]), "x": c[2], "y": c[3]}
              for c in merged]
-    foot_u = [c[4] if len(c) > 4 else None for c in merged]
-    plays[0]["kind"] = "serve"
+    at_net = []
+    for c in merged:
+        fu = c[4] if len(c) > 4 else None
+        at_net.append(abs(court.to_court(c[2], c[3])[0]) < BLOCK_NET_U or (fu is not None and abs(fu) < BLOCK_NET_U))
+    _name_plays(plays, at_net, fps)
+    return plays
+
+
+def _merge_holds(items: list, frame_of, who_of, fps: float = BASE_FPS) -> list:
+    """同じ人が続けて触ったことにはならない（ボールを持つ・つく動き）。続いたものは最後の 1 回だけ残す。"""
+    hold = frames(45, fps)
+    merged: list = []
+    for c in items:
+        if merged and who_of(merged[-1]) == who_of(c) and frame_of(c) - frame_of(merged[-1]) < hold:
+            merged[-1] = c
+        else:
+            merged.append(c)
+    return merged
+
+
+def _name_plays(plays: list[dict], at_net: list[bool], fps: float = BASE_FPS) -> None:
+    """時刻順のプレーの列に、サーブ/レシーブ/ディグ/トス/スパイク/ブロックの名前を付ける（その場で書き換える）。
+
+    at_net[i] は、i 番目の接触がネット際（ボールか触れた人の立ち位置がネットから BLOCK_NET_U マス以内）か。
+    人が種類を決めたプレー（by_hand）の種類は変えない。
+    """
+    if not plays:
+        return
+    block_gap = frames(20, fps)
+
+    def put(p: dict, kind: str) -> None:
+        if not p.get("by_hand"):
+            p["kind"] = kind
+
+    put(plays[0], "serve")
     # 残りをチームの続き（ポゼッション）に分ける
     groups: list[list[int]] = []
     for i in range(1, len(plays)):
@@ -676,26 +701,46 @@ def label_plays(contacts: list[tuple], fps: float = BASE_FPS) -> list[dict]:
         first = plays[g[0]]
         prev = plays[prev_last]
         if gi > 0 or first["team"] != plays[0]["team"]:
-            u, _ = court.to_court(first["x"], first["y"])
-            fu = foot_u[g[0]]
-            at_net = abs(u) < BLOCK_NET_U or (fu is not None and abs(fu) < BLOCK_NET_U)
             if (
                 first["team"] != prev["team"]
                 and prev["kind"] in ("attack", "serve")
-                and at_net
+                and at_net[g[0]]
                 and first["frame"] - prev["frame"] < block_gap
                 and prev["kind"] != "serve"
             ):
-                first["kind"] = "block"
+                put(first, "block")
                 g = g[1:]
             crossed = gi + 1 < len(groups)
             # 直前がスパイクかブロックなら、受けるのはディグ。サーブやチャンスボールはレシーブ
             came = plays[g[0] - 1]["kind"] if g else None
             first_kind = "dig" if came in ("attack", "block") else "receive"
             for i, k in zip(g, _possession_kinds(len(g), crossed, first_kind)):
-                plays[i]["kind"] = k
+                put(plays[i], k)
+        else:
+            for i in g:
+                put(plays[i], "touch")
         prev_last = groups[gi][-1]
-    return plays
+
+
+def rename_plays(plays: list[dict], fps: float = BASE_FPS) -> list[dict]:
+    """保存したプレーの列から、いくつかのプレーを外したあとに、名前を付け直した新しい列を返す。
+
+    ブロックかどうかの立ち位置は残っていないので、前にブロックと付けたものと、ボールがネット際のものを
+    ネット際とみなす。続けて同じ人になったところは、label_plays と同じく最後の 1 回だけ残す
+    （人が決めたプレーは残す）。
+    """
+    ps = sorted((dict(p) for p in plays), key=lambda p: p.get("frame", 0))
+    keep = []
+    for p in ps:
+        if (keep and keep[-1].get("player") == p.get("player") and not keep[-1].get("by_hand")
+                and p.get("frame", 0) - keep[-1].get("frame", 0) < frames(45, fps)):
+            keep[-1] = p
+        else:
+            keep.append(p)
+    at_net = [p.get("kind") == "block" or abs(court.to_court(float(p["x"]), float(p["y"]))[0]) < BLOCK_NET_U
+              for p in keep]
+    _name_plays(keep, at_net, fps)
+    return keep
 
 
 def is_serve_miss(plays: list[dict], scorer: str | None) -> bool:
