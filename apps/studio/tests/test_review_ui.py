@@ -457,3 +457,105 @@ def test_retime_play_to_current_frame(qapp, flags):
     assert [(p["frame"], p["player"]) for p in r["plays"]] == [(10, "red-1"), (70, "blue-2"), (90, "blue-3")]
     assert (r["plays"][2]["x"], r["plays"][2]["y"]) == (1.5, 2.5)
     assert r["outcome_player"] == "blue-3"  # 青の最後のプレーが入れ替わった
+
+
+class _FakeReader:
+    """映像の代わり。seek / play で頼まれた先を覚えるだけ（映像は届かない）。"""
+
+    def __init__(self):
+        self.playing = False
+        self.seeks: list[int] = []
+        self.plays: list[tuple[int, int]] = []
+
+    def seek(self, f):
+        self.playing = False
+        self.seeks.append(f)
+
+    def play(self, start, until, speed=1.0):
+        self.playing = True
+        self.plays.append((start, until))
+
+    def pause(self):
+        self.playing = False
+
+
+def _with_plays(qapp):
+    page = _loaded(qapp, n=3)
+    page.reader = _FakeReader()
+    page.data["rallies"][0]["plays"] = [
+        {"frame": 10, "kind": "serve", "player": "blue-1", "team": "blue", "x": 0.0, "y": 0.0},
+        {"frame": 40, "kind": "receive", "player": "red-1", "team": "red", "x": 0.0, "y": 0.0},
+    ]
+    page.data["rallies"][1]["plays"] = [
+        {"frame": 130, "kind": "serve", "player": "red-1", "team": "red", "x": 0.0, "y": 0.0},
+    ]
+    page._select(0, seek=False)
+    return page
+
+
+def test_play_buttons_sit_next_to_play_button(qapp, flags):
+    """再生ボタンのすぐ横に 1 コマ戻す・進める、その外に前のプレー・次のプレーが並ぶ。"""
+    page = _loaded(qapp, n=1)
+    row = next(lay for lay in page.findChildren(QtWidgets.QHBoxLayout) if lay.indexOf(page.play_btn) >= 0)
+    names = []
+    for i in range(row.count()):
+        w = row.itemAt(i).widget()
+        if w is not None:
+            names.append("play" if w is page.play_btn else "back" if w is page.step_back_btn
+                         else "fwd" if w is page.step_fwd_btn else w.text())
+    k = names.index("play")
+    assert names[k - 2:k + 4] == ["前のプレー", "back", "play", "fwd", "", "次のプレー"]
+    assert page.step_back_btn.autoRepeat() and page.step_fwd_btn.autoRepeat()  # 押しっぱなしで送れる
+
+
+def test_jump_to_next_and_previous_play(qapp, flags):
+    """次のプレー・前のプレーでプレーの場面へ動く。ラリーの端を越えると、となりのラリーのプレーへ。"""
+    page = _with_plays(qapp)
+    seeks = page.reader.seeks
+
+    def at(f):
+        page.cur, page._seek_to = f, None
+
+    at(0)
+    page._jump_play(1)
+    assert seeks[-1] == 10
+    at(10)  # サーブのその場面から次へ
+    page._jump_play(1)
+    assert seeks[-1] == 40
+    at(41)  # 最後のプレーのあとは、次のラリーの最初のプレーへ（一覧も移る）
+    page._jump_play(1)
+    assert seeks[-1] == 130 and page.sel == 1
+    at(130)  # 前へは、前のラリーの最後のプレーへ
+    page._jump_play(-1)
+    assert seeks[-1] == 40 and page.sel == 0
+    at(25)  # プレーとプレーのあいだなら、いま見ているプレーの頭へ
+    page._jump_play(-1)
+    assert seeks[-1] == 10
+    n = len(seeks)
+    at(5)  # もう前にプレーはない: 動かない
+    page._jump_play(-1)
+    assert len(seeks) == n
+
+
+def test_jump_play_keeps_playing(qapp, flags):
+    """再生中に次のプレーへ動いたら、そこから再生を続ける。"""
+    page = _with_plays(qapp)
+    page.cur = 0
+    page.reader.playing = True
+    page._jump_play(1)
+    assert page.reader.playing and page.reader.plays[-1] == (11, 100)
+
+
+def test_frame_step_counts_presses_before_frame_arrives(qapp, flags):
+    """1 コマ送りは、映像が届く前に続けて押しても 1 コマずつ進む（押しっぱなしの連続送り）。"""
+    page = _with_plays(qapp)
+    page.cur = 50
+    for _ in range(3):
+        page.step_fwd_btn.click()
+    assert page.reader.seeks[-3:] == [51, 52, 53]
+    page.view.set_image = lambda img: None
+    page._render = lambda: None
+    page._on_frame(53, None)  # 映像が届いたら、頼んだ先は消える
+    assert page._seek_to is None and page.cur == 53
+    page.step_back_btn.click()
+    assert page.reader.seeks[-1] == 52

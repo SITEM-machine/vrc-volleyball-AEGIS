@@ -337,6 +337,7 @@ class ReviewPage(QWidget):
         self._initial_cache: dict = {}  # ラリーの id → (プレーの中身, 理想初期位置)
         self.data: dict | None = None
         self.cur = 0
+        self._seek_to: int | None = None  # 頼んだが映像がまだ届いていない再生位置
         self._flow: list[tuple[int, DragChip, QLabel | None]] = []
         self._flow_now: tuple[int, bool] | None = None
         self.sel: int | None = None
@@ -421,9 +422,24 @@ class ReviewPage(QWidget):
         ctl = QHBoxLayout()
         ctl.setSpacing(10)
         ctl.addWidget(button("前のラリー", None, self._prev_rally, "前のラリー（↑）", icon="chevron-left"))
+        ctl.addWidget(button("前のプレー", None, lambda: self._jump_play(-1),
+                             "前のプレーの場面へ（Ctrl+←）", icon="skip-back"))
+        # 1 コマ送りは、押しっぱなしで続けて送れる（手でプレーを足すときの場面合わせ用）
+        self.step_back_btn = button("1コマ", None, lambda: self._step(-1), "1 コマ戻す（←、Shift+← で 1 秒）",
+                                    icon="chevron-left")
+        self.step_fwd_btn = button("1コマ", None, lambda: self._step(1), "1 コマ進める（→、Shift+→ で 1 秒）",
+                                   icon="chevron-right", icon_right=True)
+        for b in (self.step_back_btn, self.step_fwd_btn):
+            b.setAutoRepeat(True)
+            b.setAutoRepeatDelay(400)
+            b.setAutoRepeatInterval(60)
+        ctl.addWidget(self.step_back_btn)
         self.play_btn = button("", "round", self._toggle_play, "再生 / 停止（スペース）", icon="play")
         ctl.addWidget(self.play_btn)
+        ctl.addWidget(self.step_fwd_btn)
         ctl.addWidget(button("", "round", self._replay, "このラリーをはじめから再生（R）", icon="rotate-ccw"))
+        ctl.addWidget(button("次のプレー", None, lambda: self._jump_play(1),
+                             "次のプレーの場面へ（Ctrl+→）", icon="skip-forward", icon_right=True))
         ctl.addWidget(button("次のラリー", None, self._next_rally, "次のラリー（↓）", icon="chevron-right", icon_right=True))
         self.speed_btn = button("1×", None, self._cycle_speed, "再生の速さ")
         ctl.addWidget(self.speed_btn)
@@ -525,6 +541,8 @@ class ReviewPage(QWidget):
         QShortcut(QKeySequence(Qt.Key.Key_Right), self, lambda: self._step(1))
         QShortcut(QKeySequence("Shift+Left"), self, lambda: self._step(-30))
         QShortcut(QKeySequence("Shift+Right"), self, lambda: self._step(30))
+        QShortcut(QKeySequence("Ctrl+Left"), self, lambda: self._jump_play(-1))
+        QShortcut(QKeySequence("Ctrl+Right"), self, lambda: self._jump_play(1))
         QShortcut(QKeySequence(Qt.Key.Key_Up), self, self._prev_rally)
         QShortcut(QKeySequence(Qt.Key.Key_Down), self, self._next_rally)
         QShortcut(QKeySequence(Qt.Key.Key_Return), self, self._toggle_done)
@@ -579,6 +597,7 @@ class ReviewPage(QWidget):
         self.sel = None
         self._load_results()
         self.cur = 0
+        self._seek_to = None
         if self.data and self.data["rallies"]:
             first = next((i for i, r in enumerate(self.data["rallies"]) if r.get("provisional")), 0)
             self._select(first)
@@ -779,11 +798,51 @@ class ReviewPage(QWidget):
         if not self.m or not self.reader:
             return
         f = min(max(0, f), self.m.frame_count - 1)
+        self._seek_to = f
         self.reader.seek(self.m.start_frame + f)
         set_playing(self.play_btn, False)
 
+    def _here(self) -> int:
+        """いまの再生位置。動かす先を頼んだがまだ映像が届いていなければ、その頼んだ先。
+
+        1 コマ送りを押しっぱなしにしたときなど、映像が届く前に次を押しても 1 コマずつ確実に進むように。"""
+        return self._seek_to if self._seek_to is not None else self.cur
+
     def _step(self, d):
-        self._seek(self.cur + d)
+        self._seek(self._here() + d)
+
+    def _play_frames(self) -> list[int]:
+        """映像の場面があるラリーの、すべてのプレーの場面（フレーム）を時刻順に。"""
+        if self.data is None:
+            return []
+        return sorted(p["frame"] for r in self.data["rallies"] if r.get("start") is not None
+                      for p in r.get("plays", []) if p.get("frame") is not None)
+
+    def _jump_play(self, d: int) -> None:
+        """前（d=-1）・次（d=1）のプレーの場面へ動く。ラリーの端を越えると、となりのラリーのプレーへ。
+
+        プレーの場面の前後 3 コマはその場面とみなす（プレーの流れの印と同じ）。前へは、プレーとプレーの
+        あいだにいるならいま見ているプレーの頭へ、プレーのその場面にいるならひとつ前のプレーへ戻る。
+        再生中なら、動いた先からそのまま再生を続ける。"""
+        if not self.m or not self.reader:
+            return
+        frames, here = self._play_frames(), self._here()
+        if d > 0:
+            target = next((f for f in frames if f > here + 3), None)
+        else:
+            target = next((f for f in reversed(frames) if f < here - 3), None)
+        if target is None:
+            return
+        playing = self.reader.playing
+        if self.sel is not None and (r := self._rally()) is not None and not (
+                r.get("start") is not None and r["start"] <= target <= r["end"]):
+            i = self._rally_at(target)
+            if i is not None:
+                self._select(i, seek=False)
+        self._seek(target)
+        if playing:
+            self.cur, self._seek_to = target, None
+            self._toggle_play()
 
     def _rally(self) -> dict | None:
         if self.data is None or self.sel is None or self.sel >= len(self.data["rallies"]):
@@ -798,10 +857,11 @@ class ReviewPage(QWidget):
             set_playing(self.play_btn, False)
             return
         r = self._rally()
+        here, self._seek_to = self._here(), None
         until = self.m.frame_count - 1
-        start = self.cur + 1
+        start = here + 1
         if r and r.get("start") is not None:
-            if self.cur >= r["end"]:
+            if here >= r["end"]:
                 start = r["start"]  # 終わりまで見たら、もう一度はじめから
             if r["start"] <= start <= r["end"]:
                 until = r["end"]  # ラリーの終わりで止まる
@@ -815,6 +875,7 @@ class ReviewPage(QWidget):
         r = self._rally()
         if not r or r.get("start") is None:
             return
+        self._seek_to = None
         self.reader.play(self.m.start_frame + r["start"], self.m.start_frame + r["end"], SPEEDS[self.speed_i])
         set_playing(self.play_btn, True)
 
@@ -979,6 +1040,8 @@ class ReviewPage(QWidget):
         if not self.m:
             return
         self.cur = src_frame - self.m.start_frame
+        if self.reader is None or self.reader.playing or self.cur == self._seek_to:
+            self._seek_to = None
         self._follow(self.cur)
         self.view.set_image(img)
         self._render()
@@ -1008,7 +1071,7 @@ class ReviewPage(QWidget):
         menu = QMenu(self)
         menu.addAction("キー操作: スペース=再生、R=ラリーをはじめから、"
                        + "、".join(f"{t.shortcut}={t.label}の表示" for t in VIEW_TOGGLES if t.shortcut)
-                       + "、←→=1コマ、Shift+←→=1秒、↑↓=前後のラリー、Enter=確認OK").setEnabled(False)
+                       + "、←→=1コマ、Shift+←→=1秒、Ctrl+←→=前後のプレー、↑↓=前後のラリー、Enter=確認OK").setEnabled(False)
         menu.exec(self.cursor().pos())
 
     def _render(self) -> None:
