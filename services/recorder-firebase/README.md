@@ -64,7 +64,7 @@ npx firebase-tools emulators:exec --only database,auth --project demo-aegis \
 
 設定画面の下に、録画係が動いているかと記録（`%LOCALAPPDATA%\AEGIS\logs\recorder.log`）の終わりの数行が出る。画面を閉じても録画係は止まらない。VRChat の窓は 1280×720・日本語表示・メインの画面にある前提で操作する。録画係の更新は設定画面の「最新版を確かめる」で行う（VRChat が動いているあいだは撮影中とみなして更新しない）。
 
-開発中はリポジトリの `apps/studio` から `python -m aegis.recorder <命令>` で同じことができる（`app` で設定画面、`serve`、`autostart install|remove|status`、`google-login [JSON]`、手で 1 件だけ試す `prepare --self-instance --record 30`）。前の入口 `python -m aegis.remote …` も、そのまま `aegis.recorder` に渡る。
+開発中はリポジトリの `apps/studio` から `python -m aegis.recorder <命令>` で同じことができる（`app` で設定画面、`serve`、`autostart install|remove|status`、`google-login [JSON]`、手で 1 件だけ試す `prepare --self-instance --record 30`）。
 
 ### 録画係を出す
 

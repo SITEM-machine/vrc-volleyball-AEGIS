@@ -10,8 +10,6 @@ from pathlib import Path
 
 STUDIO = Path(__file__).resolve().parents[1]
 AEGIS = STUDIO / "aegis"
-# 録画係そのものと、前の入口（-m aegis.remote を録画係へ渡すだけ。アプリからは読み込まない）
-ALLOWED = {AEGIS / "remote" / "__main__.py"}
 
 
 def _imports_recorder(path: Path) -> bool:
@@ -35,7 +33,7 @@ def _imports_recorder(path: Path) -> bool:
 
 def test_利用者側のコードは_aegis_recorderをimportしない():
     bad = [str(p.relative_to(STUDIO)) for p in AEGIS.rglob("*.py")
-           if (AEGIS / "recorder") not in p.parents and p not in ALLOWED and _imports_recorder(p)]
+           if (AEGIS / "recorder") not in p.parents and _imports_recorder(p)]
     assert bad == []
 
 
