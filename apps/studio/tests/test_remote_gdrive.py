@@ -8,10 +8,12 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 
 from aegis.recorder import drive as gdrive
+from aegis.remote import firebase
 from aegis.remote import gdrive as receive
 from aegis.remote import relay
 
 CRED = {"client_id": "cid", "client_secret": "csecret", "refresh_token": "rtoken"}
+CFG_RELAY = firebase.Config("test-key", "https://aegis-test.firebasedatabase.app")
 SESSION = "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=u1"
 
 
@@ -191,7 +193,7 @@ def test_受け取る_途中で切れても続きから(tmp_path):
             return Res(b"abc", headers={"Content-Type": "application/octet-stream"})  # 3 バイトで切れた
         return Res(b"def", status=206, headers={"Content-Type": "application/octet-stream"})
 
-    c = relay.UserClient("code-1234", "https://relay.example", drive_opener=opener)
+    c = relay.UserClient("code-1234", CFG_RELAY, drive_opener=opener)
     rec = relay.Recording("r_1", "a.mp4", 6, True, 6, "file-1")
     dest = c.download("s_1", rec, tmp_path / "in" / "a.mp4", sleep=lambda s: None)
     assert dest.read_bytes() == b"abcdef" and seen == [None, "bytes=3-"]
@@ -243,7 +245,7 @@ def test_受け取れないときは_手で保存する行き先を伝える(tmp
     def gone(req, timeout=None):
         raise http_error(404)
 
-    c = relay.UserClient("code-1234", "https://relay.example", drive_opener=gone)
+    c = relay.UserClient("code-1234", CFG_RELAY, drive_opener=gone)
     with pytest.raises(relay.RelayError, match="3 日間") as e:
         c.download("s_1", relay.Recording("r_1", "a.mp4", 6, True, 6, "file-1"), tmp_path / "a.mp4")
     assert e.value.status == 404

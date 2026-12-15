@@ -68,7 +68,8 @@ def test_after_tutorial_setup_first_only_when_recording_here(tmp_path, monkeypat
     from aegis.ui.app import MainWindow
 
     monkeypatch.setenv("AEGIS_HOME", str(tmp_path))
-    monkeypatch.setenv("AEGIS_RECORDER_RELAY_URL", "https://relay.example")
+    monkeypatch.setenv("AEGIS_FIREBASE_API_KEY", "test-key")
+    monkeypatch.setenv("AEGIS_FIREBASE_DATABASE_URL", "https://aegis-test.firebasedatabase.app")
     if not use_server:
         settings.set_flag(session.KEY_USE, False)
     monkeypatch.setattr(obs, "readiness", lambda cfg=None: SimpleNamespace(remaining=remaining))
