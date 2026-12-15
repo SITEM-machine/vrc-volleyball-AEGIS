@@ -119,10 +119,20 @@ def google_login(client_json: str) -> int:
 
 
 def serve(verbose: bool = False) -> int:
+    from .autostart import ALREADY_RUNNING, single_instance
+    with single_instance() as only:
+        if not only:
+            print("録画係はこの PC でもう動いています（自動起動か、別の窓）。2 つ目は始めません。")
+            return ALREADY_RUNNING
+        return _serve(verbose)
+
+
+def _serve(verbose: bool) -> int:
     path = setup_logging(verbose)
     try:
         a = build(read_token())
     except ServiceError as e:
+        log.error("録画係を始められません: %s", e)
         print(f"録画係を始められません: {e}")
         return 1
     print(f"録画係を始めました（中継: {relay.relay_url()}、記録: {path}）。止めるときは Ctrl+C。")
