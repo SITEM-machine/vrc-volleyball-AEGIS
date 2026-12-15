@@ -53,6 +53,13 @@ try {
     $client = Join-Path $studio "aegis\assets\recorder\google_client.json"
     if ($Target -eq "recorder" -and $env:AEGIS_RECORDER_GOOGLE_CLIENT_JSON) {
         [IO.File]::WriteAllText($client, $env:AEGIS_RECORDER_GOOGLE_CLIENT_JSON, [Text.UTF8Encoding]::new($false))
+        # 形が違うと新しい PC でサインインできない版になるので、中身は出さずに読めるかだけ確かめる
+        & $py -c "import sys; from aegis.recorder.drive import read_client; read_client(sys.argv[1])" $client
+        if ($LASTEXITCODE -ne 0) {
+            Remove-Item $client
+            throw "シークレット AEGIS_RECORDER_GOOGLE_CLIENT_JSON の形が違います。{""installed"":{""client_id"":…,""client_secret"":…}} にしてください"
+        }
+        Write-Host "Google の OAuth クライアントを同梱します"
     }
 
     & $py -m PyInstaller --noconfirm --clean --distpath dist --workpath build $spec
