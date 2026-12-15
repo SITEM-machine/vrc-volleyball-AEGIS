@@ -1,6 +1,7 @@
 """録画サーバーに頼む（利用者の AEGIS の側、ADR 0228）。録画を、録画専用の VRChat アカウントを動かす別の PC に頼む。
 
-- relay       : 中継（services/recorder-relay）とのやり取り。利用者の側と、録画係と共通の部分
+- relay       : 中継（Firebase、services/recorder-firebase）とのやり取り。利用者の側と、録画係と共通の部分
+- firebase    : Firebase の Authentication と Realtime Database を REST で使う部品
 - session     : 録画サーバーに頼む撮影（capture.Session と同じ形）
 - gdrive      : 上がった録画を Google Drive から受け取る
 

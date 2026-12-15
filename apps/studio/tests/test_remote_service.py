@@ -19,9 +19,10 @@ def test_合言葉は環境変数かファイルから読む(tmp_path):
     assert service.read_token({service.TOKEN_ENV: " env-token "}, f) == "env-token"
 
 
-def test_中継のURLが無ければ始めない():
-    with pytest.raises(service.ServiceError, match="URL"):
-        service.build("t", url="", rec=object())
+def test_中継の設定が無ければ始めない():
+    from aegis.remote import firebase
+    with pytest.raises(service.ServiceError, match="Firebase"):
+        service.build("t", config=firebase.Config("", ""), rec=object())
 
 
 def test_Driveの古い録画は_空いているあいだにときどき消す(tmp_path):

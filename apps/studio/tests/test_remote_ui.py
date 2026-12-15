@@ -39,8 +39,9 @@ def page(qapp, tmp_path, monkeypatch):
     monkeypatch.setenv("AEGIS_HOME", str(tmp_path))
     monkeypatch.setattr(relay, "UserClient", FakeUser)
 
-    def make(url="https://relay.example"):
-        monkeypatch.setenv("AEGIS_RECORDER_RELAY_URL", url)
+    def make(url="https://aegis-test.firebasedatabase.app"):
+        monkeypatch.setenv("AEGIS_FIREBASE_API_KEY", "test-key")
+        monkeypatch.setenv("AEGIS_FIREBASE_DATABASE_URL", url)
         from aegis.ui.capture import CapturePage
         win = Win()
         p = CapturePage(win)

@@ -5,6 +5,7 @@
   serve                             録画係を動かし続ける。中継から指示を受けて撮影を進め、録画を上げる（service.py）
   google-login [JSON]               録画を上げる Google Drive に、ブラウザでサインインする（最初に 1 度。JSON を省くと同梱のもの）
   autostart install|remove|status   Windows のログイン時に録画係を自動で動かす（autostart.py）
+  admin init|add-user|add-recorder|list|remove   運営者の道具。利用コードと録画係の合言葉を配る（admin.py）
 
 ここから下は、手で試すための命令。
   prepare --inviter <表示名>        その人からの招待を待って入室し、録画できる状態にする。
@@ -118,6 +119,10 @@ def main(argv: list[str] | None = None) -> int:
     gl = sub.add_parser("google-login", help="録画を上げる Google Drive にサインインする（最初に 1 度）")
     gl.add_argument("client_json", nargs="?", help="デスクトップ アプリ用 OAuth クライアントの JSON（省くと同梱のもの）")
     sub.add_parser("app", help="設定画面を開く")
+    ad = sub.add_parser("admin", help="運営者の道具: 利用コード・録画係の合言葉を配る")
+    ad.add_argument("action", choices=("init", "add-user", "add-recorder", "list", "remove"))
+    ad.add_argument("name", nargs="?", default="", help="add-user / add-recorder: 名前、remove: uid")
+    ad.add_argument("--code", help="add-user / add-recorder: このコードで作る（今のコードを引き継ぐとき）")
     p.add_argument("-v", "--verbose", action="store_true", help="記録（ログ）も表示する")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
@@ -135,6 +140,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.action == "run":
             logging.getLogger().handlers.clear()  # 記録は autostart がファイルへ出す
         return autostart.main(args.action)
+    if args.cmd == "admin":
+        from . import admin
+        if args.action in ("add-user", "add-recorder", "remove") and not args.name:
+            p.error(f"admin {args.action} には名前（remove は uid）が要ります")
+        args.uid = args.name
+        return admin.main(args)
     if args.cmd == "google-login":
         from . import service
         return service.google_login(args.client_json)

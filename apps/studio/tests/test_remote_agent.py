@@ -1,9 +1,6 @@
-"""録画係（remote.agent）と、中継とのやり取り（remote.relay）。実機も中継も使わない。"""
+"""録画係（recorder.agent）。実機も中継も使わない。中継とのやり取りは test_relay_firebase.py。"""
 from __future__ import annotations
 
-import io
-import json
-import urllib.error
 from pathlib import Path
 
 import pytest
@@ -229,107 +226,6 @@ def test_3日過ぎた録画だけを消す(tmp_path):
     clock.t += 2
     assert store.purge() == 1
     assert not old.exists() and replaced.exists() and other.exists()
-
-
-# ---------------------------------------------------------------- relay（HTTP の形）
-
-class FakeHttp:
-    """urlopen の代わり。道ごとの返事を決め、来た要求を覚える。"""
-
-    def __init__(self):
-        self.requests: list = []
-        self.routes: dict = {}
-
-    def __call__(self, req, timeout=None):
-        self.requests.append(req)
-        key = (req.get_method(), req.full_url.replace("https://relay.example", ""))
-        out = self.routes[key]
-        if callable(out):
-            out = out(req)
-        if isinstance(out, Exception):
-            raise out
-        status, body = out
-        res = io.BytesIO(body if isinstance(body, bytes) else json.dumps(body).encode())
-        res.status = status
-        res.__enter__ = lambda *a: res
-        res.__exit__ = lambda *a: None
-        return res
-
-
-def http_error(code, data):
-    return urllib.error.HTTPError("https://relay.example", code, "x", {}, io.BytesIO(json.dumps(data).encode()))
-
-
-VIEW = {"id": "s_1", "state": "ready", "rev": 3, "lines": [{"level": "ok", "text": "準備ができました"}],
-        "recordings": [{"id": "r_1", "name": "a.mp4", "size": 6, "ready": True, "uploaded": 6}]}
-
-
-def test_利用者の頼みと断られ方():
-    http = FakeHttp()
-    c = relay.UserClient("code-1234", "https://relay.example", http)
-    http.routes[("GET", "/status")] = (200, {"recorder": "idle", "session": None})
-    assert c.status() == relay.ServerStatus(relay.IDLE, None)
-    assert http.requests[0].get_header("Authorization") == "Bearer code-1234"
-    assert http.requests[0].get_header("User-agent").startswith("AEGIS/")
-
-    http.routes[("POST", "/sessions")] = (201, VIEW)
-    v = c.request_session("はっきん")
-    assert json.loads(http.requests[-1].data) == {"vrchat_name": "はっきん"}
-    assert v.state == relay.READY and v.lines == (("ok", "準備ができました"),) and v.recordings[0].ready
-
-    http.routes[("POST", "/sessions")] = http_error(409, {"error": "録画サーバーはいま使用中です", "session_id": "s_1"})
-    with pytest.raises(relay.RelayError) as e:
-        c.request_session("はっきん")
-    assert e.value.status == 409 and e.value.data["session_id"] == "s_1" and "使用中" in str(e.value)
-
-    http.routes[("GET", "/status")] = http_error(401, {"error": "利用コードが違います"})
-    with pytest.raises(relay.RelayError, match="利用コード"):
-        c.status()
-    with pytest.raises(relay.RelayError, match="安全ではありません"):
-        relay.UserClient("code-1234", "http://relay.example")
-
-
-def test_録画係は録画をDriveへ上げて_場所を中継に知らせる(tmp_path):
-    http = FakeHttp()
-
-    class FakeDrive:
-        def upload(self, path, progress=None):
-            progress(4, 10)
-            progress(10, 10)
-            return "drive-file-id-0001"
-
-    t = [0.0]
-
-    def clock():
-        t[0] += relay_client.PROGRESS_EVERY  # 呼ぶたびに間隔ぶん進む
-        return t[0]
-
-    c = relay_client.RecorderClient("token", "https://relay.example", http, drive=FakeDrive())
-    f = tmp_path / "rec.mp4"
-    f.write_bytes(b"0123456789")
-    http.routes[("POST", "/recorder/recordings")] = (201, {"recording_id": "r_9"})
-    rid = c.upload_start("s_1", f)
-    assert json.loads(http.requests[-1].data) == {"session_id": "s_1", "name": "rec.mp4", "size": 10}
-
-    http.routes[("POST", "/recorder/recordings/s_1/r_9")] = (200, {"ok": True})
-    assert c.upload("s_1", rid, f, clock=clock) == "drive-file-id-0001"
-    assert [json.loads(r.data) for r in http.requests[1:]] == [{"uploaded": 4}, {"file_id": "drive-file-id-0001"}]
-
-    with pytest.raises(relay.RelayError, match="Google Drive"):
-        relay_client.RecorderClient("token", "https://relay.example", http).upload("s_1", rid, f)
-
-
-def test_録画係の聞きに行く返事():
-    http = FakeHttp()
-    c = relay_client.RecorderClient("token", "https://relay.example", http)
-    http.routes[("POST", "/recorder/poll")] = (200, {"session": "s_1", "client_idle_ms": 1200, "commands": [
-        {"seq": 4, "session_id": "s_1", "command": "prepare", "args": {"inviter": "はっきん"}}]})
-    p = c.poll()
-    assert p == relay_client.Poll("s_1", 1200, (relay_client.Command(4, "s_1", "prepare", {"inviter": "はっきん"}),))
-    http.routes[("POST", "/recorder/events")] = (200, {"ok": True})
-    c.event("s_1", state=relay.READY, lines=[("ok", "準備ができました")])
-    assert json.loads(http.requests[-1].data) == {"session_id": "s_1", "state": "ready",
-                                                   "lines": [{"level": "ok", "text": "準備ができました"}]}
 
 
 def test_準備の途中で撮影終了が来たら_待ちを止めて終了として返す(tmp_path):

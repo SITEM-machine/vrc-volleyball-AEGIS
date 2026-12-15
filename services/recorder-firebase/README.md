@@ -1,40 +1,63 @@
-# 録画サーバーへの中継（Cloudflare Worker）
+# 録画サーバーへの中継（Firebase Realtime Database）
 
-利用者の AEGIS と、録画サーバー（録画専用の VRChat アカウントを動かす PC）のあいだを取り次ぐ（ADR 0228）。
+利用者の AEGIS と、録画サーバー（録画専用の VRChat アカウントを動かす PC）のあいだを取り次ぐ（ADR 0228、0243）。
 
-- 録画サーバーは家のルーターの内側に居るので、自分から数秒おきに中継へ聞きに来る（`POST /recorder/poll`）。ルーターに穴は開けない。
-- 利用者は利用コード（合言葉）で確かめる。撮影は同時に 1 件だけで、使用中に頼まれたら断る。
-- 録画そのものは中継を通らない。録画サーバーが Google Drive（録画用の無料アカウント）へ上げ、中継はその場所を頼んだ本人にだけ渡す。終わった撮影の記録は 3 日で消す（1 時間おきの定期実行）。
-- 課金の起きる仕組み（R2 など）は使わない。Cloudflare の無料プランで動く。
-- 状態は Durable Object（`Hub`、1 つだけ）が持つ。中身は `src/hub.js` で、Cloudflare に依存しない形にしてあり、`npm test` で確かめる。
+- 中継にはサーバーのプログラムが無い。利用者の AEGIS と録画係が Firebase の Realtime Database を直に読み書きし、
+  誰が何を書けるかは、このフォルダのデータベースの決まり（`database.rules.json`）で守る。
+- 無料の **Spark プラン**で動かす。支払い方法を登録しないので、課金は起きない。枠（通信量 月 10 GB・同時接続 100・保存 1 GB）を超えたときは止まるだけ。
+  枠は「回数」ではなく「通信量」で数えるので、録画サーバーが何台あっても、待機中の通信は「生きている印」（15 秒おき）だけで済む。
+- 利用者は利用コード、録画係は台ごとの合言葉で Firebase Authentication にサインインする。使ってよい人は、運営者が名簿
+  （`members`・`recorder_accounts`）に書いた人だけ。コードを作る・止めるのは `python -m aegis.recorder admin`。
+- 録画サーバーは何台でもよい。利用者が頼むと、空いていて動いている台を 1 台取る。取り合っても、先に書いた人だけが通る。
+- 録画そのものは中継を通らない。録画係が Google Drive へ上げ、中継はその場所を頼んだ本人にだけ渡す。終わった撮影の記録は、録画係が 3 日で消す。
 
-道の一覧は `src/index.js` の先頭。
+データベースの形と、誰が書けるかは `build_rules.py` の先頭と `apps/studio/aegis/remote/relay.py` の先頭にある。
+決まりを変えるときは `build_rules.py` を直して `python build_rules.py` で `database.rules.json` を書き直す（手で直さない）。
 
-## 置き方
+## 用意（運営者が最初に 1 度）
 
-GitHub の Actions で `deploy-recorder-relay` を手で実行する。必要なもの:
+1. [Firebase コンソール](https://console.firebase.google.com/)で、運営者の Google アカウントでプロジェクトを作る（Google アナリティクスは要らない）。左下のプランが **Spark** であることを確かめる。「アップグレード」は押さない。
+2. 「構築」→「Authentication」→「始める」→「ログイン方法」で **メール / パスワード** を有効にする（「メールリンク」はオフのまま）。
+3. 「構築」→「Realtime Database」→「データベースを作成」。場所は **シンガポール（asia-southeast1）**、「**ロックモード**で開始」。
+4. Realtime Database の「ルール」タブに、このフォルダの `database.rules.json` の中身をそのまま貼って「公開」。決まりを変えたときも同じ。
+5. 「プロジェクトの設定」→「全般」で **ウェブ API キー** を、Realtime Database の「データ」タブの上で **データベースの URL**（`https://…firebasedatabase.app`）を控え、
+   `apps/studio/aegis/remote/firebase.py` の `API_KEY`・`DATABASE_URL` に入れる。どちらも公開してよい値（守りは決まりで行う）。
+   ウェブ API キーが出ていなければ、「プロジェクトの概要」の「アプリを追加」→「ウェブ」で登録すると出る。
+6. 運営者のアカウントを作る（リポジトリの `apps/studio` で）。
 
-| 種類 | 名前 | 中身 |
-|---|---|---|
-| シークレット | `CLOUDFLARE_API_TOKEN` | 問い合わせの中継と同じ |
-| 変数 | `CLOUDFLARE_ACCOUNT_ID` | 問い合わせの中継と同じ |
-| シークレット | `RECORDER_ACCESS_CODES` | 利用コードと名前の対応（JSON）。例 `{"k3x9-…": "白金"}`。コードは 8 文字以上 |
-| シークレット | `RECORDER_TOKEN` | 録画サーバーだけが持つ合言葉（長い乱数） |
+   ```powershell
+   python -m aegis.recorder admin init
+   ```
 
-利用コードを足す・止めるときは、`RECORDER_ACCESS_CODES` を書き換えてもう一度実行する。
+   出てきたコードは人に見せずに控える。Realtime Database の「データ」タブで、根に `admins` → `<出てきた uid>` → `true` を足す（コンソールからの書き込みには決まりが当たらない）。
+7. 利用コードと録画係の合言葉を作る。今の利用コードを引き継ぐときは `--code` で今のコードを渡す（利用者は入れ直さずに済む）。
+
+   ```powershell
+   $env:AEGIS_FIREBASE_ADMIN_CODE = "<6 のコード>"   # 省くと打ち込みを求められる
+   python -m aegis.recorder admin add-user 白金 --code <今の利用コード>
+   python -m aegis.recorder admin add-recorder 2台目     # 録画サーバー 1 台に 1 つ。出てきた合言葉を、その台の設定画面に貼る
+   python -m aegis.recorder admin list
+   python -m aegis.recorder admin remove <uid>          # 名簿から外すと、そのコードは使えなくなる
+   ```
+
+使った量は Realtime Database の「使用状況」タブで見られる。
 
 ## テスト
 
+Firebase のエミュレーター（Java が要る）に対して、決まりと利用者・録画係・運営者の道具を通しで確かめる。CI でも `recorder-firebase` ワークフローで走る。
+
 ```bash
-cd services/recorder-relay
-npm test
+cd services/recorder-firebase
+python build_rules.py --check
+npx firebase-tools emulators:exec --only database,auth --project demo-aegis \
+  "cd ../../apps/studio && AEGIS_FIREBASE_EMULATOR_TEST=1 python -m pytest -q tests/test_relay_firebase.py"
 ```
 
 ## 録画サーバーで録画係を動かす
 
 録画サーバー（録画アカウントで VRChat にログイン済みの Windows の PC）には、利用者の AEGIS とは別のアプリ「AEGIS 録画係」を入れる（ADR 0242）。GitHub Releases の `recorder-v` で始まるリリースから `AEGIS-Recorder-Setup-<版>.exe` を落として入れ、開いた設定画面で上から順に済ませる。
 
-1. 中継の合言葉（`RECORDER_TOKEN` と同じ値）を貼って保存する（`%LOCALAPPDATA%\AEGIS\recorder\token.txt` に入る）。
+1. 中継の合言葉（上の 7 の `admin add-recorder` で、その台のために作ったもの）を貼って保存する（`%LOCALAPPDATA%\AEGIS\recorder\token.txt` に入る）。
 2. 「Google でサインイン」を押し、この PC のブラウザで録画を置く Google アカウントにサインインして許可する（下の「Google Drive の用意」）。
 3. この PC の確認: VRChat に録画アカウントでログインしてあること、OBS と Spout2 が入っていること。OBS の録画設定は「OBS の録画設定を入れる」で入る。
 4. 「ログイン時に自動で動かす」をオンにする（ADR 0241）。タスク スケジューラに「AEGIS 録画係」が登録され、いまも動き出す。以後はログインの 30 秒後に窓なしで動き、止まっても自動で動かし直す。録画サーバーはスリープしない設定にしておく。

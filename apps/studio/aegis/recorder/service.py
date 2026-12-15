@@ -90,10 +90,11 @@ def setup_logging(verbose: bool = False) -> Path:
     return path
 
 
-def build(token: str, url: str | None = None, rec=None, drive=None) -> agent.Agent:
-    url = relay.relay_url() if url is None else url
-    if not url:
-        raise ServiceError("中継の URL が決まっていません。環境変数 AEGIS_RECORDER_RELAY_URL に入れてください。")
+def build(token: str, config=None, rec=None, drive=None) -> agent.Agent:
+    from ..remote import firebase
+    config = config or firebase.Config.load()
+    if not config.ready:
+        raise ServiceError("中継（Firebase）の設定がまだありません。この版の録画係は使えません。")
     if drive is None:
         try:
             drive = gdrive.Drive.load()
@@ -104,8 +105,18 @@ def build(token: str, url: str | None = None, rec=None, drive=None) -> agent.Age
         from . import recorder  # VRChat・OBS を触る部品は、動かすときに読み込む
         recorder.ensure_ffmpeg()
         rec = recorder.Recorder(watchdog=False)
-    return agent.Agent(RecorderClient(token, url, drive=drive), RecorderForAgent(rec), agent.RecordingStore(),
-                       housekeeping=drive.purge)
+    try:
+        client = RecorderClient(token, config, drive=drive)
+    except relay.RelayError as e:
+        raise ServiceError(str(e)) from e
+
+    def housekeeping() -> None:
+        try:
+            client.purge()  # 3 日より前の撮影の記録を中継から消す
+        except relay.RelayError as e:
+            logging.getLogger(__name__).warning("中継の古い撮影を消せませんでした: %s", e)
+        drive.purge()
+    return agent.Agent(client, RecorderForAgent(rec), agent.RecordingStore(), housekeeping=housekeeping)
 
 
 def google_login(client_json: str | None = None) -> int:
@@ -145,7 +156,7 @@ def _serve(verbose: bool) -> int:
         log.error("録画係を始められません: %s", e)
         print(f"録画係を始められません: {e}")
         return 1
-    print(f"録画係を始めました（中継: {relay.relay_url()}、記録: {path}）。止めるときは Ctrl+C。")
+    print(f"録画係を始めました（記録: {path}）。止めるときは Ctrl+C。")
     try:
         a.run_forever()
     except KeyboardInterrupt:
