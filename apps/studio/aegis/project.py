@@ -32,7 +32,9 @@ TEAMS = ("blue", "red")
 TEAM_LABEL = {"blue": "青", "red": "赤"}
 PLAYER_IDS = [f"{t}-{i}" for t in TEAMS for i in range(1, 5)]
 
-PLAY_KINDS = ["serve", "receive", "dig", "toss", "attack", "block", "touch"]
+# whiff（空振り）はボールに触れていないプレー。解析では見つからないので手で足す。
+# 失点側の最後に置けば、決まり手がミスのとき「だれがミスした？」がその人になる
+PLAY_KINDS = ["serve", "receive", "dig", "toss", "attack", "block", "touch", "whiff"]
 PLAY_LABEL = {
     "serve": "サーブ",
     "receive": "レシーブ",
@@ -41,6 +43,7 @@ PLAY_LABEL = {
     "attack": "スパイク",
     "block": "ブロック",
     "touch": "タッチ",
+    "whiff": "空振り",
 }
 OUTCOME_KINDS = ["attack", "block", "serve", "receive", "miss", "unknown"]
 OUTCOME_LABEL = {

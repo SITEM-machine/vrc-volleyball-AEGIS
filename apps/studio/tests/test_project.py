@@ -199,3 +199,24 @@ def test_miss_by_untouched_player_keeps_plays():
     outcome_to_plays(r, "outcome_player", "red-4")
     outcome_to_plays(r, "outcome", "attack")  # ミスでなくなれば印も消える
     assert "miss_untouched" not in r
+
+
+def test_whiff_is_the_missed_player():
+    """味方のトスを空振りして落とした: 流れの最後に空振りを置けば、ミスの人はその人になる。"""
+    r = {"scorer": "red", "outcome": "miss", "outcome_player": "blue-2", "plays": [
+        {"frame": 10, "kind": "serve", "player": "red-1", "team": "red"},
+        {"frame": 20, "kind": "receive", "player": "blue-1", "team": "blue"},
+        {"frame": 30, "kind": "toss", "player": "blue-2", "team": "blue"},
+        {"frame": 40, "kind": "whiff", "player": "blue-3", "team": "blue", "by_hand": True},
+    ]}
+    outcome_from_plays(r)
+    assert (r["outcome"], r["outcome_player"]) == ("miss", "blue-3")
+    assert r["plays"][2]["player"] == "blue-2"  # トスの人はそのまま
+
+
+def test_whiff_of_opponent_attack_keeps_attack():
+    """相手のスパイクを空振り: 空振りを流れに足しても、決まり手は相手のスパイクのまま。"""
+    r = _rally()
+    r["plays"][4] = {"frame": 50, "kind": "whiff", "player": "red-2", "team": "red", "by_hand": True}
+    outcome_from_plays(r)
+    assert (r["outcome"], r["outcome_player"]) == ("attack", "blue-3")
