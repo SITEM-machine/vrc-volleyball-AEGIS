@@ -38,6 +38,8 @@ npm test
 2. 録画を上げる Google Drive にサインインする（最初に 1 度。下の「Google Drive の用意」）。
 3. `python -m aegis.remote serve` を動かす（中継の URL がアプリに入るまでは、環境変数 `AEGIS_RECORDER_RELAY_URL` で指す）。
 
+PC をつけてログインするだけで動くようにするには、3 の代わりに `python -m aegis.remote autostart install` を 1 度動かす（ADR 0241）。タスク スケジューラに「AEGIS 録画係」が登録され、ログインの 30 秒後に窓なしで動き出し、止まっても自動で動かし直す。解除は `autostart remove`、様子は `autostart status`。録画サーバーはスリープしない設定にしておく。
+
 動いているあいだ、数秒おきに中継へ聞きに行き、頼まれた撮影を進める。記録は `%LOCALAPPDATA%\AEGIS\logs\recorder.log`。VRChat の窓は 1280×720・日本語表示・メインの画面にある前提で操作する。手で 1 件だけ試すときは `python -m aegis.remote prepare --self-instance --record 30`。
 
 ## Google Drive の用意（最初に 1 度）

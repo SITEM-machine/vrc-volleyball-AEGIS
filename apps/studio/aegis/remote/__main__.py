@@ -2,6 +2,7 @@
 
   serve                             録画係を動かし続ける。中継から指示を受けて撮影を進め、録画を上げる（service.py）
   google-login <JSON>               録画を上げる Google Drive に、ブラウザでサインインする（最初に 1 度）
+  autostart install|remove|status   Windows のログイン時に録画係を自動で動かす（autostart.py）
 
 ここから下は、手で試すための命令。
   prepare --inviter <表示名>        その人からの招待を待って入室し、録画できる状態にする。
@@ -109,6 +110,9 @@ def main(argv: list[str] | None = None) -> int:
     for name, text in (("start", "録画を始める"), ("stop", "録画を止める"), ("finish", "片付けて VRChat を終了する"),
                        ("status", "様子を見る"), ("serve", "録画係を動かし続ける（中継から指示を受ける）")):
         sub.add_parser(name, help=text)
+    au = sub.add_parser("autostart", help="Windows のログイン時に録画係を自動で動かす（登録・解除・様子）")
+    au.add_argument("action", choices=("install", "remove", "status", "run"),
+                    help="install=登録していま動かす / remove=解除 / status=様子 / run=見張り役（タスクが動かす）")
     gl = sub.add_parser("google-login", help="録画を上げる Google Drive にサインインする（最初に 1 度）")
     gl.add_argument("client_json", help="Google Cloud で作ったデスクトップ アプリ用 OAuth クライアントの JSON")
     p.add_argument("-v", "--verbose", action="store_true", help="記録（ログ）も表示する")
@@ -120,6 +124,11 @@ def main(argv: list[str] | None = None) -> int:
         from . import service
         logging.getLogger().handlers.clear()  # 記録は service がファイルへ出す
         return service.serve(args.verbose)
+    if args.cmd == "autostart":
+        from . import autostart
+        if args.action == "run":
+            logging.getLogger().handlers.clear()  # 記録は autostart がファイルへ出す
+        return autostart.main(args.action)
     if args.cmd == "google-login":
         from . import service
         return service.google_login(args.client_json)
