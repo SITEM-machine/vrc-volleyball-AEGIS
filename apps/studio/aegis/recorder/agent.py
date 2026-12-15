@@ -5,7 +5,7 @@
 - 撮影は同時に 1 件。指示は prepare / start / stop / finish。進み具合と状態は中継へ返す。
 - 準備完了のまま 30 分録画が始まらないとき、利用者の AEGIS が見に来なくなったとき、中継の側で撮影が
   無くなっていたときは、自分で撮影終了まで進めて、次の人が使えるようにする。撮れた録画は消さずに上げる。
-- 録画は Google Drive へ上げ、その場所を中継ごしに利用者へ渡す（relay.RecorderClient.upload、gdrive.py）。
+- 録画は Google Drive へ上げ、その場所を中継ごしに利用者へ渡す（relay_client.RecorderClient.upload、drive.py）。
 - 録画サーバーに残る録画は 3 日で消す。消すのは録画係が撮ったと記録したファイルだけ。Drive の録画も 3 日で消す。
 
 画面（Qt）には依存しない。
@@ -23,7 +23,8 @@ from typing import Callable, Protocol
 
 from .. import capture
 from ..paths import app_home
-from . import relay
+from ..remote import relay
+from .relay_client import RecorderClient
 
 log = logging.getLogger(__name__)
 
@@ -114,7 +115,7 @@ class _Job:
 
 
 class Agent:
-    def __init__(self, client: relay.RecorderClient, recorder: RecorderLike, store: RecordingStore | None = None, *,
+    def __init__(self, client: RecorderClient, recorder: RecorderLike, store: RecordingStore | None = None, *,
                  clock: Callable[[], float] = time.monotonic, inline: bool = False,
                  housekeeping: Callable[[], object] | None = None):
         self.client = client

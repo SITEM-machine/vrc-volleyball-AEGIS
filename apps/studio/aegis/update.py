@@ -98,8 +98,10 @@ def parse_manifest(data: bytes) -> Release:
     return r
 
 
-def check(url: str | None = None) -> Release | None:
-    """今より新しい版があれば返す。無ければ None。確かめられなければ UpdateError。"""
+def check(url: str | None = None, current: str | None = None) -> Release | None:
+    """今より新しい版があれば返す。無ければ None。確かめられなければ UpdateError。
+
+    current は比べる今の版（既定は AEGIS の版。録画係は自分の版を渡す）。"""
     url = url or manifest_url()
     try:
         with _open(url) as res:
@@ -109,8 +111,8 @@ def check(url: str | None = None) -> Release | None:
     except Exception as e:  # noqa: BLE001 ネットが無い・相手が答えない など
         raise UpdateError(f"更新を確かめられませんでした（{e}）") from e
     r = parse_manifest(data)
-    log.info("更新の確認: 今 %s / 配布 %s", __version__, r.version)
-    return r if is_newer(r.version) else None
+    log.info("更新の確認: 今 %s / 配布 %s", current or __version__, r.version)
+    return r if is_newer(r.version, current) else None
 
 
 def download_dir() -> Path:
@@ -156,7 +158,7 @@ def _open_from(url: str, offset: int):
 
 
 def download(r: Release, progress: Callable[[float], bool] | None = None, dest: Path | None = None,
-             status: Callable[[str], None] | None = None) -> Path:
+             status: Callable[[str], None] | None = None, prefix: str = "AEGIS-Setup-") -> Path:
     """インストーラーを落とし、SHA-256 が合えばその場所を返す。progress が False を返したら取りやめる。
 
     途中で止まったり細くなったりしたら、届いた所から自動でつなぎ直す（status にそのことを知らせる）。
@@ -165,12 +167,12 @@ def download(r: Release, progress: Callable[[float], bool] | None = None, dest: 
 
     dest = dest or download_dir()
     dest.mkdir(parents=True, exist_ok=True)
-    for old in dest.glob("AEGIS-Setup-*"):  # 前回の残り（掴まれていて消せなければそのまま）
+    for old in dest.glob(f"{prefix}*"):  # 前回の残り（掴まれていて消せなければそのまま）
         try:
             old.unlink()
         except OSError:
             pass
-    out = dest / f"AEGIS-Setup-{r.version}.exe"
+    out = dest / f"{prefix}{r.version}.exe"
     # 前回の残りが掴まれたままでも書けるよう、途中のファイルは毎回別の名前にする
     part = out.with_name(f"{out.name}.{os.getpid()}-{int(time.time())}.part")
     h = hashlib.sha256()

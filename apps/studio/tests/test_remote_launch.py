@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from aegis.remote import vrc_launch, vrc_log
+from aegis.recorder import vrc_launch, vrc_log
 
 ME = "usr_11111111-1111-4111-8111-111111111111"
 HOST = "usr_22222222-2222-4222-8222-222222222222"

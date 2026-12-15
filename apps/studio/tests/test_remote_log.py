@@ -1,7 +1,7 @@
 """録画係: VRChat の output_log の読み取り。行は実際のログから、個人の ID と名前を作り物に置き換えたもの。"""
 from datetime import datetime, timezone
 
-from aegis.remote import vrc_log
+from aegis.recorder import vrc_log
 
 ME = "usr_11111111-1111-4111-8111-111111111111"
 HOST = "usr_22222222-2222-4222-8222-222222222222"

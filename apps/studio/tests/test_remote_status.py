@@ -1,8 +1,8 @@
 """録画係: VRChat のステータスを画面の操作で切り替える。窓の操作・画面の色・output_log は偽物に置き換える。"""
 import pytest
 
-from aegis.remote import vrc_input, vrc_status
-from aegis.remote.vrc_status import ACTIVE, ASK, COLORS, LAYOUT, MENU_OPEN
+from aegis.recorder import vrc_input, vrc_status
+from aegis.recorder.vrc_status import ACTIVE, ASK, COLORS, LAYOUT, MENU_OPEN
 
 CLOSED_ICON = (194, 185, 178)
 NOWHERE = (30, 30, 30)

@@ -17,6 +17,10 @@ def test_shipped_paths():
     assert ar.shipped("apps/studio/aegis/assets/tutorial/a.png")
     assert ar.shipped("obs/profile.ini") and ar.shipped("vrchat/a.json")
     assert not ar.shipped("apps/studio/tests/test_x.py")
+    # 録画係だけの変更は、利用者の AEGIS を出し直さない（ADR 0242）
+    assert not ar.shipped("apps/studio/aegis/recorder/agent.py")
+    assert not ar.shipped("apps/studio/packaging/installer-recorder.iss")
+    assert ar.shipped("apps/studio/aegis/remote/relay.py")  # 利用者と共通の部分は出す
     assert not ar.shipped("apps/studio/README.md")
     assert not ar.shipped(".github/workflows/ci.yml")
     assert not ar.shipped("docs/adr/0001.md")

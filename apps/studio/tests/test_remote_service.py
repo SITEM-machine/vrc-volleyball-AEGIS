@@ -4,7 +4,8 @@ from pathlib import Path
 import pytest
 
 from aegis import capture
-from aegis.remote import agent, recorder, relay, service
+from aegis.recorder import agent, recorder, relay_client, service
+from aegis.remote import relay
 from test_remote_agent import FakeClient, cmd
 from test_remote_recorder import LOCATION, FakeGame, FakeSession, FakeTail, camera, invite
 
@@ -34,7 +35,7 @@ def test_Driveの古い録画は_空いているあいだにときどき消す(t
     a.step()
     assert calls == [0.0, agent.HOUSEKEEPING_EVERY]
     client.current = "s1"  # 撮影のあいだは行わない
-    client.polls = [relay.Poll("s1", 0, (cmd("prepare", inviter="x"),))]
+    client.polls = [relay_client.Poll("s1", 0, (cmd("prepare", inviter="x"),))]
     t[0] += agent.HOUSEKEEPING_EVERY
     a.step()
     assert len(calls) == 2
@@ -55,7 +56,7 @@ def make(tmp_path, events=()):
 
 
 def step(a, client, name, **args):
-    client.polls = [relay.Poll("s1", 0, (cmd(name, **args),))]
+    client.polls = [relay_client.Poll("s1", 0, (cmd(name, **args),))]
     a.step()
 
 
