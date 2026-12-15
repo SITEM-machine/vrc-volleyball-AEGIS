@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QVBoxLayout, QWidget,
 )
 
-from .. import ball_height, block, camera_layout, court, dig, grade, initial, settings, spike_height, under_net
+from .. import ball_height, block, camera_layout, court, dig, grade, initial, out_of_reach, settings, spike_height, under_net
 from ..analyze import ball_path, play_segment, score_after
 from ..project import (OUTCOME_LABEL, PLAY_KINDS, PLAY_LABEL, PLAYER_IDS, Match, move_play, outcome_from_plays,
                        outcome_to_plays)
@@ -724,10 +724,14 @@ class ReviewPage(QWidget):
             self._render()
 
     def _relabel_under_net(self) -> bool:
-        """高さが読めたスパイクのうち、ネットより下で触って上へ返したものをレシーブに直して残す。直したら True。"""
+        """高さが読めたプレーのうち、手の届かない高さでの接触を外し、ネットより下で触って上へ返したスパイクを
+        レシーブに直して残す。直したら True。"""
         if self.m is None or not self.data or self.ball_h is None:
             return False
-        if not under_net.relabel(self.data.get("rallies", []), self.ball_h, self.ball_h_done, self.m.fps):
+        rallies = self.data.get("rallies", [])
+        # 手の届かない高さでの接触（高いボールの頂点など）を外してから、ネット下の返球を直す
+        dropped = out_of_reach.drop(rallies, self.ball_h, self.ball_h_done, self.m.fps, self.players, self.ball)
+        if not under_net.relabel(rallies, self.ball_h, self.ball_h_done, self.m.fps) and not dropped:
             return False
         try:
             self.m.save_rallies(self.data)
