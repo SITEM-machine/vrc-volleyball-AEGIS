@@ -31,10 +31,10 @@ from .. import __version__
 
 log = logging.getLogger(__name__)
 
-# Firebase のプロジェクト（aegis-recorder）。どちらも公開してよい値（守りはデータベースの決まりで行う）。
+# Firebase のプロジェクト（aegis-relay-8db7d、sitem.jp の組織、Spark プラン）。どちらも公開してよい値（守りはデータベースの決まりで行う）。
 # 空のあいだは「録画サーバーに頼む」を出さない。環境変数で差し替えられる（試験ではエミュレーターを指す）
-API_KEY = ""
-DATABASE_URL = ""
+API_KEY = "AIzaSyDKktAySzbaT0h5Qy-usaCyQrS86_LjtRY"
+DATABASE_URL = "https://aegis-relay-8db7d-default-rtdb.asia-southeast1.firebasedatabase.app"
 ENV_API_KEY = "AEGIS_FIREBASE_API_KEY"
 ENV_DATABASE_URL = "AEGIS_FIREBASE_DATABASE_URL"  # 例 https://aegis-recorder-default-rtdb.asia-southeast1.firebasedatabase.app
 ENV_AUTH_EMULATOR = "AEGIS_FIREBASE_AUTH_EMULATOR"  # 例 http://127.0.0.1:9099（試験のみ）
