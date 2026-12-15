@@ -676,8 +676,8 @@ def follow_rotation(
 
 
 WARP_MAX_DELAY = 180  # 得点からワープまで（実録画ではいつも 3.5 秒ほど）。これより遅いワープは次のラリーのもの
-POSITION_WINDOW = 30  # 区画と突き合わせる位置を平均するフレーム数
-POSITION_MARGIN_MAS = 3.0  # 位置で決めるときの、次に良い並びとの差（1 人あたりのマス）
+POSITION_WINDOW = 300  # 区画と突き合わせる位置を見るフレーム数（10 秒。サーブを待つあいだを含める）
+POSITION_MARGIN_MAS = 2.0  # 位置で決めるときの、次に良い並びとの距離の合計の差（マス）
 
 
 def _zone_center(team_left: bool, q: int) -> tuple[float, float]:
@@ -693,8 +693,8 @@ def _map_by_position(
 ) -> dict[int, int] | None:
     """サーブ時配置が読めないラリーで、予想した区画（pred: 正しい ID → 区画）にいちばん近い人を当てる。
 
-    相手チームの配置が読めたフレーム（無ければワープ直後）から少しのあいだの位置を平均し、
-    区画の中心（サーバーはサーブ位置）との距離が合計でいちばん小さい並びを選ぶ。
+    相手チームの配置が読めたフレーム（無ければワープ直後）から 10 秒のあいだ、
+    区画の中心（サーバーはサーブ位置）との平均の距離が合計でいちばん小さい並びを選ぶ。
     次に良い並びと大差がなければ、位置では決めない（None）。
     """
     if found is not None:
@@ -708,14 +708,14 @@ def _map_by_position(
     if f1 <= f0:
         return None
     xy = players[f0:f1, team * 4 : team * 4 + 4]
-    pos: dict[int, tuple[float, float]] = {}
+    tracks: dict[int, np.ndarray] = {}
     for k in range(4):
         seen = xy[:, k][~np.isnan(xy[:, k, 0])]
         if len(seen):
-            pos[k] = court.to_court(float(seen[:, 0].mean()), float(seen[:, 1].mean()))
-    if len(pos) < 3:
+            tracks[k] = np.array([court.to_court(float(x), float(y)) for x, y in seen])
+    if len(tracks) < 3:
         return None
-    left = float(np.median([u for u, _ in pos.values()])) < 0
+    left = float(np.median([t[:, 0].mean() for t in tracks.values()])) < 0
     side = "left" if left else "right"
     centers = {}
     for j, q in pred.items():
@@ -723,12 +723,11 @@ def _map_by_position(
             centers[j] = SERVER_LANDING[side]
         else:
             centers[j] = _zone_center(left, q)
-    ranked = []
-    for perm in permutations(range(4)):
-        cost = sum(np.hypot(pos[k][0] - centers[perm[k]][0], pos[k][1] - centers[perm[k]][1]) for k in pos)
-        ranked.append((cost, perm))
-    ranked.sort()
-    if ranked[1][0] - ranked[0][0] < POSITION_MARGIN_MAS * 2:
+    # 人ごと・区画ごとの、そのあいだの平均の距離（立ち位置を少しずつ動いても、区画の外へ出ていても比べられる）
+    dist = {(k, j): float(np.hypot(t[:, 0] - centers[j][0], t[:, 1] - centers[j][1]).mean())
+            for k, t in tracks.items() for j in centers}
+    ranked = sorted((sum(dist[k, perm[k]] for k in tracks), perm) for perm in permutations(range(4)))
+    if ranked[1][0] - ranked[0][0] < POSITION_MARGIN_MAS:
         return None
     return {k: j for k, j in enumerate(ranked[0][1])}
 

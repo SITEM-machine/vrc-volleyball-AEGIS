@@ -222,3 +222,22 @@ def test_rotation_continues_through_an_inferred_point():
     follow_rotation([_blue_two_rallies(300), red], spans, 301)
 
     assert _pids_by_person(red, 201) == {0: 0, 1: 1, 2: 2, 3: 3}
+
+
+def test_first_rally_without_formation_is_placed_by_position():
+    # 録画の最初のラリー: 赤（レシーブ側）は試合前の立ち位置で、1 人がネット際のコート外にいるのでサーブ時配置に
+    # ならない。青が得点して続けてサーブするので、赤は 2 本目も同じ区画に同じ人が戻る。
+    # 1 本目は人 1 と人 2 の見た目が取り違えられているが、2 本目の区画から逆にたどった立ち位置で付ける。
+    first_pos = {0: (1.5, -0.5), 1: (11, 5), 2: (12.5, 12), 3: (11, 15)}  # 人 k は CLOCKWISE[k] の区画あたり
+    looks = {0: 0, 1: 2, 2: 1, 3: 3}
+    red = [_tracklet(1, k, 0, 100, uv, looks[k]) for k, uv in first_pos.items()]
+    red += [_tracklet(1, k, 101, 200, RIGHT[q], k) for k, q in enumerate(CLOCKWISE)]
+    serve = {0: (-20, 13), 1: LEFT["TL"], 2: LEFT["TR"], 3: LEFT["BR"]}  # 青は 2 本とも同じ人がサーブ
+    blue = [_tracklet(0, k, f0, f0 + 100, uv, k) for f0 in (0, 101) for k, uv in serve.items()]
+    spans = [RallySpan(0, 100, None, False, 0), RallySpan(101, 200, 0, True, 0)]
+
+    follow_rotation([blue, red], spans, 201)
+
+    first = [t.pid for t in red if t.start < 101]
+    second = [t.pid for t in red if t.start >= 101]
+    assert first == second
