@@ -848,8 +848,9 @@ def separate_repeats(
 ) -> list[tuple]:
     """同じ人が続けて触ったことになっている 2 つの接触のうち、確かでないほうを近くにいた別の人に付け替える。
 
-    同じ人は続けて触れない（ブロックのあとを除く）。2 人の足元円が重なるところで触れると、
-    少しでも近いほうの人に寄ってしまうので、そうなった接触を直す。
+    VRC Volleyball のワールドでは、同じ人は続けて触れない（システムで止めている。ブロックのあとも同じ）。
+    2 人の足元円が重なるところで触れると、少しでも近いほうの人に寄ってしまうので、そうなった接触を直す。
+    付け替え先が無いものは、label_plays で 1 回にまとめる。
     contacts は (フレーム, スロット|None, x, y) をフレーム順に並べたもの。hints はそれぞれの
     team（触れたと分かっているチーム、無ければ None）・reach（人に結びつける距離の上限）・
     fixed（サーブなど、付け替えないもの）。
@@ -858,7 +859,6 @@ def separate_repeats(
     """
     out = list(contacts)
     idx = [i for i, c in enumerate(out) if c[1] is not None]
-    block_gap = frames(20, fps)
 
     def alternative(k: int) -> tuple[int | None, float]:
         """idx[k] の接触を付け替えられる人と、確かさ（距離の差）。付け替え先が無ければ (None, inf)。"""
@@ -887,13 +887,6 @@ def separate_repeats(
         prev, cur = out[idx[k - 1]], out[idx[k]]
         if prev[1] != cur[1]:
             continue
-        # ブロックのあとは、ブロックした人がもう一度触れる
-        if k >= 2:
-            before = out[idx[k - 2]]
-            fu = _foot_u(players, prev[0], prev[1])
-            at_net = abs(court.to_court(prev[2], prev[3])[0]) < BLOCK_NET_U or (fu is not None and abs(fu) < BLOCK_NET_U)
-            if _team(before[1]) != _team(prev[1]) and prev[0] - before[0] < block_gap and at_net:
-                continue
         (sp, mp), (sc, mc) = alternative(k - 1), alternative(k)
         if mp == np.inf and mc == np.inf:
             continue
@@ -902,15 +895,20 @@ def separate_repeats(
     return out
 
 
-def label_plays(contacts: list[tuple], fps: float = BASE_FPS) -> list[dict]:
+def label_plays(contacts: list[tuple], fps: float = BASE_FPS, serve_found: bool = False) -> list[dict]:
     """人に結びついた接触の列に、サーブ/レシーブ/ディグ/トス/スパイク/ブロックの名前を付ける。
 
     相手のサーブを受けた 1 回目はレシーブ、相手のスパイク（ブロックに当たったものも）を受けた 1 回目はディグ。
 
     接触は (フレーム, スロット, ボールの x, ボールの y)。5 つ目に触れた人の足元円の u（ネットからのマス）が
     あれば、ブロックかどうかをボールの位置だけでなくその人の立ち位置でも見る（手はネットの向こうまで届く）。
+
+    同じ人が続けて触ったことになっている接触は 1 回にまとめる（_one_each）。serve_found なら最初の接触は
+    見つけたサーブなので、それを残す。
     """
-    merged = _merge_holds(contacts, lambda c: c[0], lambda c: c[1], fps)
+    fixed = [serve_found and i == 0 for i in range(len(contacts))]
+    merged = _one_each(list(zip(contacts, fixed)), lambda c: c[0][1], lambda c: c[1])
+    merged = [c for c, _f in merged]
     if not merged:
         return []
     plays = [{"frame": int(c[0]), "kind": "touch", "player": PLAYER_IDS[c[1]], "team": _team(c[1]), "x": c[2], "y": c[3]}
@@ -923,15 +921,22 @@ def label_plays(contacts: list[tuple], fps: float = BASE_FPS) -> list[dict]:
     return plays
 
 
-def _merge_holds(items: list, frame_of, who_of, fps: float = BASE_FPS) -> list:
-    """同じ人が続けて触ったことにはならない（ボールを持つ・つく動き）。続いたものは最後の 1 回だけ残す。"""
-    hold = frames(45, fps)
+def _one_each(items: list, who_of, fixed_of) -> list:
+    """同じ人が続けて触ったことにはならない（VRC Volleyball のワールドがシステムで止めている）。
+
+    続けて同じ人になったものは 1 回にまとめる。ボールを持つ・つく動きや、人のそばで跳ねたボールなど、
+    触っていない所が接触に見えたもの。ふつうは後の 1 回を残すが、fixed（見つけたサーブ・人が決めたプレー）は
+    残す。どちらも fixed なら、どちらも残す（人が決めたことは変えない）。
+    """
     merged: list = []
     for c in items:
-        if merged and who_of(merged[-1]) == who_of(c) and frame_of(c) - frame_of(merged[-1]) < hold:
-            merged[-1] = c
-        else:
-            merged.append(c)
+        if merged and who_of(merged[-1]) == who_of(c):
+            if fixed_of(merged[-1]) and fixed_of(c):
+                merged.append(c)
+            elif not fixed_of(merged[-1]):
+                merged[-1] = c
+            continue
+        merged.append(c)
     return merged
 
 
@@ -984,25 +989,68 @@ def _name_plays(plays: list[dict], at_net: list[bool], fps: float = BASE_FPS) ->
         prev_last = groups[gi][-1]
 
 
-def rename_plays(plays: list[dict], fps: float = BASE_FPS) -> list[dict]:
+def rename_plays(plays: list[dict], fps: float = BASE_FPS, players: np.ndarray | None = None,
+                 ball: np.ndarray | None = None) -> list[dict]:
     """保存したプレーの列から、いくつかのプレーを外したあとに、名前を付け直した新しい列を返す。
 
     ブロックかどうかの立ち位置は残っていないので、前にブロックと付けたものと、ボールがネット際のものを
-    ネット際とみなす。続けて同じ人になったところは、label_plays と同じく最後の 1 回だけ残す
-    （人が決めたプレーは残す）。
+    ネット際とみなす。外したことで続けて同じ人になったところは、players と ball（見下ろしの軌跡）があれば
+    まず近くにいた同じチームの別の人へ付け替え（repeat_to_teammate）、無ければ label_plays と同じく
+    1 回にまとめる（人が決めたプレーは残す）。
     """
     ps = sorted((dict(p) for p in plays), key=lambda p: p.get("frame", 0))
-    keep = []
-    for p in ps:
-        if (keep and keep[-1].get("player") == p.get("player") and not keep[-1].get("by_hand")
-                and p.get("frame", 0) - keep[-1].get("frame", 0) < frames(45, fps)):
-            keep[-1] = p
-        else:
-            keep.append(p)
+    if players is not None and ball is not None:
+        repeat_to_teammate(ps, players, ball, fps)
+    keep = _one_each(ps, lambda p: p.get("player"), lambda p: bool(p.get("by_hand")))
     at_net = [p.get("kind") == "block" or abs(court.to_court(float(p["x"]), float(p["y"]))[0]) < BLOCK_NET_U
               for p in keep]
     _name_plays(keep, at_net, fps)
     return keep
+
+
+def teammate_near(players: np.ndarray, ball: np.ndarray, f: int, team: str | None, ban: set,
+                  reach: float, fps: float = BASE_FPS) -> tuple[int | None, float]:
+    """f で、ボールまで reach 以内にいる team（None ならどちらでも）の人のうち、ban に無い一番近い人と距離。"""
+    if not (0 <= f < len(ball)) or np.isnan(ball[f, 0]):
+        return None, np.inf
+    dist = player_distances(players, ball[f], f, fps)
+    best, bd = None, float(reach)
+    for slot, d in enumerate(dist):
+        if slot in ban or (team and _team(slot) != team):
+            continue
+        if d <= bd:
+            best, bd = slot, float(d)
+    return (best, bd) if best is not None else (None, np.inf)
+
+
+def repeat_to_teammate(plays: list[dict], players: np.ndarray, ball: np.ndarray, fps: float = BASE_FPS) -> None:
+    """フレーム順のプレーで同じ人が続いたところを、確かでないほうを近くにいた同じチームの別の人に付け替える
+    （その場で書き換える）。separate_repeats のプレー版。人が決めたプレーと最初のサーブは付け替えない。"""
+    slot_of = {pid: i for i, pid in enumerate(PLAYER_IDS)}
+
+    def alternative(k: int) -> tuple[int | None, float]:
+        p = plays[k]
+        own = slot_of.get(p.get("player"))
+        if p.get("by_hand") or own is None or (k == 0 and p.get("kind") == "serve"):
+            return None, np.inf
+        ban = {own}
+        for j in (k - 1, k + 1):
+            if 0 <= j < len(plays) and plays[j].get("player") in slot_of:
+                ban.add(slot_of[plays[j]["player"]])
+        f = int(p.get("frame", 0))
+        best, bd = teammate_near(players, ball, f, p.get("team"), ban, 2 * REACH_PX, fps)
+        if best is None:
+            return None, np.inf
+        return best, bd - float(player_distances(players, ball[f], f, fps)[own])
+
+    for k in range(1, len(plays)):
+        if plays[k - 1].get("player") != plays[k].get("player"):
+            continue
+        (sp, mp), (sc, mc) = alternative(k - 1), alternative(k)
+        if mp == np.inf and mc == np.inf:
+            continue
+        j, slot = (k - 1, sp) if mp < mc else (k, sc)
+        plays[j]["player"] = PLAYER_IDS[slot]
 
 
 def is_serve_miss(plays: list[dict], scorer: str | None) -> bool:
@@ -1094,13 +1142,17 @@ def classify_rally(
     known = [c for c in contacts if c[1] is not None]
     if serve is None and serving is not None:
         known = from_serving_team(known, serving)
-    plays = label_plays(known, fps)
+    plays = label_plays(known, fps, serve_found=serve is not None and server is not None)
 
     if is_serve_miss(plays, scorer):
         # ネットを越えずに失点したサーブ。そのあと味方が触っても、ラリーはサーブミスで終わり
         return plays[:1], "miss", plays[0]["player"]
 
-    landing = _landing(ball, plays[-1]["frame"] if plays else start, end, fps)
+    after = plays[-1]["frame"] if plays else start
+    if plays and plays[-1]["kind"] == "serve":
+        # 見つけたサーブは、ボールがまだ手元にある最後のコマ。そこではボールが止まって見えるので少し後から見る
+        after += frames(CONTACT_NMS, fps)
+    landing = _landing(ball, after, end, fps)
     outcome, who = "unknown", None
     if plays and scorer:
         loser = "red" if scorer == "blue" else "blue"

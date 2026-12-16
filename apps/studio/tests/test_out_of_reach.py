@@ -147,3 +147,17 @@ def test_serve_out_of_reach_stays():
     h = _track([(0, 0.2), (60, 0.2)])
     r = _rally([_play(30, "serve", "blue-3", -15.0)])
     assert out_of_reach.drop([r], h, np.ones(len(h), bool)) is False
+
+
+def test_moved_touch_does_not_go_to_the_previous_toucher():
+    # 移した先の真下には、前にレシーブした red-4 がいる。同じ人は続けて触れないので、そばの red-2 にする
+    h = _track([(0, 6.5), (20, 1.5), (60, 14.0), (100, 1.5), (130, 7.0), (160, 1.0)])
+    ball = np.full((400, 2), np.nan)
+    players = np.full((400, 8, 2), np.nan)
+    ball[100] = _xy(3.0)
+    players[:, 7] = _xy(3.0)  # red-4（前のレシーブの人）
+    players[:, 5] = _xy(3.6)  # red-2
+    r = _rally([_play(5, "serve", "blue-3", -15.0), _play(20, "receive", "red-4", 6.0),
+                _play(70, "toss", "red-1", 6.0)])
+    assert out_of_reach.drop([r], h, np.ones(len(h), bool), players=players, ball=ball) is True
+    assert [(p["frame"], p["player"]) for p in r["plays"]][1:] == [(20, "red-4"), (100, "red-2")]
