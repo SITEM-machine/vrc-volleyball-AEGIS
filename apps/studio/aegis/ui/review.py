@@ -366,6 +366,9 @@ class ReviewPage(QWidget):
         self.grade_btn = button("守備の採点", None, self._open_grade, "1 試合を通した、プレイヤーごとの守備の点数と総評",
                                 icon="clipboard-check")
         top.addWidget(self.grade_btn)
+        self.export_btn = button("動画に書き出す", None, self._open_export,
+                                 "確認済みのラリーを、映像と作戦ボードを並べた 1 本の動画（mp4）にする", icon="clapperboard")
+        top.addWidget(self.export_btn)
         top.addWidget(button("選手に名前を付ける", None, self._edit_names))
         more = button("", "ghost", self._page_menu, "その他の操作", icon="ellipsis")
         top.addWidget(more)
@@ -1076,8 +1079,10 @@ class ReviewPage(QWidget):
                        + "、←→=1コマ、Shift+←→=1秒、Ctrl+←→=前後のプレー、↑↓=前後のラリー、Enter=確認OK").setEnabled(False)
         menu.exec(self.cursor().pos())
 
-    def _render(self) -> None:
-        f = self.cur
+    def scene(self, f: int, shown: dict[str, bool]) -> dict:
+        """フレーム f で映像と作戦ボードに重ねるもの。見直しの画面と動画の書き出しで同じものを使う。
+
+        {"overlay": 映像の重ね描き, "board": 作戦ボードの属性, "rally": ラリーの番号 or None}"""
         m = self.m
         players, ball, trail = {}, None, []
         if self.players is not None and f < len(self.players):
@@ -1095,57 +1100,64 @@ class ReviewPage(QWidget):
                 if xy:
                     trail.append(xy)
         labels = {pid: m.player_label(pid) for pid in PLAYER_IDS}
-        self.view.overlay = {"players": players, "ball": ball, "labels": labels}
-        self.board.players = players
-        self.board.labels = {pid: labels[pid] for pid in players}
-        self.board.ball = board_ball
-        self.board.trail = trail
-        self.board.play_mark = None
-        self.board.segment = None
-        self.board.block = None
-        self.board.digs = None
-        self.board.initial = None
-        caption = ""
+        overlay = {"players": players, "ball": ball, "labels": labels}
+        board = {
+            "players": players, "labels": {pid: labels[pid] for pid in players}, "ball": board_ball, "trail": trail,
+            "play_mark": None, "segment": None, "block": None, "digs": None, "initial": None, "caption": "",
+        }
+        at = None
         if self.data:
             rallies = self.data["rallies"]
             scores = score_after(rallies)
             for i, r in enumerate(rallies):
                 if r.get("start") is not None and r["start"] <= f <= r["end"]:
+                    at = i
                     prev = scores[i - 1] if i > 0 and rallies[i - 1]["set"] == r["set"] else (0, 0)
-                    caption = f"ラリー {i + 1}　　青 {prev[0]} - {prev[1]} 赤"
+                    board["caption"] = f"ラリー {i + 1}　　青 {prev[0]} - {prev[1]} 赤"
                     for p in r.get("plays", []):
                         if abs(p["frame"] - f) <= 3 and p.get("x") is not None:
-                            self.board.play_mark = (*self._board_xy(p["frame"], p["x"], p["y"]),
-                                                    f"{self._play_name(p)}  {m.player_label(p['player'])}")
-                    if self.shown["path"]:
-                        self.board.segment = self._segment(r, f)
-                    if self.shown["block"]:
+                            board["play_mark"] = (*self._board_xy(p["frame"], p["x"], p["y"]),
+                                                  f"{self._play_name(p)}  {m.player_label(p['player'])}")
+                    if shown.get("path"):
+                        board["segment"] = self._segment(r, f)
+                    if shown.get("block"):
                         it = block.current(self._blocks(r), f)
                         if it is not None:
-                            self.board.block = {
+                            board["block"] = {
                                 "zone": it["zone"], "ideal": it["ideal"], "net": it["net"], "net_in": it["net_in"],
                                 "actual": it["actual"], "team": it["defend"], "reached": it["reached"],
                                 "text": self._block_text(it),
                             }
-                            self.view.overlay["block"] = {"zone": it["zone"], "team": it["defend"]}
-                    if self.shown["dig"]:
+                            overlay["block"] = {"zone": it["zone"], "team": it["defend"]}
+                    if shown.get("dig"):
                         it = dig.current(self._digs(r), f)
                         if it is not None:
-                            self.board.digs = {
+                            board["digs"] = {
                                 "team": it["defend"], "side": it["side"], "area": it["area"], "spiker": it["spiker"],
                                 "spots": it["spots"], "lines": self._dig_lines(it),
                             }
-                            self.view.overlay["digs"] = {"team": it["defend"], "spots": it["spots"]}
-                    if self.shown["initial"]:
+                            overlay["digs"] = {"team": it["defend"], "spots": it["spots"]}
+                    if shown.get("initial"):
                         it = initial.current(self._initials(r), f)
                         if it is not None:
-                            self.board.initial = {
+                            board["initial"] = {
                                 "team": it["defend"], "spots": it["spots"],
                                 "toss": (it["toss"]["x"], it["toss"]["y"]), "lines": self._initial_lines(it),
                             }
-                            self.view.overlay["initial"] = {"team": it["defend"], "spots": it["spots"]}
+                            overlay["initial"] = {"team": it["defend"], "spots": it["spots"]}
                     break
-        self.board.caption = caption
+        return {"overlay": overlay, "board": board, "rally": at}
+
+    @staticmethod
+    def apply_scene(sc: dict, view: VideoView, board: TacticsBoard) -> None:
+        view.overlay = sc["overlay"]
+        for k, v in sc["board"].items():
+            setattr(board, k, v)
+
+    def _render(self) -> None:
+        f = self.cur
+        m = self.m
+        self.apply_scene(self.scene(f, self.shown), self.view, self.board)
         self._mark_now()
         self.board.update()
         self.view.update()
@@ -1647,11 +1659,13 @@ class ReviewPage(QWidget):
         self._save()
         self._render()
 
-    def grades(self) -> dict:
-        """1 試合を通した、プレイヤーごとの守備の採点（grade.PlayerGrade）。理想位置はラリーごとに覚えた結果を使う。"""
+    def grades(self, only: set[int] | None = None) -> dict:
+        """1 試合を通した、プレイヤーごとの守備の採点（grade.PlayerGrade）。理想位置はラリーごとに覚えた結果を使う。
+
+        only を渡すと、その番号のラリーだけで数える（動画に書き出したラリーだけの採点）。"""
         per_rally = []
-        for r in (self.data or {}).get("rallies", []):
-            if r.get("start") is None or r.get("end") is None:
+        for i, r in enumerate((self.data or {}).get("rallies", [])):
+            if r.get("start") is None or r.get("end") is None or (only is not None and i not in only):
                 per_rally.append(([], [], []))
                 continue
             per_rally.append((self._initials(r), self._blocks(r), self._digs(r)))
@@ -1663,6 +1677,16 @@ class ReviewPage(QWidget):
         d = GradeDialog(self.m, self.grades(), self)
         d.jump.connect(self._jump_to)
         d.exec()
+
+    def _open_export(self):
+        if not self.m or not self.data:
+            return
+        from .export import ExportDialog
+
+        if self.reader:
+            self.reader.pause()
+            set_playing(self.play_btn, False)
+        ExportDialog(self, self).exec()
 
     def _jump_to(self, f: int) -> None:
         """採点の場面へ。そのフレームを含むラリーを選んでからシークする。"""
