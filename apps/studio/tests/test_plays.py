@@ -116,6 +116,60 @@ def test_serve_from_known_server_who_steps_inside_the_endline():
     assert find_serve(players, ball, 0, 59, server=1) is None  # 別の人の手元からは拾わない
 
 
+def _jump_then_serve_scene():
+    """blue-1 が (-19, 13) でボールをついている。ボールが手に隠れたあいだに、追跡が味方 blue-2（(-5, 13) に立つ）の
+    飾りへ飛び移り（補間で一直線）、そこに 40 コマ留まってから blue-1 の手元へ戻る。本当のサーブは 90 コマ目。"""
+    n = 150
+    players = np.full((n, 8, 2), np.nan, np.float32)
+    sx, sy = court.to_pixel(-19, 13)
+    mx, my = court.to_pixel(-5, 13)
+    players[:, 0] = (sx, sy)
+    players[:, 1] = (mx, my)
+    players[:, 4] = court.to_pixel(8, 9)
+    ball = np.full((n, 2), np.nan, np.float32)
+    for f in range(n):
+        if f <= 20 or 66 <= f <= 90:
+            ball[f] = (sx + (f % 4) * 0.5, sy)  # 手元でつく
+        elif f <= 26:
+            w = (f - 20) / 6
+            ball[f] = (sx + (mx - 60 - sx) * w, sy)  # 飛び移り（補間）
+        elif f <= 65:
+            ball[f] = (mx - 60 + (f % 3), my)  # 味方の飾りの上で、ほとんど動かない
+        else:
+            ball[f] = (sx + 25.0 * (f - 90), sy)  # サーブ
+    return players, ball
+
+
+def test_jump_to_a_teammate_while_holding_the_ball_is_not_the_serve():
+    players, ball = _jump_then_serve_scene()
+    f = find_serve(players, ball, 0, 149, server=0)
+    assert f is not None and 85 <= f <= 95
+    assert find_serve(players, ball, 0, 149, team="blue") == f
+
+
+def test_serve_into_the_net_falling_near_a_teammate_is_still_a_serve():
+    # ネットにかかって手前に落ち、前衛の味方の近くで止まる
+    n = 90
+    players = np.full((n, 8, 2), np.nan, np.float32)
+    sx, sy = court.to_pixel(-19, 9)
+    players[:, 0] = (sx, sy)
+    players[:, 1] = court.to_pixel(-2, 9)
+    players[:, 4] = court.to_pixel(8, 9)
+    nx = court.to_pixel(0, 9)[0]
+    ball = np.full((n, 2), np.nan, np.float32)
+    for f in range(n):
+        if f <= 20:
+            ball[f] = (sx + (f % 4) * 0.5, sy)
+        else:
+            ball[f] = (min(sx + 25.0 * (f - 20), nx), sy)
+    for f in range(n):
+        if ball[f, 0] >= nx and f > 20:
+            ball[f:, 0] = court.to_pixel(-2.5, 9)[0]  # ネットで跳ね返って手前に落ちる
+            break
+    f = find_serve(players, ball, 0, 89, server=0)
+    assert f is not None and 15 <= f <= 25
+
+
 def test_trail_color_change_is_a_touch_by_the_new_team():
     trail = np.zeros(80, np.int8)
     trail[5:30] = 1
