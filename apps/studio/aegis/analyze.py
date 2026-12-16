@@ -91,9 +91,21 @@ SERVE_FLIGHT_SPEED = 6.0
 # 味方（サーバーへ戻るのも含む）の足元円の近くに止まっている（1 コマあたり SERVE_HELD_SPEED px より遅い）コマが
 # SERVE_HELD 以上あれば、サーブではない（飛び移った先の飾りや、ボールをついている手元）。本当のサーブは味方の上を一瞬で通り過ぎる
 SERVE_HELD_WIN = 60
+# 打ったあと SERVE_FLIGHT_WIN コマのうち、追ったボールにトレイルの色が読めたコマが SERVE_TRAIL_FILL 以上あること。
+# 飛んでいるボールはトレイルを引く。アバターの服や飾り（トレイルは無い）へ飛び移ったものはサーブにしない。
+# 実録画のサーブはほとんど 6〜10 割、飛び移りは 0〜1 割
+SERVE_TRAIL_FILL = 0.25
+# 追跡がアバターの飾りなどに張り付いたまま本当のサーブが打たれると、追跡はトレイルを引いて飛ぶボールへ途中から移る。
+# そのように飛び移って来たボールが、サーバーからこれ（FHD px）以内で、サーバーから遠ざかる向きにトレイルを引いて
+# 飛んでいれば（飛ぶ向きとサーバーから見た向きの差が SERVE_JOIN_ANGLE 度以内）、その速さでさかのぼってサーバーの所に
+# あったコマをサーブとする
+SERVE_JOIN_PX = 500.0
+SERVE_JOIN_ANGLE = 30.0
 SERVE_OWN_U = 3.0
 SERVE_HELD_SPEED = 10.0
 SERVE_HELD = 5
+# 助走でボールを持って運んでいるあいだはゆっくり動く。1 コマにこれ（px、30fps で）以上動いたら手を離れた（打った）とみる
+SERVE_HIT_STEP = 18.0
 # トレイルの色
 TRAIL_MIN = 40  # 片方の色の画素がこれ以上あり、
 TRAIL_RATIO = 3.0  # もう片方のこの倍以上なら、そのチームの色とみなす
@@ -770,6 +782,28 @@ def _held_after_serve(players: np.ndarray, ball: np.ndarray, f: int, server: int
     return held >= frames(SERVE_HELD, fps)
 
 
+def _joined_flight_start(ball: np.ndarray, f: int, x: float, y: float, fps: float = BASE_FPS) -> int | None:
+    """f から飛んでいくボールが (x, y) のサーバーから遠ざかる向きなら、その速さでさかのぼってサーバーの所にいたコマ。
+
+    ボールは空気で遅くなるので、速さは飛び移ってすぐの短い区間で測る。さかのぼるのは SERVE_RUN_UP コマまで。
+    """
+    seg = ball[f : f + max(3, frames(SERVE_FLIGHT_WIN, fps) // 4)]
+    ok = ~np.isnan(seg[:, 0])
+    if ok.sum() < 3:
+        return None
+    t = np.nonzero(ok)[0].astype(np.float64)
+    A = np.vstack([t, np.ones_like(t)]).T
+    coef, *_ = np.linalg.lstsq(A, seg[ok].astype(np.float64), rcond=None)
+    v = coef[0]
+    w = ball[f].astype(np.float64) - (x, y)
+    sv, sw = float(np.hypot(*v)), float(np.hypot(*w))
+    if sv < per_frame(SERVE_FLIGHT_SPEED, fps) or sw < 1.0:
+        return None
+    if float(np.dot(v, w)) / (sv * sw) < np.cos(np.radians(SERVE_JOIN_ANGLE)):
+        return None
+    return f - min(int(round(sw / sv)), frames(SERVE_RUN_UP, fps))
+
+
 def find_serve(
     players: np.ndarray,
     ball: np.ndarray,
@@ -778,6 +812,7 @@ def find_serve(
     server: int | None = None,
     team: str | None = None,
     fps: float = BASE_FPS,
+    trail: np.ndarray | None = None,
 ) -> int | None:
     """サーブ: サーバーの手元から、ボールがネットへ向かってまっすぐ飛んでいきはじめるフレーム。
 
@@ -787,39 +822,69 @@ def find_serve(
     打つ瞬間にエンドラインの内側へ踏み込むことがあるので、そのときは立ち位置を問わない。
     無ければ、コート外（エンドラインの後ろ）にいる一番近い人（team があればそのチームの人）から
     離れていくものを探す。
+    trail（フレームごとの追ったボールのトレイルの色）が読める試合では、まず打ったあとトレイルを引いているものを探す
+    （アバターの飾りへ飛び移った追跡はトレイルを引かない）。追跡が飾りに張り付いたままサーブが打たれ、途中から
+    飛ぶボールへ移って来たときは、その飛び方からさかのぼって打ったコマを求める（_joined_flight_start）。
     """
-    for f in range(f0, min(f1, len(ball))):
-        if np.isnan(ball[f, 0]):
-            continue
-        if server is not None:
-            if np.isnan(players[f, server, 0]) or _reach(players, ball[f], f, server, fps) > REACH_PX:
+    need_trail = trail is not None and bool(trail.any())
+    win = frames(SERVE_FLIGHT_WIN, fps)
+    # トレイルを引いているものを先に探し、見つからなければ（ネットに掛かったサーブなどトレイルが読めないこともある）
+    # トレイルを問わずに探し直す
+    for use_trail in (True, False) if need_trail else (False,):
+        for f in range(f0, min(f1, len(ball))):
+            if np.isnan(ball[f, 0]):
                 continue
-            slot = server
-        else:
-            slot, d = nearest_player(players, ball[f], f, team, fps)
-            if slot is None or d > REACH_PX:
+            # 飛び移って来たコマ（前のコマで見えていないか、遠くにいた）なら、トレイルを引いていれば少し離れていてもよい。
+            # サーバーが分かっているときだけ（分からないと、近くの別の人を拾う）
+            joined = use_trail and server is not None and (
+                f == 0 or np.isnan(ball[f - 1, 0]) or float(np.hypot(*(ball[f] - ball[f - 1]))) > per_frame(BALL_GATE, fps)
+            )
+            reach = SERVE_JOIN_PX if joined else REACH_PX
+            if server is not None:
+                if np.isnan(players[f, server, 0]) or _reach(players, ball[f], f, server, fps) > reach:
+                    continue
+                slot = server
+            else:
+                slot, d = nearest_player(players, ball[f], f, team, fps)
+                if slot is None or d > reach:
+                    continue
+            x, y = players[f, slot]
+            if np.isnan(x):
                 continue
-        x, y = players[f, slot]
-        if np.isnan(x):
-            continue
-        u, _v = court.to_court(x, y)
-        # 打つ瞬間に踏み込むので、チームが分かっていれば少し内側まで許す。助走の前（SERVE_RUN_UP コマ前）に立っていた所でもよい
-        if server is None:
-            px, py = players[max(f0, f - frames(SERVE_RUN_UP, fps)), slot]
-            stood = abs(court.to_court(px, py)[0]) if not np.isnan(px) else 0.0
-            if max(abs(u), stood) < (SERVE_STEP_IN_U if team is not None else 17.0):
+            u, _v = court.to_court(x, y)
+            # 打つ瞬間に踏み込むので、チームが分かっていれば少し内側まで許す。助走の前（SERVE_RUN_UP コマ前）に立っていた所でもよい
+            if server is None:
+                px, py = players[max(f0, f - frames(SERVE_RUN_UP, fps)), slot]
+                stood = abs(court.to_court(px, py)[0]) if not np.isnan(px) else 0.0
+                if max(abs(u), stood) < (SERVE_STEP_IN_U if team is not None else 17.0):
+                    continue
+            if use_trail and np.count_nonzero(trail[f + 1 : f + 1 + win]) < SERVE_TRAIL_FILL * win:
                 continue
-        if (
-            _serve_flight(ball, f, fps)
-            and _departs_to_net(ball, f, float(x), float(y), u, fps)
-            and not _held_after_serve(players, ball, f, slot, u, fps)
-        ):
-            # 飛びはじめを見つけたのは打つ少し前のこともある（トスで手元にある数コマ）。手元にあった最後のコマに寄せる
-            hit = f
-            for g in range(f + 1, min(len(ball), f + frames(SERVE_RUN_UP, fps))):
-                if not np.isnan(ball[g, 0]) and _reach(players, ball[g], g, slot, fps) <= REACH_PX / 2:
-                    hit = g
-            return hit
+            if joined and _reach(players, ball[f], f, slot, fps) > REACH_PX:
+                if _serve_flight(ball, f, fps) and _departs_to_net(ball, f, float(x), float(y), u, fps):
+                    back = _joined_flight_start(ball, f, float(x), float(y), fps)
+                    if back is not None:
+                        return max(f0, back)
+                continue
+            if (
+                _serve_flight(ball, f, fps)
+                and _departs_to_net(ball, f, float(x), float(y), u, fps)
+                and not _held_after_serve(players, ball, f, slot, u, fps)
+            ):
+                # 飛びはじめを見つけたのは打つ少し前のこともある（トスで手元にある数コマ）。手元にあった最後のコマに寄せる
+                hit = f
+                for g in range(f + 1, min(len(ball), f + frames(SERVE_RUN_UP, fps))):
+                    if not np.isnan(ball[g, 0]) and _reach(players, ball[g], g, slot, fps) <= REACH_PX / 2:
+                        hit = g
+                # 飾りの位置によっては、持って運ぶボールが手元から REACH_PX / 2 より離れて見える。
+                # 急に速くなる直前のコマが打ったコマ
+                for g in range(f, min(len(ball) - 1, f + frames(SERVE_RUN_UP, fps))):
+                    if np.isnan(ball[g, 0]) or np.isnan(ball[g + 1, 0]):
+                        continue
+                    if float(np.hypot(*(ball[g + 1] - ball[g]))) >= per_frame(SERVE_HIT_STEP, fps):
+                        hit = max(hit, g)
+                        break
+                return hit
     return None
 
 
@@ -1059,7 +1124,13 @@ def classify_rally(
     contacts = []  # (frame, slot|None, x, y)
     hints = []  # contacts と同じ並び。separate_repeats に渡す
     if serve is not None and server is not None:
-        contacts.append((serve, server, float(ball[serve, 0]), float(ball[serve, 1])))
+        sx, sy = float(ball[serve, 0]), float(ball[serve, 1])
+        if (np.isnan(sx) or _reach(players, ball[serve], serve, server, fps) > REACH_PX) and not np.isnan(
+            players[serve, server, 0]
+        ):
+            # 追跡が飾りなどに張り付いていた間に打たれたサーブ（さかのぼって見つけたもの）は、サーバーの所で打ったことにする
+            sx, sy = float(players[serve, server, 0]), float(players[serve, server, 1])
+        contacts.append((serve, server, sx, sy))
         hints.append({"fixed": True})
     for f, _dv in contact_candidates(ball, start, end, fps, [f for f, _t in touches]):
         if not after_serve(f):
@@ -1160,7 +1231,7 @@ def build_rallies(
         if form is not None:
             server = form.server
             search0 = server_waiting_since(players, server, form.frame, search0)
-        serve = find_serve(players, ball, search0, end, server, serving, fps)
+        serve = find_serve(players, ball, search0, end, server, serving, fps, trail)
         if serve is not None and server is None:
             # 試合の最初のラリーはサーブ側も分からないので、サーブを見つけた人（一番近い人）をサーバーにする
             server, _d = nearest_player(players, ball[serve], serve, serving, fps)
