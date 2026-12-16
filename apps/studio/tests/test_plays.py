@@ -170,6 +170,57 @@ def test_serve_into_the_net_falling_near_a_teammate_is_still_a_serve():
     assert f is not None and 15 <= f <= 25
 
 
+def _stuck_then_serve_scene():
+    """red-1 が (19, 9) でボールを持っている。20 コマ目に追跡が相手 blue-2（(-5, 13)）の飾りへ飛び移って張り付き、
+    本当のサーブは 130 コマ目。追跡は飛んでいるボールのトレイルが読めた 140 コマ目から、飛ぶボールへ戻る。"""
+    n = 200
+    players = np.full((n, 8, 2), np.nan, np.float32)
+    sx, sy = court.to_pixel(19, 9)
+    mx, my = court.to_pixel(-5, 13)
+    players[:, 4] = (sx, sy)
+    players[:, 1] = (mx, my)
+    players[:, 0] = court.to_pixel(-8, 9)
+    ball = np.full((n, 2), np.nan, np.float32)
+    trail = np.zeros(n, np.int8)
+    for f in range(n):
+        if f <= 20:
+            ball[f] = (sx + (f % 4) * 0.5, sy)  # 手元で持つ
+        elif f <= 26:
+            w = (f - 20) / 6
+            ball[f] = (sx + (mx - 60 - sx) * w, sy + (my - sy) * w)  # 飛び移り（補間）
+        elif f < 140:
+            ball[f] = (mx - 60 + (f % 3), my)  # 飾りの上で、ほとんど動かない（トレイルなし）
+        else:
+            ball[f] = (sx - 25.0 * (f - 130), sy)  # 飛んでいるサーブ
+            trail[f] = 2
+    return players, ball, trail
+
+
+def test_serve_while_the_tracker_is_stuck_on_an_avatar_is_found_from_the_trail():
+    players, ball, trail = _stuck_then_serve_scene()
+    # トレイルを見ないと、手元から飾りへの飛び移りをサーブと取り違える（2026-12-10 23-34-45 のラリー 6）
+    old = find_serve(players, ball, 0, 199, server=4)
+    assert old is None or old < 100
+    f = find_serve(players, ball, 0, 199, server=4, trail=trail)
+    assert f is not None and 125 <= f <= 135
+
+
+def test_a_jump_to_an_avatar_without_trail_is_not_the_serve():
+    # サーバーの手元から飾りへの飛び移り（トレイルなし）は、トレイルが読める試合ではサーブにしない
+    players, ball, trail = _stuck_then_serve_scene()
+    f = find_serve(players, ball, 0, 199, server=4, trail=trail)
+    assert f is None or f > 100
+
+
+def test_serve_without_a_readable_trail_is_still_found():
+    # トレイルが読める試合でも、そのサーブだけトレイルが読めなければトレイルを問わずに探す
+    players, ball = _jump_then_serve_scene()
+    trail = np.zeros(len(ball), np.int8)
+    trail[0] = 1
+    f = find_serve(players, ball, 0, 149, server=0, trail=trail)
+    assert f is not None and 85 <= f <= 95
+
+
 def test_trail_color_change_is_a_touch_by_the_new_team():
     trail = np.zeros(80, np.int8)
     trail[5:30] = 1
