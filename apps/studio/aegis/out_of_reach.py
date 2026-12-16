@@ -25,7 +25,7 @@ from __future__ import annotations
 import numpy as np
 
 from . import side_camera
-from .analyze import REACH_PX, rename_plays, teammate_near
+from .analyze import REACH_PX, nearest_player, rename_plays
 from .project import PLAYER_IDS, outcome_from_plays
 from .timebase import BASE_FPS, frames
 
@@ -109,16 +109,13 @@ def touch_point(heights: np.ndarray, done: np.ndarray | None, f: int, prev: int 
     return best
 
 
-def _move(p: dict, g: int, players: np.ndarray, ball: np.ndarray, fps: float, ban: tuple = ()) -> None:
-    """プレー p を、フレーム g のボールの位置での接触にし、同じチームのそのとき一番近い人にする。
-    ban（前後のプレーの人）は選ばない。同じ人は続けて触れないので（VRC Volleyball のワールドの決まり）。"""
+def _move(p: dict, g: int, players: np.ndarray, ball: np.ndarray, fps: float) -> None:
+    """プレー p を、フレーム g のボールの位置での接触にし、同じチームのそのとき一番近い人にする。"""
     p["frame"] = int(g)
     if not np.isnan(ball[g, 0]):
         p["x"], p["y"] = float(ball[g, 0]), float(ball[g, 1])
-        slots = {pid: i for i, pid in enumerate(PLAYER_IDS)}
-        slot, _d = teammate_near(players, ball, g, p.get("team"), {slots[b] for b in ban if b in slots},
-                                 2 * REACH_PX, fps)
-        if slot is not None:
+        slot, d = nearest_player(players, ball[g], g, p.get("team"), fps)
+        if slot is not None and d <= 2 * REACH_PX:
             p["player"] = PLAYER_IDS[slot]
 
 
@@ -146,9 +143,7 @@ def drop(rallies: list[dict], heights: np.ndarray | None, done: np.ndarray | Non
             nxt = int(ps[k + 1]["frame"]) if k + 1 < len(ps) else None
             g = touch_point(heights, done, int(f), prev, nxt, fps) if can_move else None
             if g is not None:
-                ban = tuple(q.get("player") for q in (keep[-1] if keep else None,
-                                                      ps[k + 1] if k + 1 < len(ps) else None) if q)
-                _move(p, g, players, ball, fps, ban)
+                _move(p, g, players, ball, fps)
                 keep.append(p)
                 touched = True
             elif k == 0 or p.get("kind") == "serve":
@@ -159,7 +154,7 @@ def drop(rallies: list[dict], heights: np.ndarray | None, done: np.ndarray | Non
             continue
         for p in keep:
             p.pop("under_net", None)  # 名前を付け直すので、ネット下の返球の判定はこのあとやり直す
-        r["plays"] = rename_plays(keep, fps, players, ball)
+        r["plays"] = rename_plays(keep, fps)
         outcome_from_plays(r)
         changed = True
     return changed

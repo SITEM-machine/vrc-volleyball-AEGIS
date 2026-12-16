@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QVBoxLayout, QWidget,
 )
 
-from .. import ball_height, block, camera_layout, court, dig, grade, initial, out_of_reach, settings, spike_height, under_net
+from .. import ball_height, block, camera_layout, court, dig, grade, initial, out_of_reach, repeats, settings, spike_height, under_net
 from ..analyze import ball_path, play_segment, score_after
 from ..project import (OUTCOME_LABEL, PLAY_KINDS, PLAY_LABEL, PLAYER_IDS, Match, move_play, outcome_from_plays,
                        outcome_to_plays)
@@ -750,6 +750,8 @@ class ReviewPage(QWidget):
         rallies = self.data.get("rallies", [])
         # 手の届かない高さでの接触（高いボールの頂点など）を外してから、ネット下の返球を直す
         dropped = out_of_reach.drop(rallies, self.ball_h, self.ball_h_done, self.m.fps, self.players, self.ball)
+        # 同じ人は続けて触れない（ブロックのあとを除く）。続いたら、触っていないほうを外すか付け替える
+        dropped = repeats.resolve(rallies, self.ball_h, self.ball_h_done, self.m.fps, self.players, self.ball) or dropped
         if not under_net.relabel(rallies, self.ball_h, self.ball_h_done, self.m.fps) and not dropped:
             return False
         try:

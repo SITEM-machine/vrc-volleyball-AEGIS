@@ -9,7 +9,7 @@ import numpy as np
 
 from PySide6.QtCore import QObject, Signal
 
-from .. import ball_height, camera_layout, eta, out_of_reach, spike_height, under_net
+from .. import ball_height, camera_layout, eta, out_of_reach, repeats, spike_height, under_net
 from ..analyze import analyze
 from ..detect import run_detection
 from ..messages import explain
@@ -247,6 +247,8 @@ class AnalysisQueue(QObject):
             # 手の届かない高さでの接触（高いボールの頂点など）は外す。ネットより下で触って上へ返したボールは、
             # スパイクではなくレシーブ（止まった分は見直しで直す）
             dropped = out_of_reach.drop(result["rallies"], bh, done, m.fps, tr["players"], tr["ball"])
+            # 同じ人は続けて触れない（ブロックのあとを除く）。続いたら、触っていないほうを外すか付け替える
+            dropped = repeats.resolve(result["rallies"], bh, done, m.fps, tr["players"], tr["ball"]) or dropped
             if under_net.relabel(result["rallies"], bh, done, m.fps) or dropped:
                 m.save_rallies(result)
         if tr is not None and not self._stop.is_set():  # 仕上げを最後まで測れたときだけ合わせる

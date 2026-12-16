@@ -8,7 +8,6 @@ from aegis.analyze import (
     from_serving_team,
     is_serve_miss,
     label_plays,
-    rename_plays,
     separate_repeats,
     trail_touches,
 )
@@ -310,9 +309,8 @@ def test_known_team_limits_the_replacement():
     assert _slots(separate_repeats(players, ball, cs, hints)) == [4, 0, 0]
 
 
-def test_blocker_does_not_touch_again_right_after_the_block():
-    # VRC Volleyball のワールドでは、ブロックした人も続けては触れない。ネット際の blue-1 のブロックのあとの
-    # 接触は、そばにいた blue-2 のものにする
+def test_blocker_may_touch_again_after_the_block():
+    # 赤のスパイク → 青のブロック（ネット際の blue-1）→ blue-1 がもう一度触る。これは直さない
     players, ball = _repeat_scene([(0, 2, 9), (8, -1, 9), (50, -2, 9.2)])
     players[:, 4] = court.to_pixel(2, 9)
     players[:, 0] = court.to_pixel(-1, 9)
@@ -320,45 +318,7 @@ def test_blocker_does_not_touch_again_right_after_the_block():
     players[:, 1] = court.to_pixel(-2.3, 9.2)
     hints = [{"team": None, "reach": 95.0}] * 3
     cs = [(0, 4, *ball[0]), (8, 0, *ball[8]), (50, 0, *ball[50])]
-    assert _slots(separate_repeats(players, ball, cs, hints)) == [4, 0, 1]
-
-
-def test_same_player_in_a_row_becomes_one_touch_however_far_apart():
-    # 付け替え先が無く同じ人が続いたままなら、間が何秒あっても 1 回にまとめる（後の 1 回を残す）
-    contacts = [_c(0, 4, R), _c(40, 0, L), _c(200, 0, L), _c(240, 1, L), _c(280, 5, R)]
-    plays = label_plays(contacts)
-    assert kinds(plays) == [("serve", "red-1"), ("receive", "blue-1"), ("attack", "blue-2"), ("dig", "red-2")]
-    assert plays[1]["frame"] == 200
-
-
-def test_found_serve_stays_when_the_server_seems_to_touch_again():
-    # 見つけたサーブのあとにサーバーの接触が続いても、サーブのほうを残す
-    contacts = [_c(0, 4, R), _c(150, 4, R), _c(200, 0, L)]
-    plays = label_plays(contacts, serve_found=True)
-    assert kinds(plays) == [("serve", "red-1"), ("receive", "blue-1")]
-    assert plays[0]["frame"] == 0
-    # サーブが見つかっていなければ、ボールをついていた最後の 1 回をサーブにする
-    assert label_plays(contacts)[0]["frame"] == 150
-
-
-def test_rename_plays_moves_a_repeat_to_the_teammate_nearby():
-    # 間のプレーを外したら blue-1 が続いた。後ろのほうのボールのそばに blue-2 もいたので、そちらにする
-    players, ball = _repeat_scene([(0, 17, 9), (30, -8, 9), (70, -2.05, 5)])
-    players[:, 4] = court.to_pixel(17, 9)
-    players[:50, 0] = court.to_pixel(-8, 9)
-    players[50:, 0] = court.to_pixel(-2, 5)
-    players[:, 1] = court.to_pixel(-2.4, 5)
-
-    def play(f, pid, team):
-        return {"frame": f, "kind": "touch", "player": pid, "team": team, "x": float(ball[f, 0]), "y": float(ball[f, 1])}
-
-    ps = [play(0, "red-1", "red"), play(30, "blue-1", "blue"), play(70, "blue-1", "blue")]
-    assert kinds(rename_plays(ps, players=players, ball=ball)) == [
-        ("serve", "red-1"), ("receive", "blue-1"), ("toss", "blue-2")]
-    # 軌跡が無ければ 1 回にまとめる。人が決めたプレーは残す
-    assert kinds(rename_plays(ps)) == [("serve", "red-1"), ("receive", "blue-1")]
-    ps[1]["by_hand"] = True
-    assert [p["frame"] for p in rename_plays(ps)] == [0, 30]
+    assert _slots(separate_repeats(players, ball, cs, hints)) == [4, 0, 0]
 
 
 def test_classify_rally_does_not_give_two_touches_in_a_row_to_one_player():
