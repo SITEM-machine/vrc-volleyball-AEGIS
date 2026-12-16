@@ -79,6 +79,9 @@ def test_frame_has_video_board_and_play_flow(qapp, flags, tmp_path):
     page = _page(qapp, _match(tmp_path))
     comp = export.FrameComposer(page, {"overlay": True, "block": True, "dig": True, "initial": True, "path": False})
     rgb = np.full((540, 1920, 3), 200, np.uint8)
+    before = comp.frame(0, rgb, rally=0)  # 開始の前の余裕のコマも、そのラリーとして描く
+    assert comp.info.title == "ラリー 1" and comp.board.caption.startswith("ラリー 1")
+    assert before.width() == 1920
     img = comp.frame(8, rgb)
     assert (img.width(), img.height()) == (1920, 1080)
     assert comp.info.title == "ラリー 1" and comp.info.score == (0, 0)
@@ -129,6 +132,7 @@ def test_export_writes_confirmed_rallies_and_grades(qapp, flags, tmp_path, monke
     assert res == {"path": str(out), "error": None}
     n = subprocess.run(["ffprobe", "-v", "error", "-count_packets", "-show_entries", "stream=nb_read_packets,width,height",
                         "-of", "csv=p=0", str(out)], capture_output=True, text=True).stdout.strip()
-    # 確認済みのラリー 1 本（10 コマ）+ 見出し 1 秒（30 コマ）+ 採点 8 人 × 6 コマ
-    assert n == f"1920,1080,{10 + 30 + 8 * 6}"
+    # 確認済みのラリー 1 本（2〜11 コマ目。前後の余裕は映像の頭と次のラリーの手前まで = 0〜19 コマ目）
+    # + 見出し 1 秒（30 コマ）+ 採点 8 人 × 6 コマ
+    assert n == f"1920,1080,{20 + 30 + 8 * 6}"
     page.close_reader()

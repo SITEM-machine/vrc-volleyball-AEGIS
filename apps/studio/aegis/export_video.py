@@ -17,6 +17,7 @@ from pathlib import Path
 
 OUT_W, OUT_H = 1920, 1080  # 書き出す動画の大きさ（上半分が 2 画面の映像、下半分が作戦ボードとラリーの情報）
 GRADE_SEC = 6.0  # 守備の採点 1 人あたりの長さ（秒）
+PAD_SEC = 2.0  # ラリーの開始の前・終了の後に足す余裕（秒）。となりのラリーには入らない
 TITLE_SEC = 1.0  # ラリーの頭に出す見出しの長さ（秒）。映像は止めて上に見出しを重ねる
 
 
@@ -96,9 +97,30 @@ def pick_rallies(rallies: list[dict], confirmed_only: bool = True) -> list[int]:
     return out
 
 
-def frame_total(rallies: list[dict], picked: list[int], fps: float, players_with_grade: int = 0) -> int:
+def spans(rallies: list[dict], picked: list[int], fps: float, frame_count: int) -> list[tuple[int, int]]:
+    """書き出すラリーごとの (最初のコマ, 最後のコマ)。開始の PAD_SEC 前から終了の PAD_SEC 後まで。
+
+    映像の端と、となりのラリー（映像の場面があるもの）の中には入らない。"""
+    pad = int(round(PAD_SEC * fps))
+    shown = [r for r in rallies if r.get("start") is not None and r.get("end") is not None]
+    out = []
+    for i in picked:
+        r = rallies[i]
+        a, b = max(0, r["start"] - pad), min(frame_count - 1, r["end"] + pad)
+        for o in shown:
+            if o is r:
+                continue
+            if o["end"] < r["start"]:
+                a = max(a, o["end"] + 1)
+            elif o["start"] > r["end"]:
+                b = min(b, o["start"] - 1)
+        out.append((a, b))
+    return out
+
+
+def frame_total(rallies: list[dict], picked: list[int], fps: float, frame_count: int, players_with_grade: int = 0) -> int:
     """書き出すコマの数（進み具合の分母）。"""
-    n = sum(rallies[i]["end"] - rallies[i]["start"] + 1 for i in picked)
+    n = sum(b - a + 1 for a, b in spans(rallies, picked, fps, frame_count))
     n += len(picked) * title_frames(fps)
     n += players_with_grade * grade_frames(fps)
     return n

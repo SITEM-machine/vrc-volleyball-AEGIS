@@ -14,10 +14,17 @@ def test_pick_rallies_confirmed_only_and_skips_inferred():
     assert ev.pick_rallies(rallies, False) == [0, 1, 3, 4]  # 映像の場面が無い補った 1 点は書けない
 
 
-def test_frame_total_counts_titles_and_grades():
-    rallies = [_r(0, 59), _r(100, 129)]
-    assert ev.frame_total(rallies, [0, 1], 30.0) == 60 + 30 + 2 * 30
-    assert ev.frame_total(rallies, [1], 30.0, 8) == 30 + 30 + 8 * 180
+def test_spans_add_two_seconds_but_stay_out_of_neighbours():
+    rallies = [_r(100, 200), _r(None, None), _r(230, 400, True), _r(600, 700), _r(950, 990)]
+    # 30fps なら前後 60 コマ。前のラリーの終わり・次のラリーの始まり・映像の端は越えない
+    assert ev.spans(rallies, [0, 3, 4], 30.0, 1000) == [(40, 229), (540, 760), (890, 999)]
+    assert ev.spans([_r(10, 20)], [0], 60.0, 1000) == [(0, 140)]
+
+
+def test_frame_total_counts_padding_titles_and_grades():
+    rallies = [_r(100, 159), _r(500, 529)]
+    assert ev.frame_total(rallies, [0, 1], 30.0, 2000) == (60 + 120) + (30 + 120) + 2 * 30
+    assert ev.frame_total(rallies, [1], 30.0, 2000, 8) == 30 + 120 + 30 + 8 * 180
 
 
 def test_default_name_is_windows_safe():

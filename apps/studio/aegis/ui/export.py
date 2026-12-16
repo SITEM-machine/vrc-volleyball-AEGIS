@@ -136,13 +136,14 @@ class FrameComposer:
             w.close()
             w.deleteLater()
 
-    def frame(self, f: int, rgb: np.ndarray, title: bool = False) -> QImage:
+    def frame(self, f: int, rgb: np.ndarray, title: bool = False, rally: int | None = None) -> QImage:
+        """rally: 書き出しているラリー。開始の前・終了の後の余裕のコマも、そのラリーとして描く。"""
         page, m = self.page, self.page.m
         h, w = rgb.shape[:2]
         img = QImage(rgb.data, w, h, w * 3, QImage.Format.Format_RGB888)
         self.view.set_image(img)
         self.view.resize(ev.OUT_W, VIDEO_H)  # set_image が高さの上限を付け直すので、大きさを戻す
-        sc = page.scene(f, self.shown)
+        sc = page.scene(f, self.shown, rally)
         page.apply_scene(sc, self.view, self.board)
         i = sc["rally"]
         rallies = page.data["rallies"]
@@ -212,7 +213,7 @@ def _bytes(img: QImage) -> bytes:
 
 
 class FrameSource(threading.Thread):
-    """選んだラリーの区間を順に読み、1920 幅に縮めた RGB のコマを渡す（ラリーごとの区切りに None）。"""
+    """選んだラリーの区間を順に読み、1920 幅に縮めた RGB のコマを渡す（各ラリーの頭に ("rally", 何番目か)）。"""
 
     def __init__(self, video: str, start_frame: int, spans: list[tuple[int, int]]):
         super().__init__(daemon=True)
@@ -236,7 +237,9 @@ class FrameSource(threading.Thread):
             if not cap.isOpened():
                 self.error = "録画を開けませんでした"
                 return
-            for a, b in self.spans:
+            for k, (a, b) in enumerate(self.spans):
+                if not self._put(("rally", k)):
+                    return
                 cap.set(cv2.CAP_PROP_POS_FRAMES, self.start_frame + a)
                 for f in range(a, b + 1):
                     ok, img = cap.read()
@@ -247,8 +250,6 @@ class FrameSource(threading.Thread):
                                        (ev.OUT_W, int(h * ev.OUT_W / w)), interpolation=cv2.INTER_AREA)
                     if not self._put((f, cv2.cvtColor(small, cv2.COLOR_BGR2RGB))):
                         return
-                if not self._put(None):
-                    return
         except Exception as e:  # noqa: BLE001 - 読めなかった理由は書き出しの失敗として出す
             log.exception("書き出し: 録画の読み込みに失敗")
             self.error = explain(e)
@@ -388,7 +389,8 @@ class ExportDialog(QDialog):
     def _update_summary(self) -> None:
         picked = self._picked()
         fps = self.page.m.fps
-        n = ev.frame_total(self.rallies, picked, fps, len(PLAYER_IDS) if self.with_grade.isChecked() else 0)
+        n = ev.frame_total(self.rallies, picked, fps, self.page.m.frame_count,
+                           len(PLAYER_IDS) if self.with_grade.isChecked() else 0)
         if not picked:
             self.summary.setText("書き出せるラリーがありません。" + ("確認OKにしたラリーがまだありません。" if self.only_done.isChecked() else ""))
         else:
@@ -471,8 +473,9 @@ class ExportJob:
         m = page.m
         self.fps = m.fps
         rallies = page.data["rallies"]
-        self.total = ev.frame_total(rallies, picked, m.fps, len(PLAYER_IDS) if with_grade else 0)
-        self.spans = [(rallies[i]["start"], rallies[i]["end"]) for i in picked]
+        self.total = ev.frame_total(rallies, picked, m.fps, m.frame_count, len(PLAYER_IDS) if with_grade else 0)
+        self.spans = ev.spans(rallies, picked, m.fps, m.frame_count)
+        self._k = -1  # いま描いているラリー（picked の何番目か）
         self.done = 0
         self.progress = lambda done, total, eta: None
         self.finished = lambda path, error: None
@@ -555,22 +558,23 @@ class ExportJob:
                 item = self.src.q.get(timeout=0.02)
             except queue.Empty:
                 break
-            if item is None:  # ラリーの区切り
-                self._first = True
+            if item[0] == "rally":  # 次のラリーの頭
+                self._k, self._first = item[1], True
                 continue
-            if isinstance(item, tuple) and item[0] == "end":
+            if item[0] == "end":
                 if self.src.error:
                     self._stop(error=self.src.error)
                     return
                 self._grades_and_finish()
                 return
             f, rgb = item
+            rally = self.picked[self._k]
             if self._first:
                 self._first = False
-                if not self._push(self.comp.frame(f, rgb, title=True), ev.title_frames(self.fps)):
+                if not self._push(self.comp.frame(f, rgb, title=True, rally=rally), ev.title_frames(self.fps)):
                     self._stop(error=self.sink.error)
                     return
-            if not self._push(self.comp.frame(f, rgb)):
+            if not self._push(self.comp.frame(f, rgb, rally=rally)):
                 self._stop(error=self.sink.error)
                 return
         el = time.perf_counter() - self._t0

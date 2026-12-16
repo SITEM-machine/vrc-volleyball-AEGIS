@@ -1079,8 +1079,10 @@ class ReviewPage(QWidget):
                        + "、←→=1コマ、Shift+←→=1秒、Ctrl+←→=前後のプレー、↑↓=前後のラリー、Enter=確認OK").setEnabled(False)
         menu.exec(self.cursor().pos())
 
-    def scene(self, f: int, shown: dict[str, bool]) -> dict:
+    def scene(self, f: int, shown: dict[str, bool], rally: int | None = None) -> dict:
         """フレーム f で映像と作戦ボードに重ねるもの。見直しの画面と動画の書き出しで同じものを使う。
+
+        rally を渡すと、f がそのラリーの外（書き出しで前後に足した余裕のコマ）でも、そのラリーとして描く。
 
         {"overlay": 映像の重ね描き, "board": 作戦ボードの属性, "rally": ラリーの番号 or None}"""
         m = self.m
@@ -1110,7 +1112,7 @@ class ReviewPage(QWidget):
             rallies = self.data["rallies"]
             scores = score_after(rallies)
             for i, r in enumerate(rallies):
-                if r.get("start") is not None and r["start"] <= f <= r["end"]:
+                if (i == rally) if rally is not None else (r.get("start") is not None and r["start"] <= f <= r["end"]):
                     at = i
                     prev = scores[i - 1] if i > 0 and rallies[i - 1]["set"] == r["set"] else (0, 0)
                     board["caption"] = f"ラリー {i + 1}　　青 {prev[0]} - {prev[1]} 赤"
