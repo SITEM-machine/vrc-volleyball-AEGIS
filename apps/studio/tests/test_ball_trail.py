@@ -109,3 +109,66 @@ def test_trail_heads_counts_the_frames_of_each_flight():
     assert (chain[b[:, 6] < 1.5] == 0).all()
     assert (chain[(b[:, 6] > 1.5) & (b[:, 2] == 500.0)] == 2).all()
     assert (chain[(b[:, 6] > 1.5) & (b[:, 2] == 700.0)] == 30).all()
+
+
+# ---------------------------------------------------------------- トレイルの色で選ぶ候補（先端が見つからないコマ）
+# 列: フレーム, x, y, 面積, 青のトレイルの画素, 赤のトレイルの画素, 見つけ方（0 = 赤と白, 1 = 緑, 2 = トレイルの先端）
+
+
+def _players(n, *xy):
+    p = np.full((n, 8, 2), np.nan, np.float32)
+    for s, (x, y) in enumerate(xy):
+        p[:, s] = (x, y)
+    return p
+
+
+def test_spiked_ball_is_followed_by_its_trail_not_the_hand_nearby():
+    """スパイクのあと、先端は数コマおきにしか見つからなくても、赤いトレイルを引いて飛ぶボールを追う（手に残らない）。"""
+    n, hit = 60, 40
+    rows = []
+    for f in range(n):
+        rows.append((f, 1000.0, 300.0, 300.0, 60, 20, 1.0))  # 打った人の近くの手（緑。トレイルは少し）
+        if f < hit:
+            rows.append((f, 600.0 + 10 * f, 300.0, 200.0, 0, 0, 1.0))  # トスで近づくボール
+        else:
+            # 強いスパイクは 1 コマに 100 px ほど進む。赤いトレイルを引き、先端は数コマおきにしか見つからない
+            x, y = 1000.0 - 90 * (f - hit), 300.0 + 45 * (f - hit)
+            rows.append((f, x, y, 200.0, 0, 320, 2.0 if f % 9 == 0 else 1.0))
+    b = np.array(rows, np.float32)
+    ball = track_ball(b, n, 30.0, _players(n, (1030, 330)))
+    after = np.arange(hit + 3, n - 1)  # 最後のコマは、後ろのトレイルの候補が無いので確かめられない
+    assert np.allclose(ball[after, 0], 1000.0 - 90 * (after - hit))
+
+
+def test_avatar_in_trail_colors_is_not_taken_for_the_ball():
+    """トレイルと同じ色の服のアバター（人といっしょに動き、トレイルの色の画素が多い）より、試合のボールを追う。"""
+    n = 150
+    rows = []
+    for f in range(n):
+        px = 400.0 + 0.5 * f
+        rows.append((f, px + 20, 600.0, 300.0, 250, 0, 0.0))  # 服（人から見て同じ所）
+        rows.append((f, 1200.0 + 3 * f, 400.0, 200.0, 0, 0, 1.0))  # 試合のボール（緑）
+    b = np.array(rows, np.float32)
+    players = np.full((n, 8, 2), np.nan, np.float32)
+    players[:, 0, 0] = 400.0 + 0.5 * np.arange(n)
+    players[:, 0, 1] = 600.0
+    ball = track_ball(b, n, 30.0, players)
+    assert np.allclose(ball[20:, 1], 400.0)
+
+
+def test_trail_left_where_the_ball_was_hit_does_not_hold_the_tracker():
+    """打った所に残るトレイルの帯の上で揺れる先端より、トレイルを引いて飛んでいくボールを追う。"""
+    n, hit = 100, 30
+    rows = []
+    rng = np.random.default_rng(0)
+    for f in range(n):
+        if f < hit:
+            rows.append((f, 400.0 + 15 * f, 500.0, 200.0, 0, 300, 2.0))  # 飛んでくるボール
+            continue
+        jx, jy = rng.uniform(-15, 15, 2)
+        rows.append((f, 850.0 + jx, 500.0 + jy, 200.0, 0, 400, 2.0))  # 打った所に残る帯の上の先端
+        rows.append((f, 850.0 + 14 * (f - hit), 500.0 - 6 * (f - hit), 200.0, 0, 300, 1.0))  # 飛んでいくボール
+    b = np.array(rows, np.float32)
+    ball = track_ball(b, n, 30.0)
+    after = np.arange(hit + 10, n)
+    assert np.allclose(ball[after, 0], 850.0 + 14 * (after - hit))
