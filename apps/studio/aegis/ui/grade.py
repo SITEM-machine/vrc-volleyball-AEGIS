@@ -76,8 +76,11 @@ class GradeDialog(QDialog):
     """1 試合を通した、プレイヤーごとの守備の点数と総評。jump(フレーム) でその場面へ。"""
     jump = Signal(int)
 
-    def __init__(self, m: Match, grades: dict[str, grade.PlayerGrade], parent=None, first: str | None = None):
+    def __init__(self, m: Match, grades: dict[str, grade.PlayerGrade], parent=None, first: str | None = None,
+                 still: bool = False):
+        """still: 動画の書き出し用の 1 枚（閉じるボタンを出さず、場面へ飛ぶ案内も書かない）。"""
         super().__init__(parent)
+        self.still = still
         self.setWindowTitle("守備の採点")
         self.setMinimumSize(900, 600)
         self.m = m
@@ -128,10 +131,11 @@ class GradeDialog(QDialog):
         scroll.setWidget(self.detail)
         body.addWidget(scroll, 1)
 
-        row = QHBoxLayout()
-        row.addStretch()
-        row.addWidget(button("閉じる", None, self.accept))
-        root.addLayout(row)
+        if not still:
+            row = QHBoxLayout()
+            row.addStretch()
+            row.addWidget(button("閉じる", None, self.accept))
+            root.addLayout(row)
 
         if first is None:
             scored = [p for p in PLAYER_IDS if grades[p].count]
@@ -174,8 +178,9 @@ class GradeDialog(QDialog):
             sc.setObjectName("detailScore")
             sc.setStyleSheet(f"font-family: '{theme.NUM_FONT}'; font-size: 34px; font-weight: 700; color: {score_color(g)};")
             top.addWidget(sc)
-            # 100 点から引かれていく様子を見せる（出たあとで動かすので、作った直後の値は最後の点数）
-            QTimer.singleShot(0, sc, lambda sc=sc, v=g.total: motion.count_up(sc, v, score_text, start=100.0))
+            if not self.still:
+                # 100 点から引かれていく様子を見せる（出たあとで動かすので、作った直後の値は最後の点数）
+                QTimer.singleShot(0, sc, lambda sc=sc, v=g.total: motion.count_up(sc, v, score_text, start=100.0))
         lay.addLayout(top)
         if not g.count:
             lay.addWidget(label("守る側で写っている場面がありません。", "sub", wrap=True))
@@ -222,7 +227,7 @@ class GradeDialog(QDialog):
             head = QHBoxLayout()
             head.setSpacing(6)
             head.addWidget(icon_label("triangle-alert", theme.SUB, 16))
-            t = label("大きくずれた場面（押すとその場面へ）")
+            t = label("大きくずれた場面" if self.still else "大きくずれた場面（押すとその場面へ）")
             t.setStyleSheet("font-weight: 700;")
             head.addWidget(t)
             head.addStretch()
