@@ -202,14 +202,17 @@ class UserClient:
         state = IDLE if idle else BUSY if online else OFFLINE
         return ServerStatus(recorder=state, session=mine, idle=len(idle), online=len(online))
 
-    def request_session(self, vrchat_name: str) -> SessionView:
+    def request_session(self, vrchat_name: str, hide_avatars: bool = False) -> SessionView:
         """撮影準備を頼む。空いている録画サーバーを 1 台取り、そこへ準備の指示を置く。
+
+        hide_avatars: 録画アカウントから見たほかの人のアバターを非表示（ロボットの見た目）にして撮る。
 
         自分の撮影が続いていれば 409（data に session_id）。どれも使用中なら 409、どれも止まっていれば 503。
         """
         name = " ".join(vrchat_name.split())[:64]
         if not name:
             raise RelayError("VRChat の表示名を入れてください", status=400)
+        args = {"inviter": name, **({"avatars": "hide"} if hide_avatars else {})}  # 表示のときは送らない（古い決まりでも通る）
         tried: set[str] = set()
         for _ in range(CLAIM_TRIES):
             recs = self._recorders()
@@ -236,7 +239,7 @@ class UserClient:
                     f"recorders/{rid}/session": sid,
                     f"users/{self.uid}/active": sid,
                     f"commands/{rid}/{firebase.ordered_key('c')}": {
-                        "session_id": sid, "command": "prepare", "args": {"inviter": name}, "at": ts},
+                        "session_id": sid, "command": "prepare", "args": args, "at": ts},
                 }, silent=True)
             except firebase.FirebaseError as e:
                 if e.status in (401, 403):

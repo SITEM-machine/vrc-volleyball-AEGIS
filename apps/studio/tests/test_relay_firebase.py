@@ -130,6 +130,15 @@ def test_空いている台へ振り分ける(world):
     assert sorted(sum(got.values(), [])) == sorted([a.id, b.id]) and all(len(v) == 1 for v in got.values())
 
 
+def test_アバターを非表示にする指示が届く(world):
+    users, recs = world
+    pc2 = recorder(recs["pc2"])
+    pc2.poll()
+    sid = user(users["alice"]).request_session("あ", hide_avatars=True).id
+    p = pc2.poll()
+    assert p.session_id == sid and [c.args for c in p.commands] == [{"inviter": "あ", "avatars": "hide"}]
+
+
 def test_決まりで守られていること(world):
     users, recs = world
     pc2 = recorder(recs["pc2"])

@@ -57,8 +57,8 @@ class RecorderForAgent:
     def __init__(self, rec):
         self.rec = rec
 
-    def prepare(self, inviter: str, progress: Callable[[str, str], None]) -> capture.Report:
-        return self.rec.prepare(inviter, progress=lambda text: progress(capture.OK, text))
+    def prepare(self, inviter: str, progress: Callable[[str, str], None], avatars: str = "show") -> capture.Report:
+        return self.rec.prepare(inviter, progress=lambda text: progress(capture.OK, text), avatars=avatars)
 
     def start(self) -> capture.Report:
         return self.rec.start()

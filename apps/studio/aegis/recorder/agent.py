@@ -45,7 +45,7 @@ _ABANDON = "_abandon"
 class RecorderLike(Protocol):
     """撮影を 1 件ぶん進めるもの（remote.recorder.Recorder）。"""
 
-    def prepare(self, inviter: str, progress: Callable[[str, str], None]) -> capture.Report: ...
+    def prepare(self, inviter: str, progress: Callable[[str, str], None], avatars: str = "show") -> capture.Report: ...
     def start(self) -> capture.Report: ...
     def stop(self) -> Path | None: ...
     def finish(self) -> tuple[capture.Report, Path | None]: ...
@@ -242,7 +242,8 @@ class Agent:
             return  # 待っているあいだに撮影が終わった
         try:
             if job.command == "prepare":
-                self._prepare(sid, str(job.args.get("inviter") or ""))
+                avatars = "hide" if job.args.get("avatars") == "hide" else "show"
+                self._prepare(sid, str(job.args.get("inviter") or ""), avatars)
             elif job.command == "start":
                 self._start(sid)
             elif job.command == "stop":
@@ -255,12 +256,12 @@ class Agent:
             log.exception("撮影の操作に失敗しました: %s", job.command)
             self._event(sid, lines=[(capture.NG, f"録画サーバーの中で失敗しました（{e}）")])
 
-    def _prepare(self, sid: str, inviter: str) -> None:
+    def _prepare(self, sid: str, inviter: str, avatars: str = "show") -> None:
         def progress(level: str, text: str) -> None:
             self._event(sid, lines=[(level, text)])
 
         try:
-            report = self.recorder.prepare(inviter, progress)
+            report = self.recorder.prepare(inviter, progress, avatars=avatars)
             lines, failed, error = list(report.lines), report_failed(report), ""
         except Exception as e:  # noqa: BLE001 CaptureError など。文面はそのまま人に見せる
             log.warning("撮影の準備に失敗しました: %s", e)

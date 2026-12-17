@@ -34,7 +34,7 @@ from .. import capture
 from ..capture import OK, WARN, Report
 from ..paths import bundle_dir
 from ..remote import relay
-from . import camera_open, vrc_launch, vrc_log, vrc_status
+from . import camera_open, vrc_avatars, vrc_launch, vrc_log, vrc_status
 
 log = logging.getLogger(__name__)
 
@@ -109,7 +109,7 @@ class Recorder:
     def __init__(self, session: capture.Session | None = None, game=vrc_launch, camera=camera_open.open_camera,
                  tail=vrc_log.Tail, clock=time.monotonic, now=None, sleep=time.sleep,
                  ready_limit: float = READY_LIMIT, invite_timeout: float = INVITE_TIMEOUT, watchdog: bool = True,
-                 world: str = vrc_launch.VOLLEYBALL_WORLD, status=vrc_status.set_status):
+                 world: str = vrc_launch.VOLLEYBALL_WORLD, status=vrc_status.set_status, avatars=vrc_avatars.apply):
         self.session = session or capture.Session()
         self.game = game
         self.camera = camera
@@ -121,6 +121,7 @@ class Recorder:
         self.invite_timeout = invite_timeout
         self.world = world  # 撮れるワールド。ほかのワールドからの招待は、コートが無く撮れないので受けない
         self.status = status
+        self.avatars = avatars  # ほかの人のアバターを表示するか（vrc_avatars.apply）。起動の直前に切り替える
         self.last_saved: Path | None = None
         self._busy_shown = False  # ステータスをオレンジにしたまま（撮影を終えるときに緑へ戻す）
         self._state = IDLE
@@ -158,8 +159,11 @@ class Recorder:
             raise Cancelled("準備を止めました。")
 
     # -------------------------------------------------------------- 準備
-    def prepare(self, inviter: str | None, progress=None, location: str | None = None) -> Report:
+    def prepare(self, inviter: str | None, progress=None, location: str | None = None,
+                avatars: str = vrc_avatars.SHOW) -> Report:
         """招待を待って入室し、録画できる状態にする。location を渡すと招待を待たずにそこへ入る（試験用）。
+
+        avatars が vrc_avatars.HIDE なら、ほかの人のアバターを非表示（ロボットの見た目）にして入る。
 
         結果の Report に NG が含まれていても状態は「準備完了」になる（撮るかどうかは上位が決める）。
         途中で先へ進めなければ RecorderError（など文面をそのまま見せられる例外）で、状態は「待機」に戻る。
@@ -175,7 +179,7 @@ class Recorder:
                 self._state = PREPARING
             self._progress = progress or (lambda _text: None)
             try:
-                report = self._prepare(inviter, location)
+                report = self._prepare(inviter, location, avatars)
             except BaseException:
                 self._set(IDLE)
                 raise
@@ -186,7 +190,7 @@ class Recorder:
         self._say("録画の準備ができました")
         return report
 
-    def _prepare(self, inviter: str | None, location: str | None) -> Report:
+    def _prepare(self, inviter: str | None, location: str | None, avatars: str = vrc_avatars.SHOW) -> Report:
         report = Report()
         ensure_ffmpeg()
         if location is None:
@@ -201,6 +205,7 @@ class Recorder:
             if not self.game.quit():
                 raise RecorderError("VRChat が終了しませんでした。VRChat の画面に確認が出ていないか見てください。")
         self._check_cancel()
+        self._apply_avatars(avatars, report)  # VRChat が止まっているあいだに（起動時に読まれる）
         tail = self.tail()  # 起動の前に、いまのログの終わりから読み始める
         self._say("VRChat を起動して、招待されたインスタンスへ入っています")
         self.game.launch(location)
@@ -222,6 +227,12 @@ class Recorder:
         report.lines += prep.lines
         report.camera_ok, report.test_ok = prep.camera_ok, prep.test_ok
         return report
+
+    def _apply_avatars(self, mode: str, report: Report) -> None:
+        """ほかの人のアバターを表示するかを切り替える。できなくても撮影は続ける（アバターが見えたまま撮れる）。"""
+        res = self.avatars(mode)
+        if res.text:
+            report.add(OK if res.ok else WARN, res.text)
 
     def _show_busy(self, report: Report) -> None:
         """撮影に入るしるしに、ステータスをオレンジ（きいてみてね）にする。できなくても撮影は続ける。"""
@@ -323,6 +334,10 @@ class Recorder:
                 report.add(OK, "VRChat を終了しました")
             else:
                 report.add(WARN, "VRChat が終了しませんでした。VRChat の画面に確認が出ていないか見てください")
+        if not self.game.running():  # 非表示にしていたら元に戻す（動いているあいだに書くと、終了時に上書きされる）
+            res = self.avatars(vrc_avatars.SHOW)
+            if res.text:
+                report.add(OK if res.ok else WARN, res.text)
         self._set(IDLE)
         self._cancel.clear()
         return report

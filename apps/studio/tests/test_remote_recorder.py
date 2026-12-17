@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from aegis.capture import OK, Report
-from aegis.recorder import recorder, vrc_launch, vrc_log
+from aegis.recorder import recorder, vrc_avatars, vrc_launch, vrc_log
 from aegis.recorder.recorder import IDLE, PREPARING, READY, RECORDING
 
 ME = "usr_11111111-1111-4111-8111-111111111111"
@@ -113,7 +113,8 @@ def make(events=(), running=True, status_ok=True, **kw):
         return status_ok
     rec = recorder.Recorder(session=FakeSession(log), game=game, camera=camera(log), status=status,
                             tail=lambda from_end=True: FakeTail(batches), clock=clock, now=lambda: NOW,
-                            sleep=clock.sleep, watchdog=False, **{"world": LOCATION.split(":")[0], **kw})
+                            sleep=clock.sleep, watchdog=False,
+                            **{"world": LOCATION.split(":")[0], "avatars": lambda mode: vrc_avatars.Result(), **kw})
     return rec, log, clock, game
 
 
@@ -365,3 +366,37 @@ def test_バレーのワールドでない招待は受けずに_招待し直し�
     assert rec.state == READY and ("launch", LOCATION) in log
     wrong = [s for s in said if "VRC Volleyball ではない" in s]
     assert len(wrong) == 1 and "だれかの家" in wrong[0] and "もう一度招待" in wrong[0]
+
+
+# ------------------------------------------------------------------ アバターの表示
+
+def test_非表示を頼まれたら_VRChat_を起動する直前に切り替え_終えたら戻す():
+    def avatars(mode):
+        log.append(f"avatars {mode}")
+        text = {"hide": "ほかの人のアバターを非表示にして入ります（ロボットの見た目）",
+                "show": "ほかの人のアバターを表示する設定に戻しました"}[mode]
+        return vrc_avatars.Result(changed=1, text=text)
+
+    rec, log, _, game = make(events=[[invite()]], avatars=avatars)
+    report = rec.prepare("ばれー太郎", avatars=vrc_avatars.HIDE)
+    assert log[:4] == ["status ask", "quit", "avatars hide", ("launch", LOCATION)]
+    assert (OK, "ほかの人のアバターを非表示にして入ります（ロボットの見た目）") in report.lines
+    report = rec.finish()
+    assert log[-2:] == ["quit", "avatars show"]  # 終了したあとに戻す（動いているあいだは終了時に上書きされる）
+    assert report.lines[-1] == (OK, "ほかの人のアバターを表示する設定に戻しました")
+
+
+def test_アバターの切り替えに失敗しても撮影は続ける():
+    rec, log, _, _ = make(running=False, avatars=lambda mode: vrc_avatars.Result(ok=False, text="変えられませんでした"))
+    report = rec.prepare(None, location=LOCATION, avatars=vrc_avatars.HIDE)
+    assert rec.state == READY
+    assert ("warn", "変えられませんでした") in report.lines
+
+
+def test_VRChat_が終了しなければ_アバターの設定は戻さない():
+    calls = []
+    rec, log, _, game = make(avatars=lambda mode: calls.append(mode) or vrc_avatars.Result())
+    rec.prepare(None, location=LOCATION, avatars=vrc_avatars.HIDE)
+    game.quits = False
+    rec.finish()
+    assert calls == ["hide"]

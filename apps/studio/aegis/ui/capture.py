@@ -18,7 +18,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLineEdit, QMessageBox, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout, QLineEdit, QMessageBox, QScrollArea, QVBoxLayout, QWidget
 
 from .. import capture, obs, settings
 from ..remote import relay
@@ -176,6 +176,11 @@ class CapturePage(QWidget):
         self.where_text = label("", "sub", wrap=True)  # 録画サーバーをいま呼べるか
         self.where_text.setTextFormat(Qt.TextFormat.RichText)
         wc.addWidget(self.where_text)
+        # 録画サーバーのときだけ: 録画アカウントから見たほかの人のアバターを非表示にして撮る（ADR 0249）
+        self.hide_avatars = QCheckBox("選手のアバターを非表示にして撮る（全員ロボットの見た目になり、ボールの見間違いが減ります）")
+        self.hide_avatars.setChecked(remote_session.hide_avatars())
+        self.hide_avatars.toggled.connect(lambda on: settings.set_flag(remote_session.KEY_HIDE_AVATARS, on))
+        wc.addWidget(self.hide_avatars)
         wl.addLayout(wc, 1)
         self.b_account = button("録画サーバーの設定", None, self._edit_account)
         wl.addWidget(self.b_account, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -339,6 +344,7 @@ class CapturePage(QWidget):
         self._camera_ok = None
         remote = mode == REMOTE
         self.before.setVisible(not remote)
+        self.hide_avatars.setVisible(remote)
         self.invite.setVisible(remote)
         self.b_setup_head.setVisible(not remote)
         self.invite_text.setText(
@@ -624,6 +630,7 @@ class CapturePage(QWidget):
         # 撮影の途中（OBS が開いている・録画サーバーに頼んでいる）は、録画する場所を切り替えない
         self._set("where", busy is None and not st.obs_running, self.where_choice.setEnabled)
         self._set("account", busy is None and not st.obs_running, self.b_account.setEnabled)
+        self._set("hide_avatars", busy is None and not st.obs_running, self.hide_avatars.setEnabled)
         if remote and (st.obs_running or busy):
             self.where_text.setText(server_html(theme.WARN, "この撮影で使っています", "撮影を終えると空きます"))
         # 録画のあいだ（始める・止めるの途中も）は、解析を休み、ほかの画面へ移れないようにする

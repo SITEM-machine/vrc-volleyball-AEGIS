@@ -32,6 +32,7 @@ BUSY_RETRIES = 3  # 混雑で断られた指示を送り直す回数
 KEY_CODE = "recorder_code"
 KEY_NAME = "recorder_vrchat_name"
 KEY_USE = "recorder_use"
+KEY_HIDE_AVATARS = "recorder_hide_avatars"
 
 
 def saved_code() -> str:
@@ -46,6 +47,11 @@ def save_account(code: str, name: str) -> None:
     d = settings.load()
     d[KEY_CODE], d[KEY_NAME] = code.strip(), name.strip()
     settings.save(d)
+
+
+def hide_avatars() -> bool:
+    """録画サーバーに、ほかの人のアバターを非表示（ロボットの見た目）にして撮ってもらうか。既定は表示（ADR 0249）。"""
+    return settings.flag(KEY_HIDE_AVATARS, False)
 
 
 def configured() -> bool:
@@ -154,7 +160,7 @@ class RemoteSession:
             self._cancel = False
             if self.session_id is None or self._view is None or not self._view.active:
                 try:
-                    v = self.client.request_session(self.vrchat_name)
+                    v = self.client.request_session(self.vrchat_name, hide_avatars=hide_avatars())
                 except relay.RelayError as e:
                     mine = e.data.get("session_id")
                     if e.status != 409 or not mine:

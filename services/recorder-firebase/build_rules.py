@@ -182,7 +182,9 @@ def rules() -> dict:
                     ".validate": "newData.hasChildren(['session_id', 'command', 'at']) && $cid.matches(/^c[0-9]{13}[0-9a-f]{8}$/)",
                     "session_id": {".validate": f"newData.isString() && newData.val().matches({SID})"},
                     "command": {".validate": "newData.isString() && newData.val().matches(/^(prepare|start|stop|finish)$/)"},
-                    "args": {"inviter": string(64, 1), **NO_OTHER},
+                    # avatars: 録画アカウントから見たほかの人のアバターを非表示にする（"hide" のときだけ送る。ADR 0249）
+                    "args": {"inviter": string(64, 1),
+                             "avatars": {".validate": "newData.isString() && newData.val() === 'hide'"}, **NO_OTHER},
                     "at": {".validate": "newData.isNumber() && newData.val() <= now"},
                     **NO_OTHER,
                 },
