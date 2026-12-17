@@ -27,7 +27,7 @@ def test_progress_rebuilds_only_that_card(qapp, tmp_path, monkeypatch):
     ms = [Match.create(f"試合{i}", str(src), 0, 99, 30.0, 3840, 1080) for i in range(3)]
     for m in ms:
         (m.folder / "thumb.jpg").write_bytes(b"")
-    win = SimpleNamespace(show_tutorial=None, show_capture=None, show_import=None, on_update_button=None,
+    win = SimpleNamespace(show_tutorial=None, show_capture=None, show_import=None, pick_share_file=None, on_update_button=None,
                           show_inquiry=None, queue=None, open_match=lambda m: None)
     home = HomePage(win)
     home.refresh()

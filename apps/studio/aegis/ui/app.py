@@ -15,14 +15,14 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
-from .. import eta, obs, recording_check, reveal, settings, test_recordings, tutorial, update
+from .. import eta, obs, recording_check, reveal, settings, share, test_recordings, tutorial, update
 from ..analyze import score_after
 from ..applog import install_excepthook, setup_logging
 from ..detect import probe
 from ..messages import explain
 from ..paths import migrate_legacy_home
 from ..project import CopyCancelled, Match, VideoFile, list_matches
-from . import icons, motion, theme
+from . import icons, motion, sharing, theme
 from .instance import acquire_app_mutex, release_app_mutex
 from .components import (
     Callout, Card, PageHeader, RangeSlider, Thumbnailer, brand_mark, button, card_row, icon_label, label, match_thumbnail, page_root,
@@ -238,6 +238,12 @@ class MatchCard(Card):
         menu.addAction("開く", lambda: self.win.open_match(m))
         menu.addAction("名前を変える", self._rename)
         self._add_reveal_actions(menu)
+        act = menu.addAction("共有ファイルに書き出す…", self._export_share)
+        why = share.can_export(m)
+        if why:
+            act.setEnabled(False)
+            act.setToolTip(why)
+        menu.setToolTipsVisible(True)
         menu.addSeparator()
         st = m.analysis.status
         if st in ("pending", "detecting", "analyzing"):
@@ -300,6 +306,9 @@ class MatchCard(Card):
                 QMessageBox.warning(self, "名前を変える", str(e))
             self.win.home.refresh()
 
+    def _export_share(self):
+        sharing.export_with_dialog(self, self.win, self.m)
+
     def _redo_proposal(self):
         m = self.m
         if QMessageBox.question(self, "ラリーと得点の判定だけやり直す", "ラリー・プレー・決まり手を作り直します。\n手で直した内容は消えます。よろしいですか？") != QMessageBox.StandardButton.Yes:
@@ -359,8 +368,13 @@ class HomePage(QWidget):
         self.capture_button = button("試合を録画する", None, win.show_capture, tip="OBS の録画と VRChat のカメラをまとめて操作します",
                                      icon="video")
         self.import_button = button("録画を解析する", "primary", win.show_import, icon="plus")
+        # ほかの人が解析・確認した試合を、その状態のまま受け取る（ADR 0249）。.aegis はホームへのドラッグでも読める
+        self.open_share_button = button("共有ファイルを読み込む", "ghost", win.pick_share_file, icon="download",
+                                        tip="ほかの人が書き出した試合（.aegis）を、解析と確認の状態ごと読み込みます")
+        self.setAcceptDrops(True)
         root.addWidget(PageHeader("ホーム", "試合の録画を解析すると、ラリー・得点・選手の動きを自動でまとめます。",
-                                  actions=[self.tutorial_button, self.capture_button, self.import_button],
+                                  actions=[self.tutorial_button, self.open_share_button, self.capture_button,
+                                           self.import_button],
                                   lead=brand_mark()))
 
         self.scroll = QScrollArea()
@@ -498,6 +512,22 @@ class HomePage(QWidget):
 
     def show_tutorial_hint(self) -> None:
         self.hint.point_at(self.tutorial_button)
+
+    @staticmethod
+    def _share_files(e) -> list[str]:
+        md = e.mimeData()
+        if not md.hasUrls():
+            return []
+        return [u.toLocalFile() for u in md.urls() if u.toLocalFile().lower().endswith(share.EXT)]
+
+    def dragEnterEvent(self, e):
+        if self._share_files(e):
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        files = self._share_files(e)
+        if files:
+            self.win.import_share(files[0])
 
     def refresh(self) -> None:
         matches = sorted(list_matches(), key=lambda m: m.created, reverse=True)
@@ -1127,6 +1157,21 @@ class MainWindow(QMainWindow):
     def show_import(self):
         self.import_page.reset()
         motion.switch(self.stack, self.import_page)
+
+    def pick_share_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "共有ファイルを読み込む", sharing.start_dir(),
+                                              f"AEGIS の共有ファイル (*{share.EXT})")
+        if path:
+            self.import_share(path)
+
+    def import_share(self, path: str) -> None:
+        """ほかの人が書き出した試合を、解析と確認の状態ごと読み込む（ADR 0249）。"""
+        def done(m: Match):
+            self.show_home()
+            self.home.refresh()
+            motion.toast(self, f"「{m.name}」を読み込みました。解析と確認はそのまま、すぐに見直せます", icon="download")
+
+        sharing.import_with_dialog(self, path, done)
 
     def open_match(self, m: Match):
         m = Match.load(m.folder)

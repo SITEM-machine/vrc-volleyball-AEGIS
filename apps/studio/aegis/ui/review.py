@@ -1074,6 +1074,10 @@ class ReviewPage(QWidget):
 
     def _page_menu(self):
         menu = QMenu(self)
+        if self.m is not None:
+            # 解析と確認の状態ごと、ほかの人の AEGIS で開けるファイルにする（ADR 0249）
+            menu.addAction("共有ファイルに書き出す…", self._export_share)
+            menu.addSeparator()
         menu.addAction("キー操作: スペース=再生、R=ラリーをはじめから、"
                        + "、".join(f"{t.shortcut}={t.label}の表示" for t in VIEW_TOGGLES if t.shortcut)
                        + "、←→=1コマ、Shift+←→=1秒、Ctrl+←→=前後のプレー、↑↓=前後のラリー、Enter=確認OK").setEnabled(False)
@@ -1679,6 +1683,14 @@ class ReviewPage(QWidget):
         d = GradeDialog(self.m, self.grades(), self)
         d.jump.connect(self._jump_to)
         d.exec()
+
+    def _export_share(self):
+        from . import sharing
+
+        if self.reader:
+            self.reader.pause()
+            set_playing(self.play_btn, False)
+        sharing.export_with_dialog(self, self.win, self.m)
 
     def _open_export(self):
         if not self.m or not self.data:
