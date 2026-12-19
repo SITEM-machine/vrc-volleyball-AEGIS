@@ -795,7 +795,9 @@ class ImportPage(QWidget):
         self.name_edit = QLineEdit()
         self.name_edit.setPlaceholderText("試合の名前")
         nl.addWidget(self.name_edit, 1)
-        nl.addWidget(button("解析をはじめる", "primary", self._commit))
+        self.commit_btn = button("解析をはじめる", "primary", self._commit)
+        nl.addWidget(self.commit_btn)
+        self._copy_thread: "_CopyThread | None" = None
         pl.addWidget(name_card)
         pl.addStretch()  # 映像は縦横比までしか伸びないので、余った高さは下にまとめる
         self.stack.addWidget(page)
@@ -806,8 +808,15 @@ class ImportPage(QWidget):
         self.steps.setText(f"　{icons.img_tag('chevron-right', theme.SUB, 14)}　".join(f"<b>{s}</b>" if i + 1 == n or (n == 2 and i == 2) else s for i, s in enumerate(names)))
         self.stack.setCurrentIndex(0 if n == 1 else 1)
 
+    def _set_committing(self, busy: bool) -> None:
+        """「解析をはじめる」を押したら、取り込みが終わるまで押せなくする（二重に押して同じ試合が 2 つできないように）。"""
+        self.commit_btn.setEnabled(not busy)
+        self.commit_btn.setText("解析を準備しています…" if busy else "解析をはじめる")
+
     def reset(self):
         self._close_reader()
+        if self._copy_thread is None:
+            self._set_committing(False)
         self.info = None
         self.path = None
         self.latest = obs.latest_recording(obs.record_dir())
@@ -912,8 +921,9 @@ class ImportPage(QWidget):
             self.slider.set_range_marks(self.start, self.end)  # 選んだ範囲を上のバーに色で示す
 
     def _commit(self):
-        if not self.info or not self.path:
+        if not self.info or not self.path or self._copy_thread is not None:
             return
+        self._set_committing(True)
         name = self.name_edit.text().strip() or Path(self.path).stem
         if self.reader and self.reader.playing:
             self.reader.pause()
@@ -937,6 +947,7 @@ class ImportPage(QWidget):
     def _copied(self, th: "_CopyThread", dlg: QProgressDialog):
         dlg.close()
         self._copy_thread = None
+        self._set_committing(False)
         if th.match is None:  # 取りやめ・失敗: 区間と名前はそのまま、やり直せる
             return
         self._close_reader()
