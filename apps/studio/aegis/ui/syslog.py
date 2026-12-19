@@ -1,9 +1,10 @@
-"""撮影の準備の進み具合を、AEGIS のシステムのログのように出す（ADR 0229）。
+"""撮影の準備と終わりの進み具合を、AEGIS のシステムのログのように出す（ADR 0229・0251）。
 
 黒地（起動の演出・知らせと同じ INK）の小さな板に、1 行ずつ「経過時間・印・文」を流す。
 - 新しい行は短く打ち出す（1 行 0.25 秒まで）。進行中の最後の行には点滅する印を付ける。
 - 途中の行（録画サーバーの「〜しています」）は、次の行が来たら OK に変わる。
-- 右上に今の状態（RUNNING / READY / CHECK / FAILED）と経過時間を出す。
+- 右上に今の状態（RUNNING / READY / DONE / CHECK / FAILED）と経過時間を出す。
+- ① 準備は「PREP SEQUENCE」、③ 撮影を終えるは「SHUTDOWN SEQUENCE」として同じ板を使う。
 
 動くのは準備のあいだだけで、終われば時計はすべて止まる。録画のあいだ（motion.suspend）は打ち出しも点滅もせず、
 すぐ最後の形にする（ADR 0215・0226 の軽量化を崩さない）。
@@ -18,7 +19,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from .. import capture
 from . import motion, theme
 
-RUNNING, READY, CHECK, FAILED = "running", "ready", "check", "failed"
+RUNNING, READY, DONE, CHECK, FAILED = "running", "ready", "done", "check", "failed"
 SYS = "sys"   # AEGIS 自身の行（始め・終わり）
 PENDING = "pending"  # 進行中の行
 
@@ -41,6 +42,7 @@ _TAG = {
 _STATE = {
     RUNNING: ("RUNNING", theme.SIGNAL_BRIGHT),
     READY: ("READY", theme.SIGNAL_BRIGHT),
+    DONE: ("DONE", theme.SIGNAL_BRIGHT),
     CHECK: ("CHECK", "#F5B83D"),
     FAILED: ("FAILED", "#FF6B61"),
 }
@@ -95,7 +97,7 @@ class _Row(QWidget):
 
 
 class SystemLog(QFrame):
-    """準備のログの板。begin() → set_lines()（何度でも、それまでの全行を渡す）→ end()。"""
+    """準備・終わりのログの板。begin() → set_lines()（何度でも、それまでの全行を渡す）→ end()。"""
 
     def __init__(self, title: str = "PREP SEQUENCE"):
         super().__init__()
