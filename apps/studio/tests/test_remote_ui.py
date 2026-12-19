@@ -237,3 +237,32 @@ def test_アバターを非表示にするかは録画サーバーのときだ�
     assert session.hide_avatars()
     p._choose_mode("local")
     assert p.hide_avatars.isHidden()
+
+
+def test_撮影を終えるも_準備と同じログの板で出す(page, monkeypatch):
+    from aegis.ui import motion
+    from aegis.ui.syslog import DONE, SYS
+    session.save_account("code-1234", "はっきん")
+    p = page()
+    p._choose_mode("remote")
+    p.session.finish = lambda: (capture.Report([(capture.OK, "録画サーバーの撮影を終えました")]), None)
+    p._set_status(capture.Status(True, True, False))
+    monkeypatch.setattr(motion, "enabled", lambda: False)  # 打ち出しを待たずに最後の形を見る
+    p._finish()
+    assert p.end_log.isVisibleTo(p) and not p.end_text.isVisibleTo(p)
+    p._finished("finish", p.session.finish(), None)
+    assert p.end_log.state == DONE
+    assert p.end_log.lines()[1:] == [(capture.OK, "録画サーバーの撮影を終えました"), (SYS, "撮影を終えました。お疲れさまでした")]
+    # 次の撮影の準備を始めたら、終わりのログは片づけて説明に戻す
+    p._busy = None
+    p.session.prepare = lambda restart: capture.Report()
+    p._prepare(False)
+    assert not p.end_log.isVisibleTo(p) and p.end_text.isVisibleTo(p)
+
+
+def test_撮影を終えた結果から状態を決める():
+    from aegis.ui.capture import finish_outcome
+    from aegis.ui.syslog import CHECK, DONE, FAILED
+    assert finish_outcome(capture.Report([(capture.OK, "x")]))[0] == DONE
+    assert finish_outcome(capture.Report([(capture.WARN, "x")]))[0] == CHECK
+    assert finish_outcome(capture.Report([(capture.NG, "x")]))[0] == FAILED
