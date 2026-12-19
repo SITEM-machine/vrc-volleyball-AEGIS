@@ -176,7 +176,7 @@ class CapturePage(QWidget):
         self.where_text = label("", "sub", wrap=True)  # 録画サーバーをいま呼べるか
         self.where_text.setTextFormat(Qt.TextFormat.RichText)
         wc.addWidget(self.where_text)
-        # 録画サーバーのときだけ: 録画アカウントから見たほかの人のアバターを非表示にして撮る（ADR 0249）
+        # 録画サーバーのときだけ: 録画アカウントから見たほかの人のアバターを非表示にして撮る（ADR 0250）
         self.hide_avatars = QCheckBox("選手のアバターを非表示にして撮る（全員ロボットの見た目になり、ボールの見間違いが減ります）")
         self.hide_avatars.setChecked(remote_session.hide_avatars())
         self.hide_avatars.toggled.connect(lambda on: settings.set_flag(remote_session.KEY_HIDE_AVATARS, on))

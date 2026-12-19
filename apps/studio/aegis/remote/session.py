@@ -50,7 +50,7 @@ def save_account(code: str, name: str) -> None:
 
 
 def hide_avatars() -> bool:
-    """録画サーバーに、ほかの人のアバターを非表示（ロボットの見た目）にして撮ってもらうか。既定は表示（ADR 0249）。"""
+    """録画サーバーに、ほかの人のアバターを非表示（ロボットの見た目）にして撮ってもらうか。既定は表示（ADR 0250）。"""
     return settings.flag(KEY_HIDE_AVATARS, False)
 
 
