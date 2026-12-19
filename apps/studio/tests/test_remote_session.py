@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from aegis import capture
+from aegis import capture, settings
 from aegis.remote import relay, session
 
 
@@ -23,8 +23,8 @@ class FakeUser:
         self.files: dict[str, bytes] = {}
         self.download_error: relay.RelayError | None = None
 
-    def request_session(self, name):
-        self.requested.append(name)
+    def request_session(self, name, hide_avatars=False):
+        self.requested.append(name + (" (アバター非表示)" if hide_avatars else ""))
         if self.request_error:
             raise self.request_error
         return view(relay.PREPARING)
@@ -54,7 +54,8 @@ class Clock:
 
 
 @pytest.fixture
-def rig(tmp_path):
+def rig(tmp_path, monkeypatch):
+    monkeypatch.setenv("AEGIS_HOME", str(tmp_path / "home"))  # 設定（アバターを非表示にするか など）は空から
     user, clock = FakeUser(), Clock()
 
     def sleep(s):
@@ -185,6 +186,15 @@ def test_録画サーバーから返事がなければ時間切れ(rig):
     s.session_id = None
     with pytest.raises(capture.CaptureError, match="連絡が取れなく"):
         s.prepare()
+
+
+def test_アバターを非表示にする設定なら_そう頼む(rig):
+    s, user, _, _ = rig
+    assert not session.hide_avatars()  # 既定は表示
+    settings.set_flag(session.KEY_HIDE_AVATARS, True)
+    user.views = [view(relay.READY, READY_LINES)]
+    s.prepare()
+    assert user.requested == ["はっきん (アバター非表示)"]
 
 
 def test_利用コードと表示名を設定に残す(tmp_path, monkeypatch):

@@ -227,3 +227,13 @@ def test_招待を促すのは_録画アカウントがログインしてから(
     assert "いま aegis-staff を招待してください" in p._prepare_note()
     p._remote_progress([("ok", "起動"), ("ok", "招待を待っています"), ("ok", "VRChat を起動して、招待されたインスタンスへ入っています")])
     assert "招待してください" not in p._prepare_note() and "準備を進めています" in p._prepare_note()
+
+
+def test_アバターを非表示にするかは録画サーバーのときだけ選べて_設定に残る(page):
+    session.save_account("code-1234", "はっきん")
+    p = page()
+    assert p.mode == "remote" and not p.hide_avatars.isHidden() and not p.hide_avatars.isChecked()
+    p.hide_avatars.setChecked(True)
+    assert session.hide_avatars()
+    p._choose_mode("local")
+    assert p.hide_avatars.isHidden()

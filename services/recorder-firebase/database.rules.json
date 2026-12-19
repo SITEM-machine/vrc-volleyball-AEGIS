@@ -168,6 +168,9 @@
             "inviter": {
               ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 64"
             },
+            "avatars": {
+              ".validate": "newData.isString() && newData.val() === 'hide'"
+            },
             "$other": {
               ".validate": false
             }

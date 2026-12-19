@@ -55,8 +55,8 @@ class FakeRecorder:
         p.write_bytes(b"x" * 10)
         return p
 
-    def prepare(self, inviter, progress):
-        self.calls.append(f"prepare:{inviter}")
+    def prepare(self, inviter, progress, avatars="show"):
+        self.calls.append(f"prepare:{inviter}" + ("" if avatars == "show" else f":{avatars}"))
         progress(capture.OK, "招待を受け取りました")
         if self.prepare_error:
             raise self.prepare_error
@@ -115,6 +115,16 @@ def test_通しで準備から終了まで進み録画を上げる(rig):
     assert a.session_id is None and a.state is None
     client.current = None
     assert a.step() == agent.POLL_IDLE
+
+
+@pytest.mark.parametrize("args, want", [({"avatars": "hide"}, "prepare:はっきん:hide"),
+                                        ({"avatars": "?"}, "prepare:はっきん"), ({}, "prepare:はっきん")])
+def test_アバターを非表示にする指示だけを録画係に渡す(rig, args, want):
+    a, client, rec, _, _ = rig
+    client.current = "s1"
+    client.polls = [relay_client.Poll("s1", 0, (cmd("prepare", inviter="はっきん", **args),))]
+    a.step()
+    assert rec.calls == [want]
 
 
 @pytest.mark.parametrize("broken", ["error", "camera", "test"])
@@ -235,7 +245,7 @@ def test_準備の途中で撮影終了が来たら_待ちを止めて終了と�
     client, rec = FakeClient(), FakeRecorder(tmp_path)
     waiting, stopped = threading.Event(), threading.Event()
 
-    def prepare(inviter, progress):
+    def prepare(inviter, progress, avatars="show"):
         rec.calls.append(f"prepare:{inviter}")
         waiting.set()
         assert stopped.wait(5)
