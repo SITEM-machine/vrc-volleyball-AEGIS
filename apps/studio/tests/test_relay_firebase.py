@@ -247,6 +247,15 @@ def test_3日より前の撮影は録画係が消す(world):
     assert pc2.purge() == 1
     assert owner("GET", f"sessions/{sid}") is None
 
+    # 消えた撮影への印（users/<uid>/active）が残っていても、利用コードのエラーにせず、また頼める
+    assert owner("GET", f"users/{alice.uid}/active") == sid
+    owner("DELETE", f"recorders/{pc2.rid}/session")  # 録画係は撮影を終えて台を空けている
+    st = alice.status()
+    assert (st.recorder, st.session) == (relay.IDLE, None)
+    assert owner("GET", f"users/{alice.uid}/active") is None
+    owner("PUT", f"users/{alice.uid}/active", sid)
+    assert alice.request_session("あ").id != sid
+
 
 def test_運営者の名簿(world):
     users, recs = world

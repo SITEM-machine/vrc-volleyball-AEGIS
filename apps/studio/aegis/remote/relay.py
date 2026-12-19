@@ -187,7 +187,19 @@ class UserClient:
         sid = self._do(self.db.get, f"users/{self.uid}/active")
         if not isinstance(sid, str) or not sid:
             return None
-        s = self._do(self.db.get, f"sessions/{sid}")
+        try:
+            s = self.db.get(f"sessions/{sid}")
+        except firebase.FirebaseError as e:
+            if e.status not in (401, 403):
+                raise _error(e) from e
+            # 録画係が 3 日たった撮影を片付けると、撮影は消えて印だけが残る。消えた撮影は決まりで読めない（403）ので、
+            # 利用コードの誤りとは見なさず、印を消して「続いている撮影は無い」とする
+            log.info("前に頼んだ撮影 %s はもう読めないので、印を消します: %s", sid, e)
+            try:
+                self.db.delete(f"users/{self.uid}/active")
+            except firebase.FirebaseError as e2:
+                log.info("印を消せませんでした（次に頼むときに上書きされる）: %s", e2)
+            return None
         if not isinstance(s, dict) or s.get("state") not in ACTIVE_STATES:
             return None
         self._cache[sid] = (s, self.monotonic())
