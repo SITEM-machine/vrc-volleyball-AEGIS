@@ -296,13 +296,13 @@ def toast(host: QWidget, text: str, icon: str = "circle-check-big", color: str =
 # ---------------------------------------------------------------- 数え上げ
 
 def count_up(lb: QLabel, value: float, fmt, start: float = 0.0, ms: int = COUNT_MS) -> None:
-    """lb に fmt(value) を出す。動きがあるときは start から数えて value で止まる（0.5 刻み）。
+    """lb に fmt(value) を出す。動きがあるときは start から 0.5 刻みで数え、最後はちょうど value で止まる。
     まだ画面に出ていない部品（出る前に作った・試験）には、すぐ最後の値を出す。"""
     if not enabled() or not lb.isVisible() or value == start:
         lb.setText(fmt(value))
         return
     lb.setText(fmt(start))
-    _anim(lb, ms, lambda t: lb.setText(fmt(round((start + (value - start) * t) * 2) / 2)))
+    _anim(lb, ms, lambda t: lb.setText(fmt(value if t >= 1 else round((start + (value - start) * t) * 2) / 2)))
 
 
 # ---------------------------------------------------------------- 解析中のバーの光の筋

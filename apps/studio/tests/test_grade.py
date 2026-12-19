@@ -64,7 +64,7 @@ def test_rally_scores_each_defender_in_each_scene():
     assert d.role == "対角後衛" and d.frame == 100 and not d.reached
     assert d.depth == pytest.approx(2.0, abs=1e-3)  # 後ろ
     assert d.minus == 2.0
-    assert g["red-3"].total == 98.0 and g["red-3"].minus == 2.0
+    assert g["red-3"].total == 80.0 and g["red-3"].minus == 2.0  # (100 + 60) / 2
     # red-4（ストレート）は (5.5, 0.5) が理想どおり → 0
     assert g["red-4"].total == 100
     # 攻める側は採点しない
@@ -109,7 +109,7 @@ def test_review_points_out_good_scene_and_dig_too_deep():
     tips = set(phrases.TIPS[("dig", "depth", 1)])
     assert any(rv["improve"][0] == t + tip for t in trend for tip in tips)
     assert len(rv["worst"]) == 3 and rv["worst"][0].minus == 2.0
-    assert g.total == 94.0 and g.minus == 6.0 and g.count == 8 and g.reached == 5
+    assert g.total == 85.0 and g.minus == 6.0 and g.count == 8 and g.reached == 5
     assert g.average == pytest.approx(0.75)
 
 
@@ -159,8 +159,26 @@ def test_review_empty():
     assert rv["empty"] and rv["good"] == [] and rv["improve"] == []
 
 
-def test_score_starts_from_100_and_can_go_negative():
+def test_score_is_mean_of_scene_scores():
     g = PlayerGrade("red-3")
     assert g.total == 100
     g.events += [ev("dig", False, depth=3.0, rally=i) for i in range(40)]
-    assert g.minus == 120.0 and g.total == -20.0
+    assert g.minus == 120.0 and g.total == 40.0  # 1 場面 100 − 3 × 20
+    # 5 マス以上ずれた場面は 0 点で止まり、マイナスにはならない
+    h = PlayerGrade("red-4")
+    h.events += [ev("dig", False, depth=8.0, rally=0), ev("dig", True, rally=1)]
+    assert grade.event_score(h.events[0]) == 0 and h.total == 50.0
+
+
+def test_score_does_not_depend_on_number_of_scenes():
+    """守る場面の数が違っても、1 回あたりの出来が同じなら同じ点。多く守ったほうが不利にならない。"""
+    few, many = PlayerGrade("red-1"), PlayerGrade("red-2")
+    few.events += [ev("dig", False, depth=1.0, rally=0), ev("dig", True, rally=1)]
+    many.events += [ev("dig", False, depth=1.0, rally=i) for i in range(20)] + \
+                   [ev("dig", True, rally=i) for i in range(20, 40)]
+    assert few.total == many.total == 90.0
+    # 1 回あたりのずれが小さい人のほうが、場面が多くても点が高い
+    a, b = PlayerGrade("red-3"), PlayerGrade("red-4")
+    a.events += [ev("dig", False, depth=1.0, rally=i) for i in range(5)] + [ev("dig", True, rally=i) for i in range(5, 10)]
+    b.events += [ev("dig", False, depth=1.0, rally=i) for i in range(12)] + [ev("dig", True, rally=i) for i in range(12, 40)]
+    assert a.minus < b.minus and a.total == 90.0 and b.total == 94.0
