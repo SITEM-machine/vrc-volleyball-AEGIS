@@ -24,16 +24,12 @@ from .. import capture, obs, settings
 from ..remote import relay
 from ..remote import session as remote_session
 from . import icons, motion, theme
-from .syslog import CHECK, FAILED, READY, SystemLog
+from .syslog import CHECK, DONE, FAILED, READY, SystemLog
 from .components import Card, Choice, PageHeader, button, card_row, label, page_root, restyle, set_loading, step_title
-from .setup import GREEN, VRC_PLUS_NOTE
+from .setup import VRC_PLUS_NOTE
 from .status import Item
 
 log = logging.getLogger(__name__)
-
-# 結果の印。文字の ✓ ✗ はフォントで形が変わるので、アイコンの画像にする
-_MARK = {capture.OK: ("check", GREEN), capture.WARN: ("circle-alert", theme.WARN), capture.NG: ("x", theme.RED)}
-
 
 # 状態を OBS に聞く間隔（秒）。録画中の経過時間は手元の時計で 1 秒ごとに進め、OBS には時々だけ聞いて合わせる
 POLL_RECORDING_S = 5
@@ -98,14 +94,6 @@ class AccountDialog(QDialog):
         self.accept()
 
 
-def report_html(report: capture.Report) -> str:
-    rows = []
-    for level, text in report.lines:
-        name, color = _MARK[level]
-        rows.append(f'<p style="margin:4px 0;">{icons.img_tag(name, color)}　{text}</p>')
-    return "".join(rows)
-
-
 def prep_outcome(report: capture.Report) -> tuple[str, str]:
     """準備の結果から、ログの終わりの状態と一文。"""
     if report.test_ok is False or any(level == capture.NG for level, _ in report.lines):
@@ -113,6 +101,15 @@ def prep_outcome(report: capture.Report) -> tuple[str, str]:
     if report.camera_ok is False or not report.ok:
         return CHECK, "準備は済みました。WARN の行を確かめてから録画してください"
     return READY, "準備完了。② で録画を始められます"
+
+
+def finish_outcome(report: capture.Report) -> tuple[str, str]:
+    """撮影を終えた結果から、ログの終わりの状態と一文。"""
+    if any(level == capture.NG for level, _ in report.lines):
+        return FAILED, "終えられないものがありました。FAIL の行を確かめてください"
+    if not report.ok:
+        return CHECK, "撮影を終えました。WARN の行を確かめてください"
+    return DONE, "撮影を終えました。お疲れさまでした"
 
 
 def fmt_duration(ms: int) -> str:
@@ -304,6 +301,10 @@ class CapturePage(QWidget):
         self.end_text = label("録画を止め、VRChat のドリーとカメラを閉じ、OBS を終了します。", "sub", wrap=True)
         self.end_text.setTextFormat(Qt.TextFormat.RichText)
         ec.addWidget(self.end_text)
+        # 押したあとは ① と同じく、説明の代わりに終わりの進み具合をログの板で出す
+        self.end_log = SystemLog("SHUTDOWN SEQUENCE")
+        self.end_log.setVisible(False)
+        ec.addWidget(self.end_log)
         el.addLayout(ec, 1)
         self.b_end = button("OBS とカメラを閉じる", None, self._finish)
         el.addWidget(self.b_end, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -365,6 +366,7 @@ class CapturePage(QWidget):
                                "OBS を AEGIS の設定で開き、VRChat のカメラを Spout で流して、2 視点のパスを再生します。")
         self.b_prep.setText("録画サーバーに頼む" if remote else "録画できる状態にする")
         self._show_log(False)
+        self._show_end_log(False)
         self.end_text.setText("録画を止め、録画アカウントを退出させて、録画サーバーを空けます。" if remote else
                               "録画を止め、VRChat のドリーとカメラを閉じ、OBS を終了します。")
         self.b_end.setText("録画サーバーの撮影を終える" if remote else "OBS とカメラを閉じる")
@@ -477,6 +479,8 @@ class CapturePage(QWidget):
                 log.warning("撮影の操作（%s）に失敗: %s", name, err)
                 if name == "prepare":
                     self.prep_log.end(FAILED, f"準備できませんでした（{err}）")
+                elif name == "finish":
+                    self.end_log.end(FAILED, f"終えられませんでした（{err}）")
                 QMessageBox.warning(self, "試合を録画する", str(err) if isinstance(err, capture.CaptureError) else
                                     f"うまくいきませんでした。\n{err}")
         elif name == "poll":
@@ -508,7 +512,7 @@ class CapturePage(QWidget):
             if saved is not None:
                 self._saved.append(saved)
             log.info("撮影を終える: %s", report.lines)
-            self.end_text.setText(report_html(report))
+            self.end_log.end(*finish_outcome(report), report.lines)
             self._set_status(capture.Status(False, False, False))
             self._ask_server()  # 空いたことをすぐ出す
         self._render()
@@ -525,6 +529,7 @@ class CapturePage(QWidget):
                 return
         self._cancelling = False
         self._remote_lines = []
+        self._show_end_log(False)  # 前の撮影の終わりのログは、新しい撮影を始めたら片づける
         self.prep_log.begin("録画サーバーに撮影の準備を頼みます" if self.mode == REMOTE else
                             "OBS と VRChat のカメラの準備を始めます")
         self._show_log(True)
@@ -535,6 +540,12 @@ class CapturePage(QWidget):
             self.prep_log.clear()
         self.prep_log.setVisible(on)
         self.prep_text.setVisible(not on)
+
+    def _show_end_log(self, on: bool) -> None:
+        if not on:
+            self.end_log.clear()
+        self.end_log.setVisible(on)
+        self.end_text.setVisible(not on)
 
     def _toggle_record(self) -> None:
         if self._status.recording:
@@ -555,6 +566,11 @@ class CapturePage(QWidget):
         if self._status.recording and QMessageBox.question(
                 self, "試合を録画する", "録画中です。録画を止めてから終えますか？") != QMessageBox.StandardButton.Yes:
             return
+        if self._busy:
+            return
+        self.end_log.begin("録画サーバーに撮影を終えるよう頼みます" if self.mode == REMOTE else
+                           "録画を止め、カメラと OBS を閉じます")
+        self._show_end_log(True)
         self._run("finish", self.session.finish)
 
     def _cancel_prepare(self) -> None:
