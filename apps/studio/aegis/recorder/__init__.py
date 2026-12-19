@@ -18,4 +18,4 @@
 """
 
 # 録画係の版。利用者の AEGIS（aegis.__version__）とは別に数える。上げると release-recorder が配布物を作る
-__version__ = "1.0.0"
+__version__ = "1.1.0"
