@@ -177,6 +177,9 @@ class PlayersDialog(QDialog):
             grid.addWidget(card, i // 4, i % 4)
         root.addLayout(grid)
         row = QHBoxLayout()
+        self.players, self.rallies = players, rallies
+        row.addWidget(button("ワールドの記録から入れる", None, self._from_world,
+                             tip="ワールドで写した試合の記録（JSON）の並びから、名前を入れます"))
         row.addStretch()
         row.addWidget(button("キャンセル", None, self.reject))
         row.addWidget(button("保存", "primary", self._ok))
@@ -217,6 +220,21 @@ class PlayersDialog(QDialog):
 
     def values(self) -> dict[str, str]:
         return {pid: e.text().strip() for pid, e in self.edits.items()}
+
+    def _from_world(self) -> None:
+        from .world_record import WorldRecordDialog
+
+        d = WorldRecordDialog(self.m, self.players, self.rallies, self)
+        if d.exec():
+            self.fill(d.names)
+
+    def fill(self, names: dict[str, str]) -> None:
+        """記録から決めた名前を入れる。同じ名前がほかの人に付いていたら、そちらは空ける（保存はまだ）。"""
+        for pid, name in names.items():
+            for other, e in self.edits.items():
+                if other not in names and e.text().strip() == name:
+                    e.setText("")
+            self.edits[pid].setText(name)
 
 
 class SwapDialog(QDialog):
