@@ -15,19 +15,19 @@ from .components import Card, HelpMark, button, icon_label, label
 
 HELP_GRADE = [
     ("場面", "トス前・ブロック・ディグ（守る側のとき）"),
-    ("点数", "100 点から引く（マイナスもある）\n位置どおりなら 0、外れたら縦と横のずれのマス数（0.5 単位）"),
+    ("点数", "場面ごとに 100 点満点で採点した平均（0〜100 点）\n位置どおりなら 100 点、外れたら縦と横のずれ 1 マス（0.5 単位）ごとに −20 点"),
     ("数えない", "足元円が写っていない場面"),
 ]
 
 
 def num_text(v: float) -> str:
-    """「87.5」「100」「−12」。小数は 0.5 単位なので 1 桁まで。マイナスは全角の長い線。"""
+    """「87.5」「100」「−12」。小数は 1 桁まで。マイナスは全角の長い線。"""
     s = f"{abs(v):.1f}".rstrip("0").rstrip(".")
     return f"−{s}" if v < 0 else s
 
 
 def score_text(v: float) -> str:
-    """点数（100 点から引いた値）。「87.5 点」。"""
+    """点数（場面ごとの点の平均）。「87.5 点」。"""
     return f"{num_text(v)} 点"
 
 
@@ -97,7 +97,7 @@ class GradeDialog(QDialog):
         head.addWidget(mark)
         head.addStretch()
         root.addLayout(head)
-        root.addWidget(label("1 試合を通して、理想位置からのずれを 100 点から引いています。", "sub", wrap=True))
+        root.addWidget(label("1 試合を通して、場面ごとの点（位置どおりなら 100 点、ずれ 1 マスごとに −20 点）を平均しています。", "sub", wrap=True))
 
         body = QHBoxLayout()
         body.setSpacing(theme.GAP + 4)
@@ -179,14 +179,14 @@ class GradeDialog(QDialog):
             sc.setStyleSheet(f"font-family: '{theme.NUM_FONT}'; font-size: 34px; font-weight: 700; color: {score_color(g)};")
             top.addWidget(sc)
             if not self.still:
-                # 100 点から引かれていく様子を見せる（出たあとで動かすので、作った直後の値は最後の点数）
+                # 100 点から下がっていく様子を見せる（出たあとで動かすので、作った直後の値は最後の点数）
                 QTimer.singleShot(0, sc, lambda sc=sc, v=g.total: motion.count_up(sc, v, score_text, start=100.0))
         lay.addLayout(top)
         if not g.count:
             lay.addWidget(label("守る側で写っている場面がありません。", "sub", wrap=True))
             lay.addStretch()
             return
-        lay.addWidget(label(f"100 点から {minus_text(g.minus)}　{g.count} 場面のうち位置どおり {g.reached} 回、1 回あたり {grade._fmt(g.average)} マスのずれ", "sub", wrap=True))
+        lay.addWidget(label(f"{g.count} 場面の平均　位置どおり {g.reached} 回、1 回あたり {grade._fmt(g.average)} マスのずれ", "sub", wrap=True))
 
         # 場面ごとの内訳
         grid = QGridLayout()
@@ -200,7 +200,8 @@ class GradeDialog(QDialog):
             tl.setSpacing(2)
             tl.addWidget(label(grade.SCENE_LABEL[sc_key], "sub"))
             minus = sum(e.minus for e in evs)
-            v = label(minus_text(minus) if evs else "—")
+            pts = grade.mean_score(evs) if evs else None
+            v = label(score_text(pts) if evs else "—")
             v.setStyleSheet(f"font-family: '{theme.NUM_FONT}'; font-size: 22px; font-weight: 700;"
                             f" color: {theme.TEXT if minus == 0 else theme.ACCENT_DARK};")
             tl.addWidget(v)

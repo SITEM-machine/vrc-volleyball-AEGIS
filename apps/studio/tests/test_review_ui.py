@@ -295,7 +295,7 @@ def test_grade_dialog_shows_score_and_review(qapp, flags):
     while time.monotonic() < end:
         qapp.processEvents()
         time.sleep(0.01)
-    assert d.findChild(QLabel, "detailScore").text() == "92.5 点"
+    assert d.findChild(QLabel, "detailScore").text() == "81.3 点"  # (100 × 5 + 50 × 3) / 8
     texts = "\n".join(lb.text() for lb in d.findChildren(QLabel))
     rv = grade.review(_sample_grades()["red-3"], seed="")
     assert rv["good"][0] in texts and rv["improve"][0] in texts

@@ -8,7 +8,9 @@
 
 位置どおり（それぞれの判定の範囲内）なら 0。外れたら、理想位置（ブロックは範囲）までの縦（ネットからの距離）と
 横のずれを足し、0.5 マス単位に丸めた値を減点にする。足元円が写っていない場面は数えない。
-点数は 100 点から引いていく（すべて位置どおりなら 100 点。マイナスにもなる）。場面の数は試合ごとに違うので、1 回あたりの平均も出す。
+点数は割合で決める。場面ごとに 100 点満点で採点し（位置どおりなら 100 点、ずれ 1 マスごとに PER_STEP 点引き、
+0 点で止める）、その人のすべての場面の平均を点数にする。守る場面の数（防衛回数）が人や試合で違っても、
+点数は 0〜100 点に収まり、1 回あたりの出来で比べられる。
 
 総評はルールで作る。良かった点は「位置どおりが多い場面」、改善点は「ずれが大きい場面と、そのずれの向き」
 （下がりすぎ・前に出すぎ・クロス側／ストレート側・センター寄り／サイド寄り）と、トスがアンテナまで届かない
@@ -29,6 +31,7 @@ from . import grade_phrases as phrases
 SCENES = ("initial", "block", "dig")
 SCENE_LABEL = {"initial": "トス前", "block": "ブロック", "dig": "ディグ"}
 FULL = 100.0  # 満点。すべて位置どおりならこの点
+PER_STEP = 20.0  # ずれ 1 マスあたりに引く点（1 場面ぶん）。5 マスずれたらその場面は 0 点
 STEP = 0.5  # 減点の単位（マス）
 TREND_MIN = 1.0  # ずれの向きを「〜しがち」と言う、平均のずれ（マス）
 GOOD_RATE = 0.6  # 位置どおりがこの割合以上なら良かった点に挙げる
@@ -73,8 +76,10 @@ class PlayerGrade:
 
     @property
     def total(self) -> float:
-        """点数。満点（FULL）から減点の合計を引いた値（87.5 など）。マイナスにもなる。"""
-        return FULL - self.minus
+        """点数（0〜100）。場面ごとの点（event_score）の平均を小数 1 桁に丸めた値。場面が無ければ満点。"""
+        if not self.events:
+            return FULL
+        return mean_score(self.events)
 
     @property
     def count(self) -> int:
@@ -96,6 +101,16 @@ class PlayerGrade:
         """大きくずれた場面（減点の大きい順、同じなら早い順）。"""
         bad = [e for e in self.events if e.minus > 0]
         return sorted(bad, key=lambda e: (-e.minus, e.frame))[:n]
+
+
+def event_score(e: Event) -> float:
+    """1 場面の点（0〜100）。位置どおりなら満点、ずれ 1 マスごとに PER_STEP 点引き、0 点で止める。"""
+    return max(0.0, FULL - e.minus * PER_STEP)
+
+
+def mean_score(evs: list[Event]) -> float:
+    """場面ごとの点の平均を、小数 1 桁に四捨五入した値（81.25 → 81.3）。"""
+    return math.floor(sum(event_score(e) for e in evs) / len(evs) * 10 + 0.5) / 10
 
 
 def _event(pid, scene, role, rally, frame, reached, depth, lateral, shifted=False) -> Event:
