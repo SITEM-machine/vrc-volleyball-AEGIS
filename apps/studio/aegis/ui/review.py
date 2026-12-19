@@ -1093,7 +1093,7 @@ class ReviewPage(QWidget):
     def _page_menu(self):
         menu = QMenu(self)
         if self.m is not None:
-            # 解析と確認の状態ごと、ほかの人の AEGIS で開けるファイルにする（ADR 0250）
+            # 解析と確認の状態ごと、ほかの人の AEGIS で開けるファイルにする（ADR 0249）
             menu.addAction("共有ファイルに書き出す…", self._export_share)
             menu.addSeparator()
         menu.addAction("キー操作: スペース=再生、R=ラリーをはじめから、"
