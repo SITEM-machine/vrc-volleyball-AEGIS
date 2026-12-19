@@ -239,6 +239,50 @@ def test_アバターを非表示にするかは録画サーバーのときだ�
     assert p.hide_avatars.isHidden()
 
 
+def test_録画を受け取り終えるまで_解析するボタンは回る輪を出して押せない(page, tmp_path):
+    from aegis.ui.components import is_loading
+    session.save_account("code-1234", "はっきん")
+    p = page()
+    p._choose_mode("remote")
+    rv = {"v": session.Receiving(1)}
+    p.remote.receiving = lambda: rv["v"]
+    p._set_status(capture.Status(True, True, False))
+    p._finished("stop", None, None)
+    # 録画サーバーが送り出している途中
+    assert p.b_import.isVisibleTo(p) and is_loading(p.b_import) and not p.b_import.isEnabled()
+    # 受け取りの途中は割合も出す
+    rv["v"] = session.Receiving(1, "match.mp4", 50, 200)
+    p._render()
+    assert "25%" in p.b_import.findChild(QtWidgets.QLabel, "loading_text").text()
+    # 受け取り終えたら、元の文字に戻って押せる
+    f = tmp_path / "match.mp4"
+    f.write_bytes(b"x")
+    p.remote.saved.append(f)
+    rv["v"] = session.Receiving(0)
+    p._render()
+    assert not is_loading(p.b_import) and p.b_import.isEnabled() and p.b_import.text() == "この録画を解析する"
+
+
+def test_止めた直後_中継に載る前でも_前の録画を解析させない(page, tmp_path):
+    from aegis.ui.components import is_loading
+    session.save_account("code-1234", "はっきん")
+    p = page()
+    p._choose_mode("remote")
+    old = tmp_path / "old.mp4"
+    old.write_bytes(b"x")
+    p.remote.saved.append(old)
+    p.remote.receiving = lambda: session.Receiving(0)
+    p._set_status(capture.Status(True, True, False))
+    p._render()
+    assert p.b_import.isEnabled() and not is_loading(p.b_import)
+    p._finished("stop", None, None)
+    assert is_loading(p.b_import) and not p.b_import.isEnabled()
+    # 待つ期限を過ぎても何も来なければ、前の録画を解析できる形に戻す
+    p._awaiting = (1, time.monotonic() - 1)
+    p._render()
+    assert not is_loading(p.b_import) and p.b_import.isEnabled()
+
+
 def test_撮影を終えるも_準備と同じログの板で出す(page, monkeypatch):
     from aegis.ui import motion
     from aegis.ui.syslog import DONE, SYS

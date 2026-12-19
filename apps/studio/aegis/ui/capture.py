@@ -25,7 +25,7 @@ from ..remote import relay
 from ..remote import session as remote_session
 from . import icons, motion, theme
 from .syslog import CHECK, DONE, FAILED, READY, SystemLog
-from .components import Card, Choice, PageHeader, button, card_row, label, page_root, restyle, step_title
+from .components import Card, Choice, PageHeader, button, card_row, label, page_root, restyle, set_loading, step_title
 from .setup import VRC_PLUS_NOTE
 from .status import Item
 
@@ -37,6 +37,8 @@ POLL_IDLE_S = 3
 # 録画を始めた・止めた直後の OBS は、まだ前の状態（止まっている・録画中）を返すことがある。
 # この秒数のあいだは、操作の結果と食い違う返事を受け取らない（解析を休む・続けるが行ったり来たりしないように）
 SETTLE_S = 8
+# 録画サーバーの録画を止めてから、中継に新しい録画が載るまで「受け取り中」と見せて待つ長さの上限（秒）
+AWAIT_NEW_S = 30
 
 LOCAL, REMOTE = "local", "remote"
 # 録画サーバーをいま呼べるか: (色, 見出し, 説明)
@@ -140,6 +142,9 @@ class CapturePage(QWidget):
         self._status_at = time.monotonic()  # _status を受け取った時刻（録画の経過時間を手元で進める基準）
         self._expect: tuple[bool, float] | None = None  # 録画を始めた・止めた直後の (録画中か, 待つ期限)
         self._saved: list[Path] = []
+        # 録画サーバーの録画を止めた直後の (止めた時点で受け取り済みの本数, 待つ期限)。中継に新しい録画が
+        # 載るまでの数秒も「受け取り中」と見せ、前の録画を「この録画」として解析させない
+        self._awaiting: tuple[int, float] | None = None
         self._camera_ok: bool | None = None  # 最後に確かめた VRChat のカメラの返事（capture.Report.camera_ok）
         self._ticks = 0
         self._shown: dict[str, object] = {}  # 画面に出した値（変わったときだけ描き直す）
@@ -497,6 +502,8 @@ class CapturePage(QWidget):
             if name == "stop" and result is not None:
                 self._saved.append(result)
                 log.info("録画を保存: %s", result)
+            if name == "stop" and self.mode == REMOTE:
+                self._awaiting = (len(self._saved_now()), time.monotonic() + AWAIT_NEW_S)
             self._set_status(capture.Status(True, True, name == "start"))
             self._expect = (name == "start", time.monotonic() + SETTLE_S)
             self._poll()
@@ -582,7 +589,7 @@ class CapturePage(QWidget):
 
     def _import_last(self) -> None:
         saved = self._saved_now()
-        if saved and saved[-1].is_file():
+        if self.b_import.isEnabled() and saved and saved[-1].is_file():
             self.win.show_import()
             self.win.import_page._load(str(saved[-1]))
 
@@ -719,7 +726,25 @@ class CapturePage(QWidget):
         self._show_status("receive", self._receive_item() if remote else None)
         self._set("saved", saved_text.strip(), self.rec_saved.setText)
         self._set("saved_vis", bool(saved_text), self.rec_saved.setVisible)
-        self._set("import_vis", bool(saved) and not st.recording and busy is None, self.b_import.setVisible)
+        receiving = self._import_receiving() if remote else None
+        self._set("import_vis", (bool(saved) or receiving is not None) and not st.recording and busy is None,
+                  self.b_import.setVisible)
+        self._set("import_loading", receiving, lambda v: set_loading(self.b_import, v))
+
+    def _import_receiving(self) -> str | None:
+        """録画サーバーの録画をまだ受け取り終えていなければ、「この録画を解析する」の上に出す文。"""
+        if self.remote is None:
+            return None
+        rv = self.remote.receiving()
+        if self._awaiting is not None:
+            count, until = self._awaiting
+            if len(self.remote.saved) > count or (time.monotonic() >= until and not rv.pending):
+                self._awaiting = None
+        if not rv.pending and self._awaiting is None:
+            return None
+        if rv.name and rv.size:
+            return f"この録画を受け取り中…　{int(rv.have * 100 / rv.size)}%"
+        return "この録画を受け取り中…"
 
     def _receive_item(self) -> Item | None:
         """録画サーバーから録画を受け取っている様子。録画の操作とは別なので、窓の下のステータスに出す。"""
