@@ -59,6 +59,58 @@ def set_icon(b: QPushButton, name: str, color: str | None = None) -> None:
     b.setIconSize(icons.size(n))
 
 
+def set_loading(b: QPushButton, text: str | None) -> None:
+    """ボタンの上に回る輪と text を出し、押せなくする。None で元の文字に戻して押せるようにする。
+
+    まだ押せない理由が「裏で処理が進んでいるから」のとき（録画を受け取っている途中など）に使う。
+    """
+    box = b.findChild(QWidget, "loading")
+    if text is None:
+        if box is not None and not box.isHidden():
+            box.hide()
+            b.setText(b.property("idle_text") or "")
+            b.setMinimumWidth(b.property("idle_min_width") or 0)
+            b.setEnabled(True)
+        return
+    if box is None:
+        box = QWidget(b)
+        box.setObjectName("loading")
+        box.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        lay = QHBoxLayout(box)
+        lay.setContentsMargins(16, 0, 16, 0)
+        lay.setSpacing(8)
+        lay.addStretch(1)
+        lay.addWidget(motion.Spinner(14, theme.SIGNAL))
+        tx = QLabel()
+        tx.setObjectName("loading_text")
+        tx.setStyleSheet(f"color: {theme.SUB}; font-size: 14px; background: transparent;")
+        lay.addWidget(tx)
+        lay.addStretch(1)
+        box.hide()
+
+        class _Fit(QObject):
+            def eventFilter(self, obj, e):
+                if e.type() == QEvent.Type.Resize:
+                    box.setGeometry(obj.rect())
+                return False
+        b._loading_fit = _Fit(b)
+        b.installEventFilter(b._loading_fit)
+    if box.isHidden():
+        b.setProperty("idle_text", b.text())
+        b.setProperty("idle_min_width", b.minimumWidth())
+        b.setText("")
+        b.setEnabled(False)
+    box.findChild(QLabel, "loading_text").setText(text)
+    b.setMinimumWidth(max(b.property("idle_min_width") or 0, box.layout().sizeHint().width()))
+    box.setGeometry(b.rect())
+    box.show()
+
+
+def is_loading(b: QPushButton) -> bool:
+    box = b.findChild(QWidget, "loading")
+    return box is not None and not box.isHidden()
+
+
 def set_playing(b: QPushButton, playing: bool) -> None:
     """再生ボタンの見た目を、再生中なら停止、止まっていれば再生のアイコンにする。"""
     set_icon(b, "pause" if playing else "play")
